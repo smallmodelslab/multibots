@@ -5,7 +5,16 @@ import type { UpdateState } from "@wrkrsh/electron-update/state";
 import { cn } from "@/lib/utils";
 import { botPreview, listTime } from "../../shared/preview";
 import type { Bot, Host } from "@wrkrsh/multibots-runtime";
-import { botsKey, bridge, call, messageOf, patch } from "../data";
+import {
+  botsKey,
+  bridge,
+  call,
+  messageOf,
+  patch,
+  refresh,
+  useBotsFailure,
+} from "../data";
+import { Failure } from "../shell/Failure";
 import { Hint } from "../shell/Hint";
 import {
   createHoverCard,
@@ -129,6 +138,7 @@ export const Sidebar = ({
     return () => clearInterval(timer);
   }, []);
   const seenIds = useSeen();
+  const failure = useBotsFailure();
   const self = hosts[0]!;
 
   useEffect(() => {
@@ -295,6 +305,11 @@ export const Sidebar = ({
                 </ContextMenuContent>
               </ContextMenu>
             ))
+          ) : failure ? (
+            <div className="sidebar-failure">
+              <strong>Couldn't load your bots</strong>
+              <Failure message={failure} onRetry={() => refresh(botsKey)} />
+            </div>
           ) : (
             <ChatRowPlaceholders count={3} />
           )}

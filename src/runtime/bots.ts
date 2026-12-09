@@ -487,10 +487,11 @@ export class Bots {
 
   // Once this server has caught up with the others: what came due while it
   // was off waits for its next time, saved so no other server runs it, but
-  // a one-off, which runs late; what it held and was reading it reads
-  // again, and what it held otherwise it lets go. What the bots' shells
-  // leave running after a run writes files then too, which go to the other
-  // servers once a minute.
+  // a one-off, which runs late, and what came due in the last minute, as
+  // while the runtime restarted, which runs now; what it held and was
+  // reading it reads again, and what it held otherwise it lets go. What the
+  // bots' shells leave running after a run writes files then too, which go
+  // to the other servers once a minute.
   start() {
     this.started = true;
     const now = Date.now();
@@ -500,7 +501,7 @@ export class Bots {
         (routine) =>
           routine.schedule.kind !== "once" &&
           routine.nextRunAt !== null &&
-          routine.nextRunAt < now,
+          routine.nextRunAt < now - lateMs,
       );
       for (const routine of missed)
         routine.nextRunAt = nextRun(routine.schedule, now);
@@ -515,6 +516,7 @@ export class Bots {
         });
     }
     this.serversChanged();
+    this.wakeDue();
     this.timer = setInterval(() => {
       this.wakeDue();
       this.sendMail();
@@ -528,8 +530,9 @@ export class Bots {
   }
 
   // Takes no more commands and stops every run and voice chat, settling
-  // once the commands taken before, with their writes, and the runs have
-  // ended, a run one of those commands started too.
+  // once the commands taken before and the runs have ended, with what
+  // either changed in the background since (a routine due, a webhook, a
+  // wake, a bot let go) and every write of theirs.
   async close() {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
@@ -540,7 +543,16 @@ export class Bots {
       bot.calls += 1;
       bot.call?.close();
     }
-    while (this.runs.size) await Promise.allSettled([...this.runs]);
+    const pending = () => [
+      ...this.runs,
+      ...this.locks.values(),
+      ...this.routineSaves.values(),
+    ];
+    let waited: Promise<unknown>[] = [];
+    while (pending().some((each) => !waited.includes(each))) {
+      waited = pending();
+      await Promise.allSettled(waited);
+    }
   }
 
   // Whether nothing here is under way: no bot held, no command or run.

@@ -314,6 +314,14 @@ const useEntry = <T>(key: string) => {
 // Every bot, oldest first; null until they are known.
 export const useBots = () => useEntry<Bot[]>(botsKey) ?? null;
 
+// Why the bots could not be read, while none are known yet.
+const watchBots = (listener: () => void) => store.watch(botsKey, listener);
+export const useBotsFailure = () =>
+  useSyncExternalStore(watchBots, () => {
+    const failure = store.failure(botsKey);
+    return failure ? messageOf(failure.error) : null;
+  });
+
 // A bot, with the server running it.
 export const useBot = (botId: string) => {
   const { hosts } = useComputers();

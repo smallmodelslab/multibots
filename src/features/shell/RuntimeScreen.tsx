@@ -1,10 +1,7 @@
-import { Check, Copy } from "lucide-react";
-import { useState } from "react";
-
-import { Button } from "@/features/ui/button";
 import { Spinner } from "@/features/ui/spinner";
 import type { RuntimeStatus } from "../../shared/bridge";
 import { bridge, messageOf } from "../data";
+import { Failure } from "./Failure";
 
 const doing = (status: RuntimeStatus, again: boolean) => {
   switch (status.step) {
@@ -19,42 +16,6 @@ const doing = (status: RuntimeStatus, again: boolean) => {
   }
 };
 
-// What failed, to select or copy whole, and trying again.
-const Failure = ({ error }: { error: string }) => {
-  const [retrying, setRetrying] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const message = messageOf(error);
-  return (
-    <>
-      <p className="runtime-error">{message}</p>
-      <div className="runtime-actions">
-        <Button
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(message)
-              .then(() => setCopied(true))
-          }
-          size="sm"
-          variant="ghost"
-        >
-          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-          <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
-        </Button>
-        <Button
-          disabled={retrying}
-          onClick={() => {
-            setRetrying(true);
-            void bridge.retryRuntime().finally(() => setRetrying(false));
-          }}
-          size="sm"
-        >
-          Try again
-        </Button>
-      </div>
-    </>
-  );
-};
-
 // What the window shows until the runtime first answers: what is under
 // way, or what failed and how to try again. The first time, Multibots
 // installs the runtime that keeps the bots running with the window closed.
@@ -66,7 +27,10 @@ export const RuntimeScreen = ({ status }: { status: RuntimeStatus }) => {
       {status.step === "failed" ? (
         <>
           <h1>Multibots couldn't start</h1>
-          <Failure error={status.error} />
+          <Failure
+            message={messageOf(status.error)}
+            onRetry={() => bridge.retryRuntime()}
+          />
         </>
       ) : (
         <>
@@ -93,7 +57,10 @@ export const RuntimeNotice = ({ status }: { status: RuntimeStatus }) =>
       {status.step === "failed" ? (
         <>
           <strong>Multibots couldn't reconnect</strong>
-          <Failure error={status.error} />
+          <Failure
+            message={messageOf(status.error)}
+            onRetry={() => bridge.retryRuntime()}
+          />
         </>
       ) : (
         <strong>

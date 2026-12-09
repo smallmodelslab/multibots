@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import { Link, router, Stack } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -5,9 +6,16 @@ import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
 import type { Bot } from "@wrkrsh/multibots-runtime";
-import { pin, remove } from "../src/actions";
+import { pin, remove, showError } from "../src/actions";
 import { BotAvatar } from "../src/bot-avatar";
-import { useBots, useComputers, useSeen } from "../src/data";
+import {
+  botsKey,
+  store,
+  useBots,
+  useBotsFailure,
+  useComputers,
+  useSeen,
+} from "../src/data";
 import { colors, Note, Icon } from "../src/ui";
 
 // When a bot last did something, which orders the list, newest first.
@@ -170,9 +178,54 @@ const BotRow = ({
   </Swipeable>
 );
 
+// Why the bots couldn't be loaded, to select or copy whole, and trying
+// again.
+const Failure = ({ message }: { message: string }) => {
+  // What was copied, so a new failure isn't shown as copied.
+  const [copied, setCopied] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const action = {
+    color: colors.blue,
+    fontSize: 17,
+    fontWeight: "600",
+  } as const;
+  return (
+    <View style={{ alignItems: "center", gap: 14, paddingTop: 120 }}>
+      <Text style={{ color: colors.label, fontSize: 17, fontWeight: "600" }}>
+        Couldn't load your bots
+      </Text>
+      <Note>{message}</Note>
+      <View style={{ flexDirection: "row", gap: 28 }}>
+        <Pressable
+          onPress={() =>
+            Clipboard.setStringAsync(message).then(
+              () => setCopied(message),
+              showError,
+            )
+          }
+        >
+          <Text style={action}>{copied === message ? "Copied" : "Copy"}</Text>
+        </Pressable>
+        <Pressable
+          disabled={retrying}
+          onPress={() => {
+            setRetrying(true);
+            void store.refresh(botsKey).finally(() => setRetrying(false));
+          }}
+        >
+          <Text style={[action, retrying && { color: colors.secondary }]}>
+            Try again
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+};
+
 export default function Bots() {
   const { hosts, offline } = useComputers();
   const bots = useBots();
+  const failure = useBotsFailure();
   const seen = useSeen();
   const [query, setQuery] = useState("");
   const now = Date.now();
@@ -213,6 +266,8 @@ export default function Bots() {
           <View style={{ paddingTop: 120 }}>
             <Note>Can't reach your computers right now.</Note>
           </View>
+        ) : !bots && failure ? (
+          <Failure message={failure} />
         ) : null}
         {pinned.length ? (
           <View

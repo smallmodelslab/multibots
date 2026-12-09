@@ -16,7 +16,9 @@ export const keyParts = (key: string) =>
 type Entry = {
   value: unknown;
   loaded: boolean;
-  loading: boolean;
+  // Why it could not be loaded, the last time it was tried, until it is.
+  failure: { error: unknown } | null;
+  loading: Promise<void> | null;
   again: boolean;
   listeners: Set<() => void>;
 };
@@ -29,31 +31,35 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   };
 
   // Loads an entry again from the servers, such as after a change it showed
-  // ahead of them failed.
-  const refresh = (key: string) => {
+  // ahead of them failed. Settles once this load has.
+  const refresh = (key: string): Promise<void> => {
     const entry = entries.get(key);
-    if (!entry) return;
+    if (!entry) return Promise.resolve();
     if (entry.loading) {
       entry.again = true;
-      return;
+      return entry.loading;
     }
-    entry.loading = true;
-    load(key)
+    entry.loading = load(key)
       .then(
         (value) => {
           entry.value = value;
           entry.loaded = true;
+          entry.failure = null;
         },
-        (error: unknown) => console.error(`Loading ${key} failed:`, error),
+        (error: unknown) => {
+          entry.failure = { error };
+          console.error(`Loading ${key} failed:`, error);
+        },
       )
       .finally(() => {
-        entry.loading = false;
+        entry.loading = null;
         notify(entry);
         if (entry.again) {
           entry.again = false;
-          refresh(key);
+          void refresh(key);
         }
       });
+    return entry.loading;
   };
 
   const watch = (key: string, listener: () => void) => {
@@ -61,19 +67,27 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
     if (!entry) {
       entry = {
         again: false,
+        failure: null,
         listeners: new Set(),
         loaded: false,
-        loading: false,
+        loading: null,
         value: undefined,
       };
       entries.set(key, entry);
     }
     entry.listeners.add(listener);
-    if (!entry.loaded && !entry.loading) refresh(key);
+    if (!entry.loaded && !entry.loading) void refresh(key);
     return () => void entry.listeners.delete(listener);
   };
 
   const get = (key: string) => entries.get(key)?.value;
+
+  // Why an entry never loaded, while it hasn't: once it has, a load that
+  // fails keeps what it showed.
+  const failure = (key: string) => {
+    const entry = entries.get(key);
+    return entry && !entry.loaded ? entry.failure : null;
+  };
 
   // Changes a cached value at once, ahead of what the servers will say.
   const patch = <T>(key: string, change: (value: T) => T) => {
@@ -86,14 +100,14 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   // A bot's whiteboard changing reloads only it; anything else of a bot's
   // reloads it and the list of bots, and of which there are, everything.
   const changed = ({ botId, whiteboard }: Change) => {
-    if (!whiteboard) refresh(botsKey);
+    if (!whiteboard) void refresh(botsKey);
     for (const key of entries.keys()) {
       const [kind, bot] = keyParts(key);
       if (kind === "bots") continue;
       if (!botId || (bot === botId && (kind === "whiteboard") === !!whiteboard))
-        refresh(key);
+        void refresh(key);
     }
   };
 
-  return { changed, get, patch, refresh, watch };
+  return { changed, failure, get, patch, refresh, watch };
 };
