@@ -463,7 +463,7 @@ export class Multiwork {
       if (attempt !== this.attempt) return;
       const before = this.saved;
       this.saved = {
-        email: before?.url === url ? before.email : null,
+        email: null,
         hooks: before?.hooks ?? {},
         key,
         taken: before?.taken ?? {},
@@ -638,7 +638,7 @@ export class Multiwork {
         }
     if (changed) await this.write();
     if (this.source) this.hooks.listen(new Map(Object.entries(saved.hooks)));
-    await this.tool(
+    const published = await this.tool(
       "publish_roster",
       {
         bots: bots.map(({ accessories, hue, id, name, working }) => ({
@@ -655,6 +655,23 @@ export class Multiwork {
       },
       null,
     );
+    // The account the roster went to, which settings show as linked.
+    let email: unknown = null;
+    try {
+      email = (JSON.parse(published) as { account?: { email?: unknown } })
+        .account?.email;
+    } catch {
+      // Not JSON: no account to show.
+    }
+    if (
+      typeof email === "string" &&
+      email !== saved.email &&
+      this.saved === saved
+    ) {
+      saved.email = email;
+      await this.write();
+      this.options.onChange();
+    }
   }
 
   // A wake from the relay, checked again, taken once, in its bot's inbox.
@@ -693,10 +710,6 @@ export class Multiwork {
     for (const [each, at] of Object.entries(saved.taken))
       if (at < now - keepWakesMs) delete saved.taken[each];
     saved.taken[id] = now;
-    if (wake.user?.email && wake.user.email !== saved.email) {
-      saved.email = wake.user.email;
-      this.options.onChange();
-    }
     await this.write();
     try {
       await this.source.wake(botId, id, wakeText(wake));
