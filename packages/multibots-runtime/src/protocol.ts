@@ -508,10 +508,11 @@ export type Runtime = {
   // Signs m11 in to Multidesktop's cloud, so bots reach the user's other
   // computers.
   signInMultidesktop: () => void;
-  // Links this computer to the user's Multiwork, opening its sign-in in the
-  // browser (`open`), and settles once they allow it; or unlinks it, a link
-  // being made included, which takes its bots off Multiwork.
-  linkMultiwork: () => void;
+  // Links this computer to the user's Multiwork at `url` (an origin; the
+  // runtime's own when absent), opening its sign-in in the browser
+  // (`open`), and settles once they allow it; or unlinks it, a link being
+  // made included, which takes its bots off Multiwork.
+  linkMultiwork: (url?: string) => void;
   unlinkMultiwork: () => void;
   // The bots of Grok Bot's app on this computer, to bring over.
   grokBots: () => GrokRecipe[];

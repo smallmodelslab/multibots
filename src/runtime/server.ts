@@ -912,8 +912,8 @@ export const serve = async (again: string[]) => {
     setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()) as never,
     signInMultidesktop: () =>
       tracked("sign-in-multidesktop", () => computer?.signIn()) as never,
-    linkMultiwork: () =>
-      tracked("link-multiwork", () => multiwork.link()) as never,
+    linkMultiwork: (url) =>
+      tracked("link-multiwork", () => multiwork.link(url)) as never,
     unlinkMultiwork: () =>
       tracked("unlink-multiwork", () => multiwork.unlink()) as never,
     grokBots: () => localGrokBots(appData()) as never,

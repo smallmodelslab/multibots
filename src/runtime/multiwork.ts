@@ -31,6 +31,14 @@ const appUrl = () =>
     "",
   );
 
+// The Multiwork an app links to, as its origin.
+const originOf = (url: string) => {
+  const parsed = URL.parse(url);
+  if (parsed?.protocol !== "https:" && parsed?.protocol !== "http:")
+    throw new Error(`${url} isn't a Multiwork address.`);
+  return parsed.origin;
+};
+
 // Multiwork shows a runtime's bots offline after three minutes without a
 // roster.
 const publishMs = 100_000;
@@ -344,10 +352,11 @@ export class Multiwork {
     return done;
   }
 
-  // Signs in to Multiwork's MCP as the user allows it in their browser, and
-  // keeps the key it gives. Linking again replaces the link before, whose
-  // bots move to this one as it publishes them.
-  async link() {
+  // Signs in to Multiwork's MCP at `origin` (the runtime's own Multiwork
+  // when absent) as a bot runtime, as the user allows it in their browser,
+  // and keeps the key it gives. Linking again replaces the link before,
+  // whose bots move to this one as it publishes them.
+  async link(origin?: string) {
     if (this.unlinking)
       throw new Error("Wait for your bots to come off Multiwork first.");
     this.linking?.cancel();
@@ -362,7 +371,7 @@ export class Multiwork {
     this.options.onChange();
     const callback: Server = createServer();
     try {
-      const url = appUrl();
+      const url = origin === undefined ? appUrl() : originOf(origin);
       const resource = `${url}/mcp`;
       const json = async (to: string, init?: RequestInit) => {
         const response = await Promise.race([
@@ -456,6 +465,9 @@ export class Multiwork {
         redirect_uri: redirect,
         resource,
         response_type: "code",
+        // A bot runtime, which publishes and acts as the user's bots, not
+        // an app that only uses Multiwork; its consent page says so.
+        scope: "bots",
         state,
       }))
         authorize.searchParams.set(name, value);
