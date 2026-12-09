@@ -1,4 +1,9 @@
-import { createHash } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { homedir } from "node:os";
@@ -26,8 +31,9 @@ export const dataFolder = () =>
   );
 
 // Where the runtime of a data folder listens: a Unix socket in it, which
-// only the user reaches, or a named pipe on Windows. Either way a GUI also
-// shows the token in the folder, which only the user reads.
+// only the user reaches, or a named pipe on Windows, which others may open
+// only to read. Either way both ends then prove they know the token in the
+// folder, which only the user reads, and neither ever sends it.
 export const socketPath = (home: string) =>
   process.platform === "win32"
     ? `\\\\.\\pipe\\multibots-${createHash("sha256").update(home.toLowerCase()).digest("hex").slice(0, 16)}`
@@ -59,10 +65,36 @@ export const send = (socket: Socket, message: unknown) =>
 // still answers, and its release.
 export type Hello = { protocol: number; minimum: number; version: string };
 
+// The handshake, in which each end proves it knows the token without
+// sending it: the GUI sends a challenge, the runtime answers with its
+// hello, its own challenge and its proof, and the GUI, once the runtime's
+// proof holds, sends its own. Something else answering at the socket, as a
+// pipe another user of the computer made first, learns nothing, and is told
+// nothing a GUI then asks, such as a credential handed over.
+export const challenge = () => randomBytes(32).toString("hex");
+export const proof = (
+  token: string,
+  by: "runtime" | "gui",
+  theirs: string,
+  ours: string,
+) =>
+  createHmac("sha256", token)
+    .update(`multibots ${by}\n${theirs}\n${ours}`)
+    .digest("hex");
+export const proven = (expected: string, given: unknown) => {
+  const [a, b] = [Buffer.from(expected), Buffer.from(String(given ?? ""))];
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
 // The runtime speaks a protocol other than the GUI's: an older one, which
-// an update of the runtime fixes, or one newer than the GUI knows.
+// an update of the runtime fixes, or one newer than the GUI knows. With an
+// older one, `connection` may still ask it to `update`, and is the caller's
+// to close.
 export class ProtocolMismatch extends Error {
-  constructor(readonly runtime: Hello) {
+  constructor(
+    readonly runtime: Hello,
+    readonly connection: Connection | null,
+  ) {
     super(
       runtime.protocol < protocol
         ? `Multibots' runtime ${runtime.version} is older than this app needs.`
@@ -90,7 +122,7 @@ export class Connection {
 
   private constructor(
     private readonly socket: Socket,
-    hello: (hello: Hello) => void,
+    hello: (hello: Hello & { challenge?: unknown; proof?: unknown }) => void,
   ) {
     let greeted = false;
     lines(socket, (message) => {
@@ -100,11 +132,10 @@ export class Connection {
         error?: string;
         event?: string;
         value?: unknown;
-        hello?: Hello;
       };
       if (!greeted) {
         greeted = true;
-        const said = (message as { hello?: Hello }).hello;
+        const said = (message as { hello?: Parameters<typeof hello>[0] }).hello;
         if (said) hello(said);
         else socket.destroy();
       } else if (event !== undefined)
@@ -126,14 +157,16 @@ export class Connection {
     });
   }
 
-  // Connects to the runtime listening for `home`, and checks it speaks this
-  // GUI's protocol; refused when none listens.
+  // Connects to the runtime listening for `home`, once it has proven it is
+  // that runtime, and checks it speaks this GUI's protocol; refused when
+  // none listens.
   static async open(
     home: string,
     client: string,
     timeoutMs = 5000,
   ): Promise<Connection> {
     const token = (await readFile(tokenPath(home), "utf8")).trim();
+    const ours = challenge();
     const socket = connect(socketPath(home));
     let connection: Connection | undefined;
     const hello = await new Promise<Hello>((resolve, reject) => {
@@ -149,18 +182,38 @@ export class Connection {
       socket.once("close", () =>
         fail(new Error("Multibots' runtime closed the connection.")),
       );
-      socket.once("connect", () => send(socket, { client, protocol, token }));
+      socket.once("connect", () =>
+        send(socket, { challenge: ours, client, protocol }),
+      );
       connection = new Connection(socket, (said) => {
         clearTimeout(timer);
-        resolve(said);
+        const theirs = String(said.challenge ?? "");
+        if (
+          theirs.length !== ours.length ||
+          !proven(proof(token, "runtime", ours, theirs), said.proof)
+        ) {
+          socket.destroy();
+          return reject(
+            new Error(
+              `Something other than Multibots' runtime answered at ${socketPath(home)}.`,
+            ),
+          );
+        }
+        send(socket, { proof: proof(token, "gui", theirs, ours) });
+        resolve({
+          minimum: said.minimum,
+          protocol: said.protocol,
+          version: said.version,
+        });
       });
     });
     socket.on("error", () => {});
-    if (hello.protocol < protocol || hello.minimum > protocol) {
-      socket.destroy();
-      throw new ProtocolMismatch(hello);
-    }
     connection!.runtime = hello;
+    if (hello.protocol < protocol || hello.minimum > protocol) {
+      const older = hello.protocol < protocol;
+      if (!older) socket.destroy();
+      throw new ProtocolMismatch(hello, older ? connection! : null);
+    }
     return connection!;
   }
 

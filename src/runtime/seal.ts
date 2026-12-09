@@ -13,8 +13,10 @@ import { dataFolder } from "@wrkrsh/multibots-runtime/connect";
 // What must stay on this computer, such as a sign-in or a server's key, is
 // sealed with a key the system keychain keeps: the login keychain on macOS,
 // the Secret Service on Linux, and on Windows a file only the user's
-// Windows sign-in opens (DPAPI). Linux without a keyring has no keychain,
-// so there it is a file only the user can read, as Codex keeps its sign-in.
+// Windows sign-in opens (DPAPI). Linux with no Secret Service at all has no
+// keychain, so there it is a file only the user can read, as Codex keeps
+// its sign-in; one whose keyring is locked or failing is refused instead,
+// and nothing sealed with a key is ever written again without it.
 
 // A sealed file: these bytes, a nonce, the tag and the text, sealed with
 // AES-256-GCM. A file that starts with `{` is unsealed JSON; any other was
@@ -22,6 +24,16 @@ import { dataFolder } from "@wrkrsh/multibots-runtime/connect";
 // safeStorage, which only that app opens (`handedOver`).
 const magic = Buffer.from("MBS1");
 
+// A program's output, or why it failed: its exit code, what it said, and
+// whether it is missing.
+class Failed extends Error {
+  constructor(
+    readonly code: number | string | undefined,
+    readonly said: string,
+  ) {
+    super(said || `exited with ${code}`);
+  }
+}
 const exec = (file: string, args: string[], input?: string) =>
   new Promise<string>((resolve, reject) => {
     const child = execFile(
@@ -30,7 +42,12 @@ const exec = (file: string, args: string[], input?: string) =>
       { windowsHide: true },
       (error, stdout, stderr) =>
         error
-          ? reject(new Error(stderr.trim() || error.message))
+          ? reject(
+              new Failed(
+                (error as NodeJS.ErrnoException).code ?? undefined,
+                stderr.trim(),
+              ),
+            )
           : resolve(stdout),
     );
     child.stdin?.end(input ?? "");
@@ -39,11 +56,15 @@ const exec = (file: string, args: string[], input?: string) =>
 // The key of one data folder, as the keychain knows it.
 const account = () => createHash("sha256").update(dataFolder()).digest("hex");
 
-// Where the keychain keeps the key; null without one, as on Linux without
-// a keyring.
+// No keychain on this computer at all: only Linux with no Secret Service
+// running, or no `secret-tool` to reach it.
+class NoKeychain extends Error {}
+
+// Where the keychain keeps the key: null when it has none for this data
+// folder. Anything else that goes wrong, as a locked keyring, throws.
 const keychains: Record<
   string,
-  { get(): Promise<string | null>; set(key: string): Promise<void> } | null
+  { get(): Promise<string | null>; set(key: string): Promise<void> }
 > = {
   darwin: {
     get: () =>
@@ -56,7 +77,11 @@ const keychains: Record<
         "-w",
       ]).then(
         (key) => key.trim() || null,
-        () => null,
+        (error: Failed) => {
+          // errSecItemNotFound.
+          if (error.code === 44) return null;
+          throw new Error(`The login keychain didn't open: ${error.message}`);
+        },
       ),
     // Through security's own prompt, so the key never shows in a process
     // list.
@@ -64,7 +89,7 @@ const keychains: Record<
       exec(
         "security",
         ["-i"],
-        `add-generic-password -U -s Multibots -l "Multibots runtime" -a ${account()} -w ${key}\n`,
+        `add-generic-password -s Multibots -l "Multibots runtime" -a ${account()} -w ${key}\n`,
       ).then(() => {}),
   },
   linux: {
@@ -77,7 +102,12 @@ const keychains: Record<
         account(),
       ]).then(
         (key) => key.trim() || null,
-        () => null,
+        (error: Failed) => {
+          if (absent(error)) throw new NoKeychain();
+          // Found nothing: it says nothing and exits 1.
+          if (error.code === 1 && !error.said) return null;
+          throw new Error(`The keyring didn't open: ${error.message}`);
+        },
       ),
     set: (key) =>
       exec(
@@ -91,7 +121,15 @@ const keychains: Record<
           account(),
         ],
         key,
-      ).then(() => {}),
+      ).then(
+        () => {},
+        (error: Failed) => {
+          if (absent(error)) throw new NoKeychain();
+          throw new Error(
+            `The keyring didn't keep Multibots' key: ${error.message}`,
+          );
+        },
+      ),
   },
   win32: {
     get: async () => {
@@ -129,35 +167,70 @@ const keychains: Record<
   },
 };
 
-// The key, made the first time; null where there is no keychain.
+// No Secret Service to ask: secret-tool is missing, or D-Bus has none.
+const absent = (error: Failed) =>
+  error.code === "ENOENT" ||
+  /org\.freedesktop\.secrets|ServiceUnknown|autolaunch D-Bus|dbus-launch|Could not connect/i.test(
+    error.said,
+  );
+
+// The files of this data folder sealed with a key.
+const keySealed = async () => {
+  const home = dataFolder();
+  const found: string[] = [];
+  for (const path of await sealedFiles(home)) {
+    const saved = await readFile(join(home, path)).catch(() => null);
+    if (saved?.subarray(0, magic.length).equals(magic)) found.push(path);
+  }
+  return found;
+};
+
+// The key, made the first time; null where there is no keychain. Never made
+// again while files sealed with one remain, and never null for them.
 let loaded: Promise<Buffer | null> | null = null;
 const sealingKey = () =>
   (loaded ??= (async () => {
-    const keychain = keychains[process.platform];
-    if (!keychain) return null;
-    const saved = await keychain.get();
-    if (saved) return Buffer.from(saved, "hex");
-    const made = randomBytes(32).toString("hex");
+    const keychain = keychains[process.platform]!;
     try {
+      const saved = await keychain.get();
+      if (saved) return Buffer.from(saved, "hex");
+      const left = await keySealed();
+      if (left.length)
+        throw new Error(
+          `The system keychain has lost Multibots' key, which ${left.join(", ")} need. Restore the keychain from a backup, or move them out of ${dataFolder()} to start over without them.`,
+        );
+      const made = randomBytes(32).toString("hex");
       await keychain.set(made);
+      if ((await keychain.get()) !== made)
+        throw new Error("The system keychain didn't keep Multibots' key.");
+      return Buffer.from(made, "hex");
     } catch (error) {
-      // Linux without a keyring keeps what it seals in files only the
-      // user reads.
-      if (process.platform === "linux") return null;
-      throw error;
+      if (!(error instanceof NoKeychain)) throw error;
+      const left = await keySealed();
+      if (left.length)
+        throw new Error(
+          `${left.join(", ")} were sealed with your keyring, which isn't running. Start it (such as GNOME Keyring), then start Multibots again.`,
+        );
+      return null;
     }
-    if ((await keychain.get()) !== made)
-      throw new Error("The system keychain didn't keep Multibots' key.");
-    return Buffer.from(made, "hex");
-  })());
+  })().catch((error: unknown) => {
+    // Asked again next time, as once the keychain is unlocked.
+    loaded = null;
+    throw error;
+  }));
 
-const seal = async (text: string) => {
+const seal = async (file: string, text: string) => {
   const key = await sealingKey();
-  if (!key) return Buffer.from(text);
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, nonce);
-  const body = Buffer.concat([cipher.update(text), cipher.final()]);
-  return Buffer.concat([magic, nonce, cipher.getAuthTag(), body]);
+  if (key) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, nonce);
+    const body = Buffer.concat([cipher.update(text), cipher.final()]);
+    return Buffer.concat([magic, nonce, cipher.getAuthTag(), body]);
+  }
+  const saved = await readFile(file).catch(() => null);
+  if (saved?.subarray(0, magic.length).equals(magic))
+    throw new Error(`${file} was sealed with a keyring, so it stays sealed.`);
+  return Buffer.from(text);
 };
 
 // Whether a file's bytes were sealed by the Multibots app before the
@@ -205,11 +278,20 @@ const inTurn = (file: string, make: () => Promise<unknown>) => {
 };
 
 // Written whole or not at all, so one cut short when the runtime is killed
-// leaves the one before.
-export const writeSealed = (file: string, value: unknown) => {
+// leaves the one before. With `check`, the copy is opened again and must
+// hold the value before it replaces what was there.
+export const writeSealed = (file: string, value: unknown, check = false) => {
   const text = JSON.stringify(value);
   return inTurn(file, async () => {
-    await writeFile(`${file}.tmp`, await seal(text), { mode: 0o600 });
+    const sealed = await seal(file, text);
+    await writeFile(`${file}.tmp`, sealed, { mode: 0o600 });
+    if (
+      check &&
+      JSON.stringify(await unseal(await readFile(`${file}.tmp`))) !== text
+    ) {
+      await rm(`${file}.tmp`, { force: true });
+      throw new Error(`${file} didn't read back as it was sealed.`);
+    }
     await rename(`${file}.tmp`, file);
   });
 };

@@ -513,11 +513,21 @@ export type Runtime = {
   // before the runtime, by their paths in it, which that app's identity
   // alone opens. The runtime starts once each is handed over.
   sealedFiles: () => string[];
-  // One of them, opened: the runtime seals it its own way.
-  handOver: (path: string, value: unknown) => void;
-  // Installs the newest release of the runtime's channel, which the
-  // runtime then moves to, for a GUI that needs a newer protocol.
-  update: () => { latest: string; available: boolean };
+  // One of them, opened: the runtime seals it its own way, and replaces
+  // the app's bytes only once it has opened its own copy again. With
+  // `opened` false the app could not open it, as the app before the runtime
+  // could not either: the runtime keeps its bytes beside it, goes on without
+  // it, and answers what the user can do instead.
+  handOver: (path: string, value: unknown, opened: boolean) => string | null;
+  // Installs the newest release, which the runtime then moves to at once:
+  // its own channel's, or for a GUI that needs a newer protocol than this
+  // runtime speaks, the GUI's channel's. Refused when no release newer than
+  // this one is out and this one is older than the GUI needs. A GUI of any
+  // protocol may ask this.
+  update: (request?: { channel: ChannelName; protocol: number }) => {
+    latest: string;
+    available: boolean;
+  };
   // Stops the runtime, as `multibots down` does after the login service.
   quit: () => void;
 };

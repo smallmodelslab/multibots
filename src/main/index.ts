@@ -6,6 +6,7 @@ import {
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeTheme,
@@ -142,6 +143,10 @@ let flags: string[] | null = null;
 const waiting = new Set<() => void>();
 const setStatus = (next: RuntimeStatus) => {
   status = next;
+  // Whether this release works shows once the runtime answers; while it is
+  // installed, started or out of reach, it is neither confirmed nor rolled
+  // back for not being ready.
+  updates().pauseReady(next.step !== "connected" && next.step !== "connecting");
   broadcast("multibots:runtime-status", next);
   for (const wake of waiting) wake();
   waiting.clear();
@@ -169,13 +174,48 @@ const pushState = () => {
 
 // Credentials the app sealed before the runtime, with safeStorage, which
 // only this app's identity opens: opened once and handed to the runtime,
-// which seals them its own way.
+// which seals them its own way. One that doesn't open is handed as such:
+// the runtime goes on without it where the app before it did, and else says
+// what to do. What the user must do again, it answers.
 const handOver = async (connection: Connection) => {
+  if (!safeStorage.isEncryptionAvailable())
+    throw new Error(
+      "Multibots can't open what it saved before this update: the system keychain isn't available. Unlock it, then try again.",
+    );
+  const notes: string[] = [];
   for (const path of await connection.call("sealedFiles")) {
-    const saved = await readFile(join(home, path));
-    const value = JSON.parse(safeStorage.decryptString(saved)) as unknown;
-    await connection.call("handOver", path, value);
+    const saved = await readFile(join(home, path)).catch(() => null);
+    if (!saved) continue;
+    let value: unknown = null;
+    let opened = true;
+    try {
+      value = JSON.parse(safeStorage.decryptString(saved)) as unknown;
+    } catch (error) {
+      opened = false;
+      logError("runtime", "A sealed file couldn't be opened to hand over.", {
+        error,
+        path,
+      });
+    }
+    const note = await connection.call("handOver", path, value, opened);
+    if (note) notes.push(note);
   }
+  return notes;
+};
+
+// What the user must do again after a hand-over, said once, over the
+// window.
+const tell = (notes: string[]) => {
+  if (!notes.length) return;
+  const [window] = windows;
+  const options = {
+    detail: notes.join("\n\n"),
+    message: "Some of what Multibots saved before couldn't be opened",
+    type: "warning" as const,
+  };
+  void (window
+    ? dialog.showMessageBox(window, options)
+    : dialog.showMessageBox(options));
 };
 
 // A runtime of one's own, as `bun run dev` runs the source.
@@ -196,7 +236,7 @@ const reach = () =>
           runtime: ownRuntime?.length ? ownRuntime : undefined,
           verify: app.isPackaged,
         });
-        await handOver(connection);
+        tell(await handOver(connection));
         await connection.call("registerRenderer", renderCommand());
         if (flags) await connection.call("setFlags", flags);
         connection.on("state", (next) => {

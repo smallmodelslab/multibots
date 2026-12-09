@@ -1,13 +1,10 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import {
-  lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
-  readlink,
   realpath,
   rename,
   rm,
@@ -18,16 +15,18 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 
+import { protocol, type ChannelName } from "@wrkrsh/multibots-runtime";
 import {
   command,
+  commandTarget,
   downloads,
   executable,
   installFolder,
   product,
   target,
-  verifySignature,
+  unpackRelease,
+  verifyRelease,
   versionsFolder,
 } from "@wrkrsh/multibots-runtime/install";
 
@@ -52,10 +51,13 @@ export const VERSION =
 export const RELEASE =
   typeof MULTIBOTS_RUNTIME_RELEASE === "boolean" && MULTIBOTS_RUNTIME_RELEASE;
 
-const run = promisify(execFile);
 const versions = versionsFolder();
 // The last release that came up here, which one on probation goes back to.
 const healthy = join(installFolder(), "healthy");
+
+// How `serve` ends to move to the release the command leads to, which `run`
+// starts in its place.
+export const moving = 75;
 
 // X.Y.Z or X.Y.Z-<prerelease>, such as X.Y.Z-nightly.N.
 const SEMVER =
@@ -82,7 +84,7 @@ export const newer = (a: string | undefined, b: string) => {
 };
 
 // X.Y.Z follows stable and X.Y.Z-nightly.N nightly.
-export const channel =
+export const channel: ChannelName =
   SEMVER.exec(VERSION)?.[4]?.split(".")[0] === "nightly" ? "nightly" : "stable";
 
 const real = (path: string) => realpath(path).catch(() => undefined);
@@ -95,10 +97,7 @@ export const installed = async () =>
 
 // The installed release the command on the PATH leads to.
 export const linked = async () => {
-  const target =
-    process.platform === "win32"
-      ? /"([^"]+)"/.exec(await readFile(command(), "utf8").catch(() => ""))?.[1]
-      : await readlink(command()).catch(() => "");
+  const target = await commandTarget();
   if (!target || basename(target) !== executable) return undefined;
   const version = basename(dirname(target));
   if (!SEMVER.test(version)) return undefined;
@@ -151,7 +150,8 @@ const point = async (version: string) => {
 
 // Installs release `version`, unpacking `archive` unless it is installed
 // already, and points the command at it unless that leads to a newer one.
-// The release appears in versions/ only once every check has passed.
+// The release appears in versions/ only once every check has passed, and
+// one kept from before is checked again before the command leads to it.
 export const install = async (version: string, archive?: string) => {
   if (!SEMVER.test(version))
     throw new Error(`${version} is not a release version.`);
@@ -162,14 +162,14 @@ export const install = async (version: string, archive?: string) => {
         throw new Error(`Multibots' runtime ${version} is not installed.`);
       const partial = join(versions, `.${version}.partial`);
       await rm(partial, { force: true, recursive: true });
-      await mkdir(partial);
       try {
-        await unpack(archive, partial, version);
+        await unpackRelease(archive, partial, version);
+        await verifyRelease(partial, version, RELEASE);
         await rename(partial, release);
       } finally {
         await rm(partial, { force: true, recursive: true });
       }
-    }
+    } else await verifyRelease(release, version, RELEASE);
     // Installed by hand, a release that failed here is taken again.
     await rm(`${release}.rejected`, { force: true });
     if (!newer(await linked(), version)) await point(version);
@@ -192,38 +192,17 @@ export const installArchive = async (path: string) => {
   return version;
 };
 
-// Unpacks a release and checks it holds only files and directories, that
-// a release build's runtime carries our signature, and that it runs here.
-const unpack = async (archive: string, dir: string, version: string) => {
-  await run("tar", ["-xzf", archive, "-C", dir]);
-  for (const name of await readdir(dir, { recursive: true })) {
-    const found = await lstat(join(dir, name));
-    if (!found.isDirectory() && !(found.isFile() && found.nlink === 1))
-      throw new Error(
-        `Multibots' runtime ${version} holds ${name}, which is not a file.`,
-      );
-  }
-  const runtime = join(dir, executable);
-  if (RELEASE) await verifySignature(runtime);
-  const reported = await run(runtime, ["--version"], {
-    timeout: 60_000,
-    windowsHide: true,
-  }).then(
-    ({ stdout }) => stdout.trim(),
-    (error: Error) => error.message,
-  );
-  if (reported !== `multibots ${version}`)
-    throw new Error(
-      `Multibots' runtime ${version} cannot run here: ${reported}`,
-    );
-};
-
-// The catalog's release for this release's channel, and whether it is an
-// update: newer than this one and not failed here. With `apply`, also
-// installs it.
-export const update = async (apply: boolean) => {
+// The catalog's release for a channel, this release's unless a GUI asks
+// for its own, and whether it is an update: newer than this one and not
+// failed here. With `apply`, also installs it. A GUI that needs a newer
+// protocol than this release's is refused when there is no newer release.
+export const update = async (
+  apply: boolean,
+  request?: { channel: ChannelName; protocol: number },
+) => {
+  const from = request?.channel ?? channel;
   const response = await fetch(
-    `${downloads()}/${product}/channels/${channel}.json`,
+    `${downloads()}/${product}/channels/${from}.json`,
     { signal: AbortSignal.timeout(60_000) },
   );
   if (!response.ok)
@@ -236,6 +215,10 @@ export const update = async (apply: boolean) => {
     throw new Error(`The release catalog names no version: ${catalog.version}`);
   const latest = catalog.version;
   const available = newer(latest, VERSION) && !rejected(latest);
+  if (!available && request && request.protocol > protocol)
+    throw new Error(
+      `No release of Multibots' runtime on ${from} is newer than ${VERSION}, which is older than this app needs. Try again once one is out.`,
+    );
   if (!available || !apply) return { available, latest };
   if (existsSync(join(versions, latest))) {
     await install(latest);
@@ -313,9 +296,13 @@ export const settle = () =>
       await rename(`${healthy}.new`, healthy);
     }
     const keep = [VERSION, await linked()];
+    // A release still running, as Windows keeps one whose program the login
+    // task's `run` started, goes at a later settle.
     for (const entry of await readdir(versions))
       if (!keep.includes(entry) && !entry.endsWith(".rejected"))
-        await rm(join(versions, entry), { force: true, recursive: true });
+        await rm(join(versions, entry), { force: true, recursive: true }).catch(
+          () => {},
+        );
   });
 
 // This release did not come up on probation: it is rejected and the

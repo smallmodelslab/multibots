@@ -497,9 +497,10 @@ export class Bots {
     }, 60_000);
   }
 
-  // Stops every run and voice chat, settling once the runs, and the
-  // commands taken before, have ended.
-  close() {
+  // Takes no more commands and stops every run and voice chat, settling
+  // once the commands taken before, with their writes, and the runs have
+  // ended, a run one of those commands started too.
+  async close() {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
     if (this.scanner) clearInterval(this.scanner);
@@ -509,7 +510,12 @@ export class Bots {
       bot.calls += 1;
       bot.call?.close();
     }
-    return Promise.allSettled(this.runs);
+    while (this.runs.size) await Promise.allSettled([...this.runs]);
+  }
+
+  // Whether nothing here is under way: no bot held, no command or run.
+  idle() {
+    return this.running() === 0 && this.runs.size === 0;
   }
 
   // The server that writes a bot now.

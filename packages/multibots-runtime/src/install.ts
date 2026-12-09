@@ -1,14 +1,25 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  readlink,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
 
 import { Connection, dataFolder, ProtocolMismatch } from "./connect";
-import type { ChannelName } from "./protocol";
+import { protocol, type ChannelName } from "./protocol";
 
 const run = promisify(execFile);
 
@@ -53,6 +64,19 @@ export const command = () =>
 export const downloads = () =>
   process.env.MULTIBOTS_DOWNLOADS || "https://downloads.wrkrsh.com";
 
+// The executable the command leads to, run directly rather than through a
+// shell, so no path needs quoting: the link's target, or the one the .cmd
+// names on Windows.
+export const commandTarget = async () => {
+  const found =
+    process.platform === "win32"
+      ? /^@"([^"]+)"/.exec(
+          await readFile(command(), "utf8").catch(() => ""),
+        )?.[1]
+      : await readlink(command()).catch(() => undefined);
+  return found && existsSync(found) ? found : undefined;
+};
+
 // What getting the runtime going is doing, for a GUI to show.
 export type Progress =
   | { step: "connecting" }
@@ -64,7 +88,8 @@ export type Progress =
 export type Options = {
   // The GUI, by name, as the runtime logs it.
   client: string;
-  // The channel to install from when there is no runtime yet.
+  // The channel to install from when there is no runtime yet, and to update
+  // one from that is older than the GUI needs.
   channel: ChannelName;
   // Whether a downloaded runtime must carry our signature: every released
   // GUI; builds from source take what the catalog has.
@@ -76,23 +101,26 @@ export type Options = {
   runtime?: string[];
 };
 
-// Runs a command of the runtime's; the release on the PATH unless given.
-const runtime = (args: string[], use = [command()]) =>
-  run(use[0]!, [...use.slice(1), ...args], {
-    // A .cmd runs through the shell on Windows.
-    shell: process.platform === "win32",
-    timeout: 120_000,
-    windowsHide: true,
-  });
+// Runs a command of the installed runtime's, or of `file`.
+const runtime = async (args: string[], file?: string) => {
+  const found = file ?? (await commandTarget());
+  if (!found) throw new Error("Multibots' runtime isn't installed.");
+  return run(found, args, { timeout: 120_000, windowsHide: true });
+};
 
-// Connects to the runtime, waiting up to `ms` for one to listen.
+// Connects to the runtime, waiting up to `ms` for one of this GUI's
+// protocol to listen: a runtime of an older one may still be at work, as
+// it hands over to the release it updates to.
 const reach = async (home: string, client: string, ms: number) => {
   const until = Date.now() + ms;
   for (;;) {
     try {
       return await Connection.open(home, client);
     } catch (error) {
-      if (error instanceof ProtocolMismatch || Date.now() > until) throw error;
+      if (error instanceof ProtocolMismatch) error.connection?.close();
+      const older = error instanceof ProtocolMismatch && error.runtimeOlder;
+      if ((error instanceof ProtocolMismatch && !older) || Date.now() > until)
+        throw error;
       await delay(250);
     }
   }
@@ -101,21 +129,30 @@ const reach = async (home: string, client: string, ms: number) => {
 // A GUI's runtime: the one running for this data folder, else the
 // installed one started, else one installed from the release catalog and
 // started, all registered to start at login. A runtime of an older
-// protocol is updated first.
+// protocol is updated first, from the GUI's channel.
 export const ensureRuntime = async (options: Options) => {
   const home = dataFolder();
   const progress = options.onProgress ?? (() => {});
   progress({ step: "connecting" });
-  const connected = await reach(home, options.client, 0).catch(
+  const connected = await Connection.open(home, options.client).catch(
     (error: unknown) => error,
   );
   if (connected instanceof Connection) return connected;
   if (connected instanceof ProtocolMismatch) {
-    if (!connected.runtimeOlder || options.runtime) throw connected;
+    if (!connected.connection || options.runtime) {
+      connected.connection?.close();
+      throw connected;
+    }
     progress({ step: "updating" });
-    await runtime(["update"]);
-    // The runtime moves to it once nothing depends on it, or at once
-    // when asked by a GUI that cannot use it.
+    try {
+      await connected.connection.call("update", {
+        channel: options.channel,
+        protocol,
+      });
+    } finally {
+      connected.connection.close();
+    }
+    // The runtime moves to it at once, as a GUI that cannot use it asked.
     return reach(home, options.client, 10 * 60_000);
   }
   if (options.runtime) {
@@ -128,7 +165,7 @@ export const ensureRuntime = async (options: Options) => {
     }).unref();
     return reach(home, options.client, 60_000);
   }
-  if (!existsSync(command()))
+  if (!(await commandTarget()))
     await install(options, progress).catch((error: unknown) => {
       // A fetch that never reached the server says only that it failed.
       if (error instanceof TypeError)
@@ -147,10 +184,10 @@ type Catalog = {
   assets: { name: string; url: string; sha256: string; size: number }[];
 };
 
-// Installs the catalog's newest release: checks the archive's checksum
-// and, for a released GUI, the signature of the runtime inside, then hands
-// the archive to that runtime's `install`, which installs it as an update
-// does.
+// Installs the catalog's newest release: checks the archive's checksum,
+// unpacks and verifies it as an update is (`unpackRelease`,
+// `verifyRelease`), then hands the archive to that runtime's `install`,
+// which installs it as an update does.
 const install = async (
   options: Options,
   progress: (progress: Progress) => void,
@@ -194,19 +231,135 @@ const install = async (
     await writeFile(archive, Buffer.concat(chunks));
     progress({ step: "installing" });
     const unpacked = join(folder, "release");
-    await mkdir(unpacked);
-    await run("tar", ["-xzf", archive, "-C", unpacked]);
-    const downloaded = join(unpacked, executable);
-    if (options.verify) await verifySignature(downloaded);
-    await runtime(["install", archive], [downloaded]);
+    await unpackRelease(archive, unpacked, catalog.version);
+    await verifyRelease(unpacked, catalog.version, options.verify);
+    await runtime(["install", archive], join(unpacked, executable));
   } finally {
     await rm(folder, { force: true, recursive: true });
   }
 };
 
-// Our Developer ID team on macOS, and on Windows the Authenticode signature
-// Artifact Signing gives; Linux has only the catalog's checksum.
+// Unpacks a release archive into `dir`, which it makes, once every entry
+// has been read and checked: plain files and folders only, each inside
+// `dir`. Anything else, such as a link, refuses the whole archive before a
+// file is written.
+export const unpackRelease = async (
+  archive: string,
+  dir: string,
+  version: string,
+) => {
+  const refuse = (why: string) =>
+    new Error(`Multibots' runtime ${version} can't be installed: ${why}`);
+  const tar = gunzipSync(await readFile(archive));
+  const entries: {
+    path: string;
+    folder: boolean;
+    mode: number;
+    data: Buffer;
+  }[] = [];
+  const field = (block: Buffer, at: number, length: number) =>
+    block
+      .subarray(at, at + length)
+      .toString("utf8")
+      .replace(/\0.*$/s, "");
+  const octal = (block: Buffer, at: number, length: number) =>
+    parseInt(field(block, at, length).trim() || "0", 8);
+  // A pax or GNU header names the entry after it.
+  let named: string | null = null;
+  for (let at = 0; at + 512 <= tar.length;) {
+    const block = tar.subarray(at, at + 512);
+    if (block.every((byte) => byte === 0)) break;
+    const size = octal(block, 124, 12);
+    const type = String.fromCharCode(block[156]!);
+    const data = tar.subarray(at + 512, at + 512 + size);
+    if (data.length !== size) throw refuse("the archive is cut short.");
+    at += 512 + Math.ceil(size / 512) * 512;
+    if (type === "x" || type === "g") {
+      // Records of `<length> <key>=<value>\n`; only a path matters.
+      if (type === "x")
+        for (const record of data.toString("utf8").split("\n")) {
+          const match = /^\d+ path=(.*)$/s.exec(record);
+          if (match) named = match[1]!;
+        }
+      continue;
+    }
+    if (type === "L") {
+      named = data.toString("utf8").replace(/\0.*$/s, "");
+      continue;
+    }
+    const prefix = field(block, 345, 155);
+    const raw =
+      named ??
+      (prefix ? `${prefix}/${field(block, 0, 100)}` : field(block, 0, 100));
+    named = null;
+    if (type !== "0" && type !== "\0" && type !== "5")
+      throw refuse(`${raw} is not a file or a folder.`);
+    if (
+      raw.includes("\\") ||
+      posix.isAbsolute(raw) ||
+      raw.split("/").includes("..")
+    )
+      throw refuse(`${raw} is outside the release.`);
+    const path = posix.normalize(raw.replace(/^(\.\/)+/, ""));
+    if (path === "." || path === "./") continue;
+    entries.push({
+      data,
+      folder: type === "5",
+      mode: octal(block, 100, 8),
+      path: path.replace(/\/$/, ""),
+    });
+  }
+  await mkdir(dir, { recursive: true });
+  for (const entry of entries) {
+    const to = join(dir, ...entry.path.split("/"));
+    if (entry.folder) {
+      await mkdir(to, { recursive: true });
+      continue;
+    }
+    await mkdir(dirname(to), { recursive: true });
+    await writeFile(to, entry.data, { flag: "wx" });
+    if (process.platform !== "win32") await chmod(to, entry.mode & 0o755);
+  }
+};
+
+// Checks a release unpacked in `dir` before it is used, whether it was just
+// unpacked or kept from before: only plain files and folders, the runtime
+// carrying our signature when `signed`, and running here as `version`.
+export const verifyRelease = async (
+  dir: string,
+  version: string,
+  signed: boolean,
+) => {
+  for (const name of await readdir(dir, { recursive: true })) {
+    const found = await lstat(join(dir, name));
+    if (!found.isDirectory() && !(found.isFile() && found.nlink === 1))
+      throw new Error(
+        `Multibots' runtime ${version} holds ${name}, which is not a file.`,
+      );
+  }
+  const file = join(dir, executable);
+  if (signed) await verifySignature(file);
+  const reported = await run(file, ["--version"], {
+    timeout: 60_000,
+    windowsHide: true,
+  }).then(
+    ({ stdout }) => stdout.trim(),
+    (error: Error) => error.message,
+  );
+  if (reported !== `multibots ${version}`)
+    throw new Error(
+      `Multibots' runtime ${version} cannot run here: ${reported}`,
+    );
+};
+
+// Our Developer ID team on macOS; on Windows a valid, timestamped
+// Authenticode signature by the publisher that signed this program, the
+// Multibots app or the runtime, as electron-updater checks the app's own.
+// Linux has only the catalog's checksum.
 export const verifySignature = async (file: string) => {
+  const unsigned = new Error(
+    "The downloaded runtime does not carry Multibots' signature.",
+  );
   if (process.platform === "darwin")
     await run("codesign", [
       "--verify",
@@ -214,23 +367,31 @@ export const verifySignature = async (file: string) => {
       '-R=anchor apple generic and certificate leaf[subject.OU] = "XXNRV4ZNU8"',
       file,
     ]).catch(() => {
-      throw new Error(
-        "The downloaded runtime does not carry Multibots' signature.",
-      );
+      throw unsigned;
     });
   else if (process.platform === "win32") {
     const { stdout } = await run(
       "powershell.exe",
       [
         "-NoProfile",
+        "-NonInteractive",
         "-Command",
-        "(Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNED).Status",
+        [
+          "$name = { param($s) $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }",
+          "$theirs = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNED",
+          "$ours = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNER",
+          "if ($theirs.Status -eq 'Valid' -and $ours.Status -eq 'Valid' -and $theirs.TimeStamperCertificate -and [string]::Equals((& $name $theirs), (& $name $ours), [StringComparison]::Ordinal)) { 'ours' }",
+        ].join("; "),
       ],
-      { env: { ...process.env, MULTIBOTS_SIGNED: file }, windowsHide: true },
-    );
-    if (stdout.trim() !== "Valid")
-      throw new Error(
-        "The downloaded runtime does not carry Multibots' signature.",
-      );
+      {
+        env: {
+          ...process.env,
+          MULTIBOTS_SIGNED: file,
+          MULTIBOTS_SIGNER: process.execPath,
+        },
+        windowsHide: true,
+      },
+    ).catch(() => ({ stdout: "" }));
+    if (stdout.trim() !== "ours") throw unsigned;
   }
 };

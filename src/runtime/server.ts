@@ -1,8 +1,15 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { connect, createServer, type Socket } from "node:net";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,8 +27,11 @@ import {
   type RuntimeState,
 } from "@wrkrsh/multibots-runtime";
 import {
+  challenge,
   dataFolder,
   lines,
+  proof,
+  proven,
   send,
   socketPath,
   tokenPath,
@@ -43,12 +53,13 @@ import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Computer } from "./computer";
 import { localGrokBots } from "./grokBot";
+import { lockDataFolder } from "./lock";
 import { logError } from "./log";
 import { OwnModels } from "./ownModels";
 import { defaultPort, type HostInfo } from "../shared/peer";
 import { Peers } from "./peers";
 import { Plugins } from "./plugins";
-import { follow, update, VERSION } from "./release";
+import { follow, moving, update, VERSION } from "./release";
 import { Replica } from "./replica";
 import { appSealed, readSealed, writeSealed } from "./seal";
 import { Webhooks, type SavedWebhook } from "./webhooks";
@@ -166,19 +177,37 @@ const untracked = new Set<Command["type"]>([
   "whiteboard.save",
 ]);
 
-// Whether a runtime answers at `path`.
-const answers = (path: string) =>
-  new Promise<boolean>((done) => {
-    const probe = connect(path)
-      .once("connect", () => {
-        probe.destroy();
-        done(true);
-      })
-      .once("error", () => done(false));
+// A GUI connected over the socket, by the name it gave. One of a protocol
+// this runtime doesn't speak may only ask it to `update`.
+type Client = { socket: Socket; name: string; limited: boolean };
+
+// Listens at the socket; null when another holds it, as a runtime of the
+// data folder does on Windows, where the pipe is the lock.
+const listen = (server: Server, path: string) =>
+  new Promise<boolean>((done, fail) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? done(false) : fail(error),
+    );
+    server.listen(path, () => done(true));
   });
 
-// A GUI connected over the socket, by the name it gave.
-type Client = { socket: Socket; name: string };
+// Files the app sealed before the runtime that the app before the runtime
+// got by without, as it did when one couldn't be opened, and what to do
+// without each.
+const tolerated = (file: string) =>
+  file === "webhooks.json" || /^bots\/[^/]+\/webhooks\.sealed$/.test(file);
+const withoutIt = (file: string) =>
+  `Multibots couldn't open ${file}, which it saved before this update, and goes on without it; its bytes are kept as ${file}.unopened in ${dataFolder()}. Copy the webhook URLs and secrets of the routines it held to their senders again.`;
+// What a computer goes without when the user moves one of the others out.
+const lost: { [file: string]: string } = {
+  "chatgpt.json": "you sign in to ChatGPT again",
+  "own-models.json": "you connect your own models again",
+  "pairing.json":
+    "this computer gets a new pairing code, and you copy your other computers' code into its Settings again",
+  "plugins.json": "you enter your Composio API key again",
+};
+const needed = (file: string) =>
+  `Multibots couldn't open ${file}, which it saved before this update. If your system asked whether Multibots may use its keychain, allow it, then try again. Otherwise move ${file} out of ${dataFolder()} and try again to go on without it: ${lost[file] ?? "what it held is set up again"}.`;
 
 // What a GUI may ask before the runtime has started, such as handing over
 // what it needs to start.
@@ -199,12 +228,18 @@ export const serve = async (again: string[]) => {
   // otherwise read every conversation and file.
   await mkdir(home, { recursive: true });
   if (process.platform !== "win32") await chmod(home, 0o700);
+  if (!lockDataFolder(home)) return null;
   const path = socketPath(home);
-  if (await answers(path)) return null;
-  if (process.platform !== "win32") await rm(path, { force: true });
-  // Only the user reads it, so only the user's GUIs connect.
+  // Only the user reads it, so only the user's GUIs prove they know it.
+  // Written before the socket listens where the lock is a file, so a GUI
+  // that connects reads this one; a GUI that reads the one before meanwhile
+  // on Windows fails its proof, and tries again.
   const token = randomBytes(32).toString("hex");
-  await writeFile(tokenPath(home), token, { mode: 0o600 });
+  const writeToken = () => writeFile(tokenPath(home), token, { mode: 0o600 });
+  if (process.platform !== "win32") {
+    await rm(path, { force: true });
+    await writeToken();
+  }
 
   const clients = new Set<Client>();
   // The GUI that asked last, which opens what the runtime has opened.
@@ -213,10 +248,12 @@ export const serve = async (again: string[]) => {
     event: E,
     value: RuntimeEvents[E],
   ) => {
-    for (const client of clients) send(client.socket, { event, value });
+    for (const client of clients)
+      if (!client.limited) send(client.socket, { event, value });
   };
   const openUrl = (url: string) => {
-    const to = asking && clients.has(asking) ? asking : [...clients].at(-1);
+    const full = [...clients].filter((client) => !client.limited);
+    const to = asking && full.includes(asking) ? asking : full.at(-1);
     if (to) send(to.socket, { event: "open", value: url });
     else openInBrowser(url);
   };
@@ -231,6 +268,10 @@ export const serve = async (again: string[]) => {
   let sealed = await appSealed(home);
   let handed = () => {};
   const allHanded = new Promise<void>((done) => (handed = done));
+  const reseal = async () => {
+    sealed = await appSealed(home);
+    if (!sealed.length) handed();
+  };
   if (!sealed.length) handed();
   let stopping: Promise<void> | null = null;
   let shutDown = async () => {};
@@ -246,23 +287,33 @@ export const serve = async (again: string[]) => {
     Runtime,
     "handOver" | "quit" | "registerRenderer" | "sealedFiles" | "update"
   > = {
-    sealedFiles: () => sealed as never,
-    handOver: (file, value) =>
+    // Read anew, as after the user moved one out.
+    sealedFiles: () => reseal().then(() => sealed) as never,
+    // The app's bytes stay until the runtime's copy opens again; one the app
+    // couldn't open is kept beside it, where the runtime gets by without it.
+    handOver: (file, value, opened) =>
       (async () => {
         if (!sealed.includes(file))
           throw new Error(`${file} isn't sealed by the Multibots app.`);
-        await writeSealed(join(home, file), value);
-        sealed = await appSealed(home);
-        if (!sealed.length) handed();
-        return null;
+        let note: string | null = null;
+        if (opened) await writeSealed(join(home, file), value, true);
+        else if (tolerated(file)) {
+          await rename(join(home, file), join(home, `${file}.unopened`));
+          note = withoutIt(file);
+          logError("seal", "A file the app sealed couldn't be opened.", {
+            file,
+          });
+        } else throw new Error(needed(file));
+        await reseal();
+        return note;
       })() as never,
     registerRenderer: (command) =>
       writeFile(join(home, "renderer.json"), JSON.stringify({ command })).then(
         () => null,
       ) as never,
     // Installs the newest release, which the runtime moves to at once.
-    update: () =>
-      update(true).then((result) => {
+    update: (request) =>
+      update(true, request).then((result) => {
         if (result.available) now.asked = true;
         return result;
       }) as never,
@@ -271,12 +322,20 @@ export const serve = async (again: string[]) => {
       return null;
     },
   };
+  // Commands the runtime is answering, which it lets end before it stops.
+  const answering = new Set<Promise<unknown>>();
+  let admitting = true;
   const answer = async (
     client: Client,
     { id, method, args }: { id: number; method: Method; args: unknown[] },
   ) => {
     asking = client;
     try {
+      if (client.limited && method !== "update")
+        throw new Error(
+          "This app speaks another protocol than Multibots' runtime: it may only ask it to update.",
+        );
+      if (!admitting) throw new Error("Multibots' runtime is stopping.");
       if (!early.has(method)) await ready;
       const run = (
         early.has(method)
@@ -293,43 +352,68 @@ export const serve = async (again: string[]) => {
     }
   };
 
+  // A GUI proves it knows the token once this runtime has proven it does
+  // (`proof`), then asks. One of a protocol this runtime doesn't speak
+  // hears which it does, and may only ask it to update.
   const server = createServer((socket) => {
     socket.on("error", () => {});
     let client: Client | null = null;
+    let hello: {
+      challenge: string;
+      ours: string;
+      client: string;
+      theirs: number;
+    } | null = null;
     lines(socket, (message) => {
       if (client) {
-        void answer(client, message as Parameters<typeof answer>[1]);
+        const asked = message as Parameters<typeof answer>[1];
+        const done = answer(client, asked);
+        answering.add(done);
+        void done.finally(() => answering.delete(done));
         return;
       }
-      const hello = message as {
-        token?: unknown;
-        protocol?: unknown;
-        client?: unknown;
-      };
-      const given = Buffer.from(String(hello.token ?? ""));
-      if (
-        given.length !== token.length ||
-        !timingSafeEqual(given, Buffer.from(token))
-      )
+      if (!hello) {
+        const said = message as {
+          challenge?: unknown;
+          protocol?: unknown;
+          client?: unknown;
+        };
+        const theirs = String(said.challenge ?? "");
+        if (!/^[0-9a-f]{64}$/.test(theirs)) return socket.destroy();
+        const ours = challenge();
+        hello = {
+          challenge: theirs,
+          client: String(said.client ?? "A GUI"),
+          ours,
+          theirs: Number(said.protocol),
+        };
+        send(socket, {
+          hello: {
+            challenge: ours,
+            minimum,
+            proof: proof(token, "runtime", theirs, ours),
+            protocol,
+            version: VERSION,
+          } satisfies Hello & { challenge: string; proof: string },
+        });
+        return;
+      }
+      const given = (message as { proof?: unknown }).proof;
+      if (!proven(proof(token, "gui", hello.ours, hello.challenge), given))
         return socket.destroy();
-      send(socket, {
-        hello: { minimum, protocol, version: VERSION } satisfies Hello,
-      });
-      const theirs = Number(hello.protocol);
-      // A GUI of a protocol this runtime doesn't speak hears which it
-      // does, and goes.
-      if (!(theirs >= minimum && theirs <= protocol)) return socket.end();
-      client = { name: String(hello.client ?? "A GUI"), socket };
+      client = {
+        limited: !(hello.theirs >= minimum && hello.theirs <= protocol),
+        name: hello.client,
+        socket,
+      };
       clients.add(client);
     });
     socket.on("close", () => {
       if (client) clients.delete(client);
     });
   });
-  await new Promise<void>((done, fail) => {
-    server.once("error", fail);
-    server.listen(path, done);
-  });
+  if (!(await listen(server, path))) return null;
+  if (process.platform === "win32") await writeToken();
   await allHanded;
 
   const { id: hostId, first } = await computerId(home);
@@ -417,10 +501,26 @@ export const serve = async (again: string[]) => {
     servers: () => peers.servers().map(({ id }) => id),
   });
 
+  // What a window or another server asks, until the runtime stops taking
+  // commands; those taken it lets end before it stops.
+  const routing = new Set<Promise<unknown>>();
+  const route = (command: Command, handedOn = false) => {
+    if (!admitting) return Promise.reject(new Error(moved));
+    const done = routeNow(command, handedOn);
+    routing.add(done);
+    void done.then(
+      () => routing.delete(done),
+      () => routing.delete(done),
+    );
+    return done;
+  };
   // What a window asks, here or elsewhere: a screen is its computer's own;
   // a bot's command goes to the server writing the bot, and anything else
   // to a server, this one when it is one.
-  const route = async (command: Command, handedOn = false) => {
+  const routeNow = async (
+    command: Command,
+    handedOn = false,
+  ): Promise<unknown> => {
     if (command.type === "screen.view" || command.type === "screen.close") {
       if (command.hostId !== hostId) return peers.call(command.hostId, command);
       if (!computer) throw new Error("This computer's screen isn't shown.");
@@ -813,11 +913,18 @@ export const serve = async (again: string[]) => {
   };
   methods = all;
 
-  // Stops every bot's run, with what its shell started, the webhooks, the
+  // Takes no more commands, lets those taken end with their writes, then
+  // stops every bot's run, with what its shell started, the webhooks, the
   // desktop and then the peers: peering stays open until the runs have
   // saved, and sent on, their steps, for up to ten seconds.
+  const drained = async () => {
+    while (answering.size || routing.size)
+      await Promise.allSettled([...answering, ...routing]);
+  };
   shutDown = async () => {
+    admitting = false;
     server.close();
+    await Promise.race([drained(), delay(30_000)]);
     for (const client of clients) client.socket.destroy();
     const settled = bots?.close();
     computer?.close();
@@ -829,23 +936,15 @@ export const serve = async (again: string[]) => {
   process.on("SIGINT", () => void stop(0));
   started();
 
-  // Moves to a newer release once no bot runs: stops, and the login
-  // service starts the release the PATH leads to.
+  // Moves to a newer release once nothing is under way: stops, and `run`,
+  // which started this one, starts the release the command leads to.
   void follow(
-    () => !bots?.running(),
+    () =>
+      admitting && !answering.size && !routing.size && (bots?.idle() ?? true),
     () => {
       void (async () => {
         await shutDown();
-        if (process.platform === "win32") {
-          spawn("cmd.exe", ["/c", again[0]!, "run"], {
-            detached: true,
-            stdio: "ignore",
-            windowsHide: true,
-          }).unref();
-          process.exit(0);
-        }
-        // Not a success, so the service starts it again.
-        process.exit(75);
+        process.exit(moving);
       })();
     },
     now,

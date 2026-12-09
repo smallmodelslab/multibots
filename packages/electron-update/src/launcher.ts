@@ -235,6 +235,17 @@ let staged: SignedRelease | undefined;
 let stagedIn: UpdateStore | undefined;
 let checking: Promise<{ version: string; restart: boolean } | null> | undefined;
 let healthTimer: ReturnType<typeof setTimeout> | undefined;
+// What the health timer does when it runs out, and whether the app has
+// paused it (`pauseReady`).
+let unready: (() => void) | undefined;
+let paused = false;
+const awaitReady = (action: () => void) => {
+  unready = action;
+  clearTimeout(healthTimer);
+  healthTimer = paused
+    ? undefined
+    : setTimeout(action, __UPDATE__.readyTimeoutMs);
+};
 let hooks: UpdateHooks | undefined;
 // The menu item last reported, so apps rebuild menus only when it changes.
 let shownMenu = "";
@@ -325,15 +336,14 @@ const javascript: JavascriptUpdater = {
       commit: release.commit,
     };
     // Replaces a boot's timer: the windows reload into this release.
-    clearTimeout(healthTimer);
-    healthTimer = setTimeout(() => {
+    awaitReady(() => {
       void record(CRITICAL, "javascript update did not become ready");
       current.rollback();
       ({ root, running, store } = previous);
       Promise.resolve(hooks?.reload()).catch((error: unknown) =>
         log.error("windows could not reload after a rollback", { error }),
       );
-    }, __UPDATE__.readyTimeoutMs);
+    });
     await hooks!.reload();
   },
 };
@@ -507,12 +517,21 @@ const updates: Updates = {
     // A release whose health could not be recorded is still not ready.
     clearTimeout(healthTimer);
     healthTimer = undefined;
+    unready = undefined;
     try {
       store.collect();
     } catch (error) {
       log.error("obsolete javascript bundles could not be removed", { error });
     }
     log.info("javascript release ready", { runtime: __UPDATE__.runtime });
+  },
+  pauseReady(pause) {
+    paused = pause;
+    clearTimeout(healthTimer);
+    healthTimer = undefined;
+    // Resumed, the release has the whole time again.
+    if (!pause && unready)
+      healthTimer = setTimeout(unready, __UPDATE__.readyTimeoutMs);
   },
   renderer: (...path) => join(root, "out/renderer", ...path),
 };
@@ -553,7 +572,7 @@ if (app.isPackaged && !cli && !app.requestSingleInstanceLock()) {
         if (path) break;
       }
       if (path && !cli) {
-        healthTimer = setTimeout(() => {
+        awaitReady(() => {
           const sending = record(
             CRITICAL,
             "javascript update did not become ready",
@@ -563,7 +582,7 @@ if (app.isPackaged && !cli && !app.requestSingleInstanceLock()) {
           if (!confirmed) store?.rollback();
           app.relaunch();
           void leave(sending).then(() => app.exit(1));
-        }, __UPDATE__.readyTimeoutMs);
+        });
       }
       const release = cli
         ? store!.state.active

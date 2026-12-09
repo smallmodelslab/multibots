@@ -20,6 +20,9 @@ ends with `electron-update launcher`, and its main process uses `updates()`:
 - `renderer("index.html")` is the window code of the release running. Load
   pages through it, never through `__dirname`, so a reload shows the new release.
 - `ready()` once the window works. A release that never gets there rolls back.
+- `pauseReady(true)` while the app can't tell whether it works for a reason
+  outside it, such as a service it needs being unreachable; `pauseReady(false)`
+  gives the release the whole time again.
 - `menuItem()`, `check()`, `install()` for the app's update controls.
 - `channel()` and `setChannel(channel)` for an app with stable and nightly
   releases. An install follows the channel picked in the app, else its

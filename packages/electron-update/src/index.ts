@@ -50,6 +50,11 @@ export type Updates = {
   // The app is working: a newly activated release becomes the working one.
   // One that never gets here is rolled back.
   ready(): void;
+  // The app can't tell yet whether the release works, for a reason outside
+  // it, as when a program it needs is missing or the computer is offline:
+  // while paused, the release is neither confirmed nor rolled back for not
+  // being ready. Resumed, it has the whole time again.
+  pauseReady(pause: boolean): void;
   // A path in the window code of the release running.
   renderer(...path: string[]): string;
 };
@@ -86,5 +91,6 @@ export const updates = (): Updates =>
     install: async () => undefined,
     menuItem: () => ({ label: "Check for Updates…", enabled: false }),
     ready: () => undefined,
+    pauseReady: () => undefined,
     renderer: (...path) => join(app.getAppPath(), "out/renderer", ...path),
   };

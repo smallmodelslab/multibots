@@ -1,20 +1,24 @@
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+
 import { Connection, dataFolder } from "@wrkrsh/multibots-runtime/connect";
-import { command } from "@wrkrsh/multibots-runtime/install";
+import { command, commandTarget } from "@wrkrsh/multibots-runtime/install";
 
 import {
   back,
   fallback,
   installArchive,
   installed,
+  moving,
   settle,
   update,
   VERSION,
 } from "./release";
 
-// `multibots`, the Multibots runtime's command: `run` is the runtime
-// itself, which the login service `up` registers starts; the rest install,
-// update and look after it. Chrome runs it as the extension's native
-// messaging host (`browser-host`).
+// `multibots`, the Multibots runtime's command: `run` is what the login
+// service `up` registers starts, and keeps the runtime itself (`serve`)
+// running; the rest install, update and look after it. Chrome runs it as
+// the extension's native messaging host (`browser-host`).
 
 const usage = `Usage: multibots <command>
 
@@ -56,23 +60,43 @@ const main = async () => {
       return;
     }
     case "run": {
+      // An installed release keeps the runtime going under the login
+      // service, across its updates; one from source is the runtime.
+      if (await installed()) return supervise();
+      const { serve } = await import("./server");
+      const started = await serve(selfCommand());
+      if (!started) {
+        console.log("Multibots' runtime is already running.");
+        process.exit(0);
+      }
+      console.log(`Multibots' runtime ${VERSION} is running.`);
+      return;
+    }
+    case "serve": {
       const { serve } = await import("./server");
       const release = await installed();
       // A release on probation that does not come up gives way to the one
       // that last did.
       const from = release ? await fallback() : undefined;
+      let started;
       try {
-        const started = await serve(release ? [command()] : selfCommand());
-        if (!started) {
-          console.log("Multibots' runtime is already running.");
-          process.exit(0);
-        }
-        console.log(`Multibots' runtime ${VERSION} is running.`);
-        if (release) await settle();
+        started = await serve(release ? [command()] : selfCommand());
       } catch (error) {
         if (from) await back(from);
         throw error;
       }
+      if (!started) {
+        console.log("Multibots' runtime is already running.");
+        process.exit(0);
+      }
+      console.log(`Multibots' runtime ${VERSION} is running.`);
+      if (release)
+        await settle().catch((error: unknown) =>
+          console.error(
+            "Multibots' runtime could not tidy its releases:",
+            (error as Error).message,
+          ),
+        );
       return;
     }
     case "up": {
@@ -153,6 +177,47 @@ const main = async () => {
     default:
       console.log(usage);
       if (name !== "help" && name !== "--help") process.exit(1);
+  }
+};
+
+// Keeps the runtime running: starts the release the command leads to as
+// `serve`, again when it moves to a newer one, which ends it with `moving`,
+// and again, a little later each time, when it fails, as a release that
+// didn't come up does once it has led the command back to the one before.
+// Ends when the runtime ends of itself, as `down` stops it, or when stopped.
+// The login service starts this once; on Windows nothing else would start
+// the runtime again.
+const supervise = async () => {
+  let child: ReturnType<typeof spawn> | null = null;
+  let stopping = false;
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    process.on(signal, () => {
+      stopping = true;
+      if (child) child.kill(signal);
+      else process.exit(0);
+    });
+  let failures = 0;
+  for (;;) {
+    const release = (await commandTarget()) ?? process.execPath;
+    const started = Date.now();
+    child = spawn(release, ["serve"], { stdio: "inherit", windowsHide: true });
+    const code = await new Promise<number | null>((done) => {
+      child!.once("exit", (exit) => done(exit));
+      child!.once("error", () => done(null));
+    });
+    child = null;
+    if (stopping || code === 0) process.exit(0);
+    if (code === moving) {
+      failures = 0;
+      continue;
+    }
+    // A runtime that ran a while failed once; one that keeps failing at
+    // once waits longer each time, up to a minute.
+    failures = Date.now() - started > 60_000 ? 1 : failures + 1;
+    console.error(
+      `Multibots' runtime ended with ${code ?? "an error"}; starting it again.`,
+    );
+    await delay(Math.min(60_000, 1000 * 2 ** failures));
   }
 };
 

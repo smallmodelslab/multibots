@@ -13,7 +13,7 @@ import {
   SidebarResizer,
   useSidebarLayout,
 } from "@/features/shell/SidebarControls";
-import { RuntimeScreen } from "@/features/shell/RuntimeScreen";
+import { RuntimeNotice, RuntimeScreen } from "@/features/shell/RuntimeScreen";
 import { Toasts } from "@/features/shell/Toasts";
 import { Confirmations } from "@/features/ui/confirm";
 import type { Bot } from "@wrkrsh/multibots-runtime";
@@ -50,8 +50,9 @@ export const App = () => {
   useEffect(() => {
     if (channel) followChannel(channel);
   }, [channel]);
-  // Drawn once it shows the runtime's state, or what keeps it from it.
-  const drawn = Boolean(state) || runtime.step === "failed";
+  // The release works once it shows the runtime's state. What keeps the
+  // runtime from answering is outside it, and says nothing of it.
+  const drawn = Boolean(state);
   useEffect(() => {
     if (drawn) window.multibots.ready();
   }, [drawn]);
@@ -82,8 +83,9 @@ export const App = () => {
     return () => window.removeEventListener("focus", see);
   }, [bot, pane]);
 
-  if (runtime.step !== "connected" || !state || !self)
-    return <RuntimeScreen status={runtime} />;
+  // Until the runtime first answers; after, what the window showed stays as
+  // the connection comes and goes.
+  if (!state || !self) return <RuntimeScreen status={runtime} />;
   const mac = window.multibots.platform === "darwin";
   const shownDetails = Boolean(!pane && details && bot && host);
   return (
@@ -116,6 +118,7 @@ export const App = () => {
       </div>
       <main className="main">
         <Toasts />
+        <RuntimeNotice status={runtime} />
         {pane === "settings" ? (
           <Settings state={state} />
         ) : pane === "plugins" ? (
