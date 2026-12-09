@@ -1,7 +1,16 @@
 import { $ } from "bun";
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { join, sep } from "node:path";
+import { gzipSync } from "node:zlib";
 
 import { executable, product, target } from "@wrkrsh/multibots-runtime/install";
 
@@ -13,6 +22,9 @@ import { executable, product, target } from "@wrkrsh/multibots-runtime/install";
 // MULTIBOTS_VERSION stamps the version (0.0.0 without), and
 // MULTIBOTS_RUNTIME_RELEASE=1 marks a signed release build, which reports
 // to analytics and installs only signed releases.
+//
+// The archive is written here rather than by a `tar` on PATH: under Git
+// Bash on Windows, GNU tar reads `C:\…` as a remote host.
 
 const root = join(import.meta.dir, "..");
 const out = join(root, "dist-runtime");
@@ -39,10 +51,75 @@ const build = async () => {
     throw new Error(`The runtime built reports ${reported}.`);
 };
 
+// A ustar archive of `dir`'s plain files and folders, as `unpackRelease`
+// reads it: a pax record names any path longer than the header holds, and
+// a file keeps only whether it runs.
+const archiveOf = async (dir: string) => {
+  const blocks: Buffer[] = [];
+  const header = (
+    path: string,
+    type: "0" | "5" | "x",
+    mode: number,
+    size: number,
+  ) => {
+    const block = Buffer.alloc(512);
+    const put = (value: string, at: number, length: number) =>
+      block.write(value.slice(0, length), at, length, "utf8");
+    const octal = (value: number, at: number, length: number) =>
+      put(value.toString(8).padStart(length - 1, "0"), at, length - 1);
+    put(path, 0, 100);
+    octal(mode, 100, 8);
+    octal(0, 108, 8);
+    octal(0, 116, 8);
+    octal(size, 124, 12);
+    octal(0, 136, 12);
+    block.fill(" ", 148, 156);
+    put(type, 156, 1);
+    put("ustar\0", 257, 6);
+    put("00", 263, 2);
+    let sum = 0;
+    for (const byte of block) sum += byte;
+    put(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8);
+    blocks.push(block);
+  };
+  const body = (data: Buffer) => {
+    blocks.push(data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  };
+  const entry = (path: string, type: "0" | "5", mode: number, data: Buffer) => {
+    if (Buffer.byteLength(path) > 100) {
+      // `<length> path=<path>\n`, where the length counts itself.
+      const record = ` path=${path}\n`;
+      let length = Buffer.byteLength(record);
+      length += String(length + String(length).length).length;
+      const pax = Buffer.from(`${length}${record}`);
+      header("PaxHeader", "x", 0o644, pax.length);
+      body(pax);
+    }
+    header(path, type, mode, data.length);
+    body(data);
+  };
+  const names = (await readdir(dir, { recursive: true })).sort();
+  for (const name of names) {
+    const path = name.split(sep).join("/");
+    const found = await lstat(join(dir, name));
+    if (found.isDirectory()) entry(`${path}/`, "5", 0o755, Buffer.alloc(0));
+    else if (found.isFile())
+      entry(
+        path,
+        "0",
+        path === executable || found.mode & 0o111 ? 0o755 : 0o644,
+        await readFile(join(dir, name)),
+      );
+    else throw new Error(`${path} in the release is not a file or a folder.`);
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks), { level: 9 });
+};
+
 const pack = async () => {
   const name = `${product}-${version}-${target}.tar.gz`;
   const archive = join(out, name);
-  await $`tar -czf ${archive} -C ${release} .`;
+  await writeFile(archive, await archiveOf(release));
   const sha256 = createHash("sha256")
     .update(await readFile(archive))
     .digest("hex");
