@@ -155,6 +155,9 @@ export class Replica {
   private readonly meetings = new Map<string, number>();
   // This computer let its copies go: nothing changes them any more.
   private cleared = false;
+  // Aborted while copies are held back, as while the runtime stops: what
+  // is going stops, and what would go is noted for the next handing.
+  private sending = new AbortController();
 
   constructor(
     private readonly options: {
@@ -162,7 +165,7 @@ export class Replica {
       hostId: string;
       // The other servers online, by id.
       servers: () => string[];
-      send: (hostId: string, copy: Copy) => Promise<void>;
+      send: (hostId: string, copy: Copy, signal: AbortSignal) => Promise<void>;
       manifest: (hostId: string) => Promise<Manifests>;
       fetch: (
         hostId: string,
@@ -180,6 +183,22 @@ export class Replica {
       merge: (path: string, older: string, newer: string) => string | null;
     },
   ) {}
+
+  // Whether this server has caught up with every other server it met.
+  caughtUp() {
+    return this.uncaught.size === 0;
+  }
+
+  // Sends no copies until `sendCopies`: what is going stops, and what
+  // would go waits for the next handing, so what is written here no
+  // longer waits on another server.
+  holdCopies() {
+    this.sending.abort();
+  }
+
+  sendCopies() {
+    if (this.sending.signal.aborted) this.sending = new AbortController();
+  }
 
   // Whether copies of a bot wait for a server to be handed what it missed.
   behindOn(hostId: string, botId: string) {
@@ -452,6 +471,8 @@ export class Replica {
         const sent = (this.queues.get(hostId) ?? Promise.resolve())
           .catch(() => {})
           .then(async () => {
+            const { signal } = this.sending;
+            signal.throwIfAborted();
             if (this.behindOn(hostId, botId)) {
               this.note(this.missed, hostId, botId);
               return false;
@@ -464,7 +485,7 @@ export class Replica {
                 throw new Error("That file isn't there to send.");
               return path.includes("/");
             }
-            await this.options.send(hostId, copy);
+            await this.options.send(hostId, copy, signal);
             return true;
           })
           .catch(() => {
@@ -783,7 +804,7 @@ export class Replica {
           short.add(botId);
           continue;
         }
-        if (copy) await this.options.send(hostId, copy);
+        if (copy) await this.options.send(hostId, copy, this.sending.signal);
       } catch {
         short.add(botId);
       }

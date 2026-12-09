@@ -16,10 +16,11 @@ export const keyParts = (key: string) =>
 type Entry = {
   value: unknown;
   loaded: boolean;
-  // Why it could not be loaded, the last time it was tried, until it is.
+  // Why the last load failed, until one succeeds or the servers change.
   failure: { error: unknown } | null;
   loading: Promise<void> | null;
-  again: boolean;
+  // The load asked for while one was under way, once that one ends.
+  again: Promise<void> | null;
   listeners: Set<() => void>;
 };
 
@@ -31,13 +32,16 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   };
 
   // Loads an entry again from the servers, such as after a change it showed
-  // ahead of them failed. Settles once this load has.
+  // ahead of them failed. Settles once that load has.
   const refresh = (key: string): Promise<void> => {
     const entry = entries.get(key);
     if (!entry) return Promise.resolve();
     if (entry.loading) {
-      entry.again = true;
-      return entry.loading;
+      entry.again ??= entry.loading.then(() => {
+        entry.again = null;
+        return refresh(key);
+      });
+      return entry.again;
     }
     entry.loading = load(key)
       .then(
@@ -54,10 +58,6 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
       .finally(() => {
         entry.loading = null;
         notify(entry);
-        if (entry.again) {
-          entry.again = false;
-          void refresh(key);
-        }
       });
     return entry.loading;
   };
@@ -66,7 +66,7 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
     let entry = entries.get(key);
     if (!entry) {
       entry = {
-        again: false,
+        again: null,
         failure: null,
         listeners: new Set(),
         loaded: false,
@@ -82,12 +82,8 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
 
   const get = (key: string) => entries.get(key)?.value;
 
-  // Why an entry never loaded, while it hasn't: once it has, a load that
-  // fails keeps what it showed.
-  const failure = (key: string) => {
-    const entry = entries.get(key);
-    return entry && !entry.loaded ? entry.failure : null;
-  };
+  // Why an entry's last load failed, what it showed before kept.
+  const failure = (key: string) => entries.get(key)?.failure ?? null;
 
   // Changes a cached value at once, ahead of what the servers will say.
   const patch = <T>(key: string, change: (value: T) => T) => {
@@ -98,8 +94,15 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   };
 
   // A bot's whiteboard changing reloads only it; anything else of a bot's
-  // reloads it and the list of bots, and of which there are, everything.
+  // reloads it and the list of bots, and of which there are, everything,
+  // whose failures, as with no server online, no longer hold.
   const changed = ({ botId, whiteboard }: Change) => {
+    if (!botId)
+      for (const entry of entries.values())
+        if (entry.failure) {
+          entry.failure = null;
+          notify(entry);
+        }
     if (!whiteboard) void refresh(botsKey);
     for (const key of entries.keys()) {
       const [kind, bot] = keyParts(key);

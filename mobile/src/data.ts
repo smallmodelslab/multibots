@@ -301,7 +301,7 @@ export const store = createStore((key) => {
       ? call({ botId, type: "whiteboard.image" })
       : call({ botId, type: "bot.get" });
 });
-export { botKey, botsKey };
+export { botKey, botsKey, whiteboardKey };
 
 const useEntry = <T>(key: string) => {
   const subscribe = useCallback(
@@ -314,13 +314,18 @@ const useEntry = <T>(key: string) => {
 // Every bot, oldest first; null until they are known.
 export const useBots = () => useEntry<Bot[]>(botsKey) ?? null;
 
-// Why the bots could not be read, while none are known yet.
-const watchBots = (listener: () => void) => store.watch(botsKey, listener);
-export const useBotsFailure = () =>
-  useSyncExternalStore(watchBots, () => {
-    const failure = store.failure(botsKey);
+// Why an entry could not be read the last time, as the bots or a
+// whiteboard.
+export const useFailure = (key: string) => {
+  const subscribe = useCallback(
+    (listener: () => void) => store.watch(key, listener),
+    [key],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const failure = store.failure(key);
     return failure ? messageOf(failure.error) : null;
   });
+};
 
 // A bot, with the server running it.
 export const useBot = (botId: string) => {

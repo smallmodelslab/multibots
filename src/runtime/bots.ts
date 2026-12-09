@@ -488,20 +488,22 @@ export class Bots {
   // Once this server has caught up with the others: what came due while it
   // was off waits for its next time, saved so no other server runs it, but
   // a one-off, which runs late, and what came due in the last minute, as
-  // while the runtime restarted, which runs now; what it held and was
-  // reading it reads again, and what it held otherwise it lets go. What the
-  // bots' shells leave running after a run writes files then too, which go
-  // to the other servers once a minute.
+  // while the runtime restarted, which runs at the first look at what is
+  // due, unless this server could not get every other's newest copy of it;
+  // what it held and was reading it reads again, and what it held
+  // otherwise it lets go. What the bots' shells leave running after a run
+  // writes files then too, which go to the other servers once a minute.
   start() {
     this.started = true;
     const now = Date.now();
+    const since = this.options.replica.caughtUp() ? now - lateMs : now;
     for (const [botId, bot] of this.bots) {
       if (this.writer(botId) !== this.options.hostId) continue;
       const missed = bot.routines.filter(
         (routine) =>
           routine.schedule.kind !== "once" &&
           routine.nextRunAt !== null &&
-          routine.nextRunAt < now - lateMs,
+          routine.nextRunAt < since,
       );
       for (const routine of missed)
         routine.nextRunAt = nextRun(routine.schedule, now);
@@ -516,7 +518,6 @@ export class Bots {
         });
     }
     this.serversChanged();
-    this.wakeDue();
     this.timer = setInterval(() => {
       this.wakeDue();
       this.sendMail();

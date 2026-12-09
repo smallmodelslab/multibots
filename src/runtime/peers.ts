@@ -544,13 +544,13 @@ export class Peers {
     );
   }
 
-  async replicate(hostId: string, copy: Copy) {
+  async replicate(hostId: string, copy: Copy, signal: AbortSignal) {
     await askAt(
       this.peer(hostId).address,
       this.code,
       "/replicate",
       copy,
-      this.deadline(hostId, 300_000),
+      AbortSignal.any([signal, this.deadline(hostId, 300_000)]),
     );
   }
 }

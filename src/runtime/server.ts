@@ -503,7 +503,7 @@ export const serve = async (again: string[]) => {
         error,
         server,
       }),
-    send: (server, copy) => peers.replicate(server, copy),
+    send: (server, copy, signal) => peers.replicate(server, copy, signal),
     servers: () => peers.servers().map(({ id }) => id),
   });
 
@@ -744,11 +744,18 @@ export const serve = async (again: string[]) => {
   const stopServer = async () => {
     const large = await replica.large();
     if (large.length) throw tooLarge(large);
-    // Takes no more commands, then lets those taken, and the runs, end.
+    // Takes no more commands, then lets those taken, and the runs, end,
+    // with what they write here: their copies go with the bots below,
+    // rather than keep the servers sending here what it no longer takes.
     const stopping = bots;
     bots = null;
     multiwork.serve(null);
-    await stopping?.close();
+    replica.holdCopies();
+    try {
+      await stopping?.close();
+    } finally {
+      replica.sendCopies();
+    }
     serving = false;
     computer?.close();
     computer = null;
@@ -938,7 +945,9 @@ export const serve = async (again: string[]) => {
   // Takes no more commands, lets those taken end with their writes, then
   // stops every bot's run, with what its shell started, the webhooks, the
   // desktop and then the peers: peering stays open until the runs have
-  // saved, and sent on, their steps, for up to ten seconds.
+  // saved, and sent on, their steps, for up to ten seconds; then what
+  // still waits on another server stops, so what is queued behind it is
+  // written here, for up to ten seconds more.
   const drained = async () => {
     while (answering.size || routing.size)
       await Promise.allSettled([...answering, ...routing]);
@@ -952,6 +961,8 @@ export const serve = async (again: string[]) => {
     const settled = bots?.close();
     computer?.close();
     void browser.close();
+    await Promise.race([settled, delay(10_000)]);
+    replica.holdCopies();
     await Promise.race([settled, delay(10_000)]);
     peers.close();
   };

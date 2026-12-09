@@ -111,7 +111,7 @@ export const useAppState = () =>
 // Every bot, oldest first; null until they are known.
 export const useBots = () => useEntry<Bot[]>(botsKey) ?? null;
 
-// Why the bots could not be read, while none are known yet.
+// Why the bots could not be read the last time.
 const watchBots = (listener: () => void) => store.watch(botsKey, listener);
 export const useBotsFailure = () =>
   useSyncExternalStore(watchBots, () => {

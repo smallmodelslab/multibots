@@ -274,6 +274,16 @@ export const Sidebar = ({
       ) : null}
       <div className="sidebar-scroll">
         <div className="sidebar-chats">
+          {failure ? (
+            <div className="sidebar-failure">
+              <strong>
+                {bots
+                  ? "Couldn't refresh your bots"
+                  : "Couldn't load your bots"}
+              </strong>
+              <Failure message={failure} onRetry={() => refresh(botsKey)} />
+            </div>
+          ) : null}
           {bots ? (
             listed.map((bot) => (
               <ContextMenu key={bot.id}>
@@ -305,12 +315,7 @@ export const Sidebar = ({
                 </ContextMenuContent>
               </ContextMenu>
             ))
-          ) : failure ? (
-            <div className="sidebar-failure">
-              <strong>Couldn't load your bots</strong>
-              <Failure message={failure} onRetry={() => refresh(botsKey)} />
-            </div>
-          ) : (
+          ) : failure ? null : (
             <ChatRowPlaceholders count={3} />
           )}
         </div>

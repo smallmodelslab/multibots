@@ -32,10 +32,14 @@ import { BotAvatar } from "../../../src/bot-avatar";
 import {
   botKey,
   call,
+  store,
   useBot,
   useBotDetail,
+  useFailure,
   useWhiteboardImage,
+  whiteboardKey,
 } from "../../../src/data";
+import { Failure } from "../../../src/failure";
 import { openFile } from "../../../src/files";
 import { LiveScreen } from "../../../src/live-screen";
 import { TopBar } from "../../../src/top-bar";
@@ -153,8 +157,18 @@ const ComputerTab = ({
 // to zoom in.
 const WhiteboardTab = ({ bot }: { bot: Bot }) => {
   const image = useWhiteboardImage(bot.id);
+  const failure = useFailure(whiteboardKey(bot.id));
   const [ratio, setRatio] = useState(4 / 3);
-  if (image === undefined) return <ActivityIndicator />;
+  if (image === undefined)
+    return failure ? (
+      <Failure
+        message={failure}
+        onRetry={() => store.refresh(whiteboardKey(bot.id))}
+        title="Couldn't load the whiteboard"
+      />
+    ) : (
+      <ActivityIndicator />
+    );
   if (image === null) return <Note>Nothing drawn yet.</Note>;
   const open = async () => {
     const file = new File(Paths.cache, `${bot.name} whiteboard.png`);
