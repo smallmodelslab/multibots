@@ -60,7 +60,7 @@ import type { Browser } from "./browser";
 import type { Computer, Repls } from "./computer";
 import { batchOf, fallback, fits, inOrder, unsent } from "./fallback";
 import { fromRecipe } from "./grokBot";
-import type { Multiwork, RosterBot } from "./multiwork";
+import { newHook, type Multiwork, type RosterBot } from "./multiwork";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { deleted, type Replica } from "./replica";
@@ -99,16 +99,21 @@ type Saved = Pick<
 // time was saved does not run it again; the server holding it while it runs or is in a
 // voice chat, which writes it until then; and how many times a server was
 // given it, its term, which every server's copy of it goes by
-// (src/runtime/replica.ts).
+// (src/runtime/replica.ts). Multiwork's wakes taken, by id, are kept in the
+// same write as the inbox they reach, with the account each came from and
+// the bot's answer until Multiwork has it as mail.
 type RunState = {
   context: ModelMessage[];
   inbox: { id: string; content: UserContent }[];
   reading: string[] | null;
   reply: Message | null;
   taken: { [routineId: string]: [at: number, id: number] };
+  wakes: { [wakeId: string]: Wake };
   held: string | null;
   term: number;
 };
+
+type Wake = { account: string; at: number; mail: string | null };
 
 // Its conversation, with the ids of the messages deleted from it, so a
 // copy of it from a server that was away brings none of them back, and the
@@ -131,6 +136,7 @@ type Server = { id: string; running: number; ready: boolean };
 
 const files = {
   conversation: "messages.json",
+  multiwork: "multiwork.sealed",
   routines: "routines.json",
   run: "context.json",
   saved: "bot.json",
@@ -143,6 +149,9 @@ type Record = RunState &
     saved: Saved;
     routines: Routine[];
     webhooks: { [routineId: string]: SavedWebhook };
+    // Its hook for Multiwork's wakes, once a server linked to Multiwork
+    // publishes it.
+    multiwork: SavedWebhook | null;
     // The whiteboard it and the user draw on.
     whiteboard: BoardElement[];
     commands: string[];
@@ -295,6 +304,10 @@ const importSetup = "grok-bot-setup:";
 const multiworkWake = "multiwork-wake:";
 const alone = (id: string) =>
   id.startsWith(importSetup) || id.startsWith(multiworkWake);
+// Multiwork keeps a wake 30 days, so one sent again is no older.
+const keepWakesMs = 30 * 24 * 3_600_000;
+// How long an answer Multiwork didn't take waits to be sent again.
+const mailRetryMs = 60_000;
 
 // The routines a webhook wakes, by id.
 const hookedIds = (bot: Pick<Record, "routines">) =>
@@ -328,6 +341,10 @@ const unreached =
 // holding the fewest, which runs it.
 export class Bots {
   private readonly bots = new Map<string, Record>();
+  // The bots whose answers to wakes are being sent to Multiwork, and when
+  // those that failed are tried again.
+  private readonly mailing = new Set<string>();
+  private readonly mailRetry = new Map<string, number>();
   // What the bots other servers write are doing, as those servers say.
   // By bot, by the server saying it, as a server that held a bot before
   // may still say so after the one holding it now.
@@ -425,6 +442,7 @@ export class Bots {
       routines: await readJson(this.folder(botId, files.routines), []),
       ...(await this.readRun(botId)),
       webhooks: await readJson(this.folder(botId, files.webhooks), {}),
+      multiwork: await readJson(this.folder(botId, files.multiwork), null),
       whiteboard: await readJson(this.folder(botId, files.whiteboard), []),
       working: null,
       abort: null,
@@ -454,6 +472,7 @@ export class Bots {
       reply: null,
       taken: {},
       term: 0,
+      wakes: {},
       ...(Array.isArray(state) ? { context: state } : state),
     };
   }
@@ -496,7 +515,10 @@ export class Bots {
         });
     }
     this.serversChanged();
-    this.timer = setInterval(() => this.wakeDue(), 15_000);
+    this.timer = setInterval(() => {
+      this.wakeDue();
+      this.sendMail();
+    }, 15_000);
     this.scanner = setInterval(() => {
       for (const botId of this.bots.keys())
         void this.options.replica
@@ -526,39 +548,104 @@ export class Bots {
     return this.running() === 0 && this.runs.size === 0;
   }
 
-  // The bots this server writes, as Multiwork shows them.
-  roster(): RosterBot[] {
-    return [...this.bots]
-      .filter(([botId]) => this.mine(botId))
-      .map(([botId, bot]) => ({
+  // The bots this server writes, as Multiwork shows them, each with its
+  // hook, made and kept with the bot the first time, so every server that
+  // writes it after publishes the same.
+  async roster(): Promise<RosterBot[]> {
+    const roster: RosterBot[] = [];
+    for (const [botId, bot] of [...this.bots]) {
+      if (!this.mine(botId)) continue;
+      if (!bot.multiwork)
+        await this.exclusive(botId, async () => {
+          if (bot.multiwork || !this.bots.has(botId) || !this.mine(botId))
+            return;
+          const hook = newHook();
+          await this.write(botId, files.multiwork, hook);
+          bot.multiwork = hook;
+        });
+      if (!bot.multiwork || !this.bots.has(botId)) continue;
+      roster.push({
         ...(bot.saved.accessories
           ? { accessories: bot.saved.accessories }
           : {}),
+        hook: bot.multiwork,
         hue: bot.saved.hue,
         id: botId,
         name: bot.saved.name,
         working: this.status(botId, bot).working,
-      }));
+      });
+    }
+    return roster;
   }
 
-  exists(botId: string) {
-    return this.bots.has(botId);
+  hook(botId: string) {
+    return this.bots.get(botId)?.multiwork ?? null;
   }
 
-  // A wake from Multiwork for a bot this server writes, in its inbox once,
-  // to run alone. Settles once every server has it; a deleted bot's is
-  // let go.
-  wakeFromMultiwork(botId: string, wakeId: string, text: string) {
+  // A wake from Multiwork for a bot this server writes, taken in the same
+  // write as its inbox, to run alone. One taken before settles once every
+  // server has it; a deleted bot's is let go.
+  wakeFromMultiwork(
+    botId: string,
+    wakeId: string,
+    account: string,
+    text: string,
+  ) {
     return this.exclusive(botId, async () => {
       const bot = this.bots.get(botId);
       if (!bot) return;
       if (!this.mine(botId))
         throw new Error("Another server writes this bot now.");
-      const id = `${multiworkWake}${wakeId}`;
-      if (bot.inbox.some((each) => each.id === id) || bot.reading?.includes(id))
+      if (bot.wakes[wakeId]) {
+        if (!(await this.save(botId, bot)).reached) throw new Error(unreached);
         return;
-      if (!(await this.wake(botId, bot, text, id))) throw new Error(unreached);
+      }
+      const now = Date.now();
+      for (const [id, { at }] of Object.entries(bot.wakes))
+        if (at < now - keepWakesMs) delete bot.wakes[id];
+      bot.wakes[wakeId] = { account, at: now, mail: null };
+      if (!(await this.wake(botId, bot, text, `${multiworkWake}${wakeId}`)))
+        throw new Error(unreached);
     });
+  }
+
+  // The answers to wakes Multiwork doesn't have yet, sent by the server
+  // writing the bot once it is linked to the account each came from, and
+  // tried again a minute after one fails. Multiwork mails one answer for a
+  // wake however often it is sent.
+  private sendMail() {
+    const now = Date.now();
+    for (const [botId, bot] of this.bots) {
+      if (
+        this.mailing.has(botId) ||
+        (this.mailRetry.get(botId) ?? 0) > now ||
+        !this.mine(botId) ||
+        !Object.values(bot.wakes).some(({ mail }) => mail !== null)
+      )
+        continue;
+      this.mailing.add(botId);
+      void this.mail(botId, bot)
+        .catch((error: unknown) => {
+          this.mailRetry.set(botId, Date.now() + mailRetryMs);
+          this.options.onError(botId, error);
+        })
+        .finally(() => this.mailing.delete(botId));
+    }
+  }
+
+  private async mail(botId: string, bot: Record) {
+    for (const [wakeId, { account, mail }] of Object.entries(bot.wakes)) {
+      if (mail === null) continue;
+      if (!(await this.options.multiwork.answer(botId, wakeId, account, mail)))
+        continue;
+      await this.exclusive(botId, async () => {
+        const wake = bot.wakes[wakeId];
+        if (wake?.mail !== mail || !this.mine(botId)) return;
+        wake.mail = null;
+        await this.save(botId, bot);
+      });
+    }
+    this.mailRetry.delete(botId);
   }
 
   // The server that writes a bot now.
@@ -659,6 +746,12 @@ export class Bots {
         bot.webhooks = await readJson(this.folder(botId, files.webhooks), {});
         this.listen();
         break;
+      case files.multiwork:
+        bot.multiwork = await readJson(
+          this.folder(botId, files.multiwork),
+          null,
+        );
+        break;
       case files.whiteboard:
         bot.whiteboard = await readJson(
           this.folder(botId, files.whiteboard),
@@ -752,11 +845,13 @@ export class Bots {
       reply: null,
       taken: {},
       term: 0,
+      wakes: {},
       messages: [],
       recap: null,
       routines: [],
       saved: made,
       webhooks: {},
+      multiwork: null,
       whiteboard: [],
       working: null,
     };
@@ -915,6 +1010,8 @@ export class Bots {
         this.forget(bot);
         for (const [id, webhook] of Object.entries(bot.webhooks))
           this.options.webhooks.delete(id, webhook);
+        if (bot.multiwork)
+          this.options.webhooks.delete(command.botId, bot.multiwork);
         this.bots.delete(command.botId);
         this.listen();
         await this.options.replica.delete(command.botId);
@@ -1570,7 +1667,7 @@ export class Bots {
   private save(botId: string, bot: Record, fenced?: () => boolean) {
     return this.options.replica.write(botId, files.run, () => {
       if (fenced?.()) return undefined;
-      const { context, held, inbox, reading, reply, taken, term } = bot;
+      const { context, held, inbox, reading, reply, taken, term, wakes } = bot;
       return {
         data: {
           context,
@@ -1580,6 +1677,7 @@ export class Bots {
           reply,
           taken,
           term,
+          wakes,
         } satisfies RunState,
         term,
       };
@@ -1958,10 +2056,11 @@ export class Bots {
         take(contextWindow);
         if (!bot.reading) break;
         const [first] = bot.reading;
-        const wake =
+        const wakeId =
           bot.reading.length === 1 && first?.startsWith(multiworkWake)
             ? first.slice(multiworkWake.length)
             : null;
+        const wake = wakeId === null ? null : (bot.wakes[wakeId] ?? null);
         const multiwork = await this.options.multiwork.forBot(
           botId,
           wake,
@@ -1992,7 +2091,7 @@ export class Bots {
             bot,
             about,
             [plugins.about, multiwork.about].filter(Boolean).join("\n\n"),
-            wake !== null && this.options.multiwork.linked(),
+            wake !== null,
           ),
           tools: {
             ...botTools({
@@ -2087,20 +2186,19 @@ export class Bots {
         );
         const text = result.text.trim();
         await this.options.replica.scan(botId);
-        // A wake's reply is the bot's mail in Multiwork, unless this
-        // computer isn't linked, as when the run moved to another server.
-        const mailed =
-          wake !== null &&
-          Boolean(text) &&
-          (await this.options.multiwork.answer(botId, wake, text));
+        // A wake's reply is the bot's mail in Multiwork, kept with the
+        // wake, in the run's last write, until Multiwork has it.
+        const answered = wakeId === null ? undefined : bot.wakes[wakeId];
+        if (answered && text) answered.mail = text;
         await this.finish(
           botId,
           bot,
-          text && !mailed
+          text && wakeId === null
             ? { at: Date.now(), id: randomUUID(), role: "bot", text }
             : null,
           fenced,
         );
+        if (answered && text) this.sendMail();
         this.options.analytics.capture("bot replied", { succeeded: true });
       } catch (error) {
         // It failed in the open, answering what it read, or would have, as

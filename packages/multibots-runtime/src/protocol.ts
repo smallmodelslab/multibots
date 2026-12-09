@@ -424,10 +424,15 @@ export type ChannelName = "stable" | "nightly";
 // Multiwork wakes a bot by mail it sees, and the bot answers by mail there.
 // `email` is the Multiwork account, once Multiwork has named it.
 export type MultiworkState = {
+  // The account linked, once Multiwork took this computer's bots.
   linked: { url: string; email: string | null } | null;
-  // A link waiting for the user to allow it in their browser.
-  linking: boolean;
-  // Why the last link failed, or why Multiwork dropped it.
+  // A link waiting for the user to allow it in their browser, then for
+  // Multiwork to take this computer's bots the first time.
+  linking: "browser" | "publishing" | null;
+  // Taking this computer's bots off Multiwork, to unlink it.
+  unlinking: boolean;
+  // Why linking, publishing the bots or unlinking failed last, or why
+  // Multiwork dropped the link.
   error: string | null;
 };
 

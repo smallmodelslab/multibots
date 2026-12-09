@@ -702,10 +702,10 @@ export const serve = async (again: string[]) => {
     serving = true;
     made.start();
     multiwork.serve({
-      exists: (botId) => made.exists(botId),
+      hook: (botId) => made.hook(botId),
       roster: () => made.roster(),
-      wake: (botId, wakeId, text) =>
-        made.wakeFromMultiwork(botId, wakeId, text),
+      wake: (botId, wakeId, account, text) =>
+        made.wakeFromMultiwork(botId, wakeId, account, text),
     });
     hostChanged();
     // Released versions kept webhooks for the whole computer.

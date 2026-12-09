@@ -161,14 +161,18 @@ detail:
   bots answer (`src/runtime/multiwork.ts`; the protocol is Multiwork's
   `ARCHITECTURE.md`, "Bots"). A server is linked to the user's account
   through OAuth with PKCE, which Multiwork's desktop or Multibots' settings
-  start and the user allows in their browser. While linked it publishes the
-  bots it writes every 100 seconds, each with a hook of its own at the relay
-  and a Standard Webhooks secret, and withdraws them when unlinked. Multiwork
-  wakes a bot with a signed request to its hook, about an email it is asked
-  about, mail it watches, a pipeline's step or a question answered; the
-  runtime checks the signature again, takes each wake once, and runs it
-  alone. The bot reaches Multiwork's tools as itself, and what it answers is
-  sent as mail into that conversation, not to its chat here.
+  start and the user allows in their browser; it is linked once Multiwork
+  has taken its bots, and names the account. While linked it publishes the
+  bots it writes every 100 seconds, each with its hook at the relay and a
+  Standard Webhooks secret, kept with the bot so every server that writes it
+  publishes the same, and withdraws them when unlinked. Multiwork wakes a bot
+  with a signed request to its hook, about an email it is asked about, mail
+  it watches, a pipeline's step or a question answered; the runtime checks
+  the signature again and that the wake is from the linked account, and
+  takes it in the same write as the bot's inbox, once, to run alone. The bot
+  reaches Multiwork's tools as itself, and what it answers is kept with the
+  wake and sent as mail into that conversation, again until Multiwork has
+  it, by a server linked to that account, not to its chat here.
 - **The whiteboard** each bot shares with the user is Multiwork's, on the
   shared [`packages/whiteboard`](packages/whiteboard): Excalidraw's
   elements in `whiteboard.json`, its images' files in `whiteboard/`. Windows

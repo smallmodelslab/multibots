@@ -9,7 +9,7 @@ import { SettingRow } from "./SettingRow";
 // This computer's link to the user's Multiwork, which wakes the bots it
 // serves about mail and shows their answers in Mail. Linking opens
 // Multiwork in the browser to allow it, and finishes by itself once it is
-// allowed.
+// allowed and Multiwork has taken this computer's bots.
 export const MultiworkSetting = ({
   multiwork,
 }: {
@@ -29,11 +29,23 @@ export const MultiworkSetting = ({
       .unlinkMultiwork()
       .catch((failure: unknown) => setError(messageOf(failure)));
   };
+  const waiting = multiwork.unlinking
+    ? "Taking your bots off Multiwork"
+    : multiwork.linking === "browser"
+      ? "Allow Multibots in the browser"
+      : multiwork.linking === "publishing" && !shown
+        ? "Adding your bots to Multiwork"
+        : null;
   return (
     <SettingRow
       action={
-        multiwork.linked || multiwork.linking ? (
-          <Button onClick={unlink} size="sm" variant="ghost">
+        multiwork.linked || multiwork.linking || multiwork.unlinking ? (
+          <Button
+            disabled={multiwork.unlinking}
+            onClick={unlink}
+            size="sm"
+            variant="destructive"
+          >
             {multiwork.linking ? "Cancel" : "Unlink"}
           </Button>
         ) : (
@@ -43,10 +55,10 @@ export const MultiworkSetting = ({
         )
       }
       detail={
-        multiwork.linking ? (
+        waiting ? (
           <span className="login-wait">
             <Spinner className="size-3" />
-            Allow Multibots in the browser
+            {waiting}
           </span>
         ) : shown ? (
           <span className="text-destructive">{shown}</span>
