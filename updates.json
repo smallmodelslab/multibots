@@ -10,5 +10,6 @@
     "build"
   ],
   "storageName": "OpenBots",
-  "userDataEnv": "MULTIBOTS_HOME"
+  "userDataEnv": "MULTIBOTS_HOME",
+  "cli": ["render-whiteboard"]
 }

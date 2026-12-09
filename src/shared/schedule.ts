@@ -1,31 +1,6 @@
 import { senders } from "@wrkrsh/webhooks";
 
-import type { Routine, Webhook } from "./types";
-
-// When a routine wakes its bot: a time, once or every week on chosen days,
-// or every so many minutes within hours of chosen days; or whenever its
-// webhook is called (src/main/webhooks.ts). Days are 0 for Sunday to 6 for
-// Saturday; times are wall-clock in `timeZone`, minutes after midnight
-// (`until` up to 1440, the day's end), so a routine keeps its time across
-// daylight saving changes.
-export type Schedule =
-  | { kind: "once"; at: number }
-  | {
-      kind: "weekly";
-      days: number[];
-      hour: number;
-      minute: number;
-      timeZone: string;
-    }
-  | {
-      kind: "every";
-      minutes: number;
-      days: number[];
-      from: number;
-      until: number;
-      timeZone: string;
-    }
-  | { kind: "webhook" };
+import type { Routine, Schedule, Webhook } from "@wrkrsh/multibots-runtime";
 
 // The calendar date and time `at` shows in `timeZone`.
 const wallClock = (at: number, timeZone: string) => {

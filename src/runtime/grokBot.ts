@@ -2,7 +2,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { grokRecipeSchema, type GrokRecipe } from "../shared/grokBot";
+import { grokRecipeSchema } from "../shared/grokBot";
+import type { GrokRecipe } from "@wrkrsh/multibots-runtime";
 
 // What Grok Bot's app keeps of its bots for its sidebar, a JSON file per
 // account, each file named by its key in base32.

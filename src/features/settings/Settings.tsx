@@ -1,4 +1,4 @@
-import type { AppState } from "../../shared/types";
+import type { AppState } from "../../shared/bridge";
 import { AnalyticsSetting } from "./AnalyticsSetting";
 import { ChannelSetting } from "./ChannelSetting";
 import { ChatgptSetting } from "./ChatgptSetting";

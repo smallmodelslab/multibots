@@ -11,9 +11,9 @@ import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { Browser } from "../main/browser";
+import { Browser } from "../runtime/browser";
 import { browserProtocol } from "../shared/browser";
-import { botTools } from "../main/tools";
+import { botTools } from "../runtime/tools";
 import { feedItems, members, serveFixtures } from "./fixtures";
 
 // A bot's browser tool against a real Chrome, with the built extension
@@ -21,7 +21,12 @@ import { feedItems, members, serveFixtures } from "./fixtures";
 // profile of its own. Run `bun run build` first. CHROME names the browser
 // when it is not Google Chrome where it usually is.
 
-const built = fileURLToPath(new URL("../../out/main", import.meta.url));
+const built = fileURLToPath(new URL("../../out/extension", import.meta.url));
+// Chrome runs the runtime from source as the extension's host.
+const runtime = [
+  process.execPath,
+  fileURLToPath(new URL("../runtime/main.ts", import.meta.url)),
+];
 const chromePath =
   process.env.CHROME ??
   (process.platform === "darwin"
@@ -108,14 +113,14 @@ const allow = async () => {
 };
 
 before(async () => {
-  if (!existsSync(join(built, "browserHost.js")))
+  if (!existsSync(join(built, "manifest.json")))
     throw new Error("Run `bun run build` first.");
   scratch = await mkdtemp(join(tmpdir(), "multibots-chrome-"));
   folder = join(scratch, "files");
   const profile = join(scratch, "profile");
   fixtures = await serveFixtures();
   // Chrome looks for the user's native messaging hosts in its profile.
-  browser = new Browser(join(scratch, "home"), built, () => {}, [
+  browser = new Browser(join(scratch, "home"), built, runtime, () => {}, [
     join(profile, "NativeMessagingHosts"),
   ]);
   const extension = await browser.setUp();

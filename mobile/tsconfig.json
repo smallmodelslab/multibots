@@ -8,10 +8,13 @@
     "strict": true,
     "verbatimModuleSyntax": true,
     // The desktop's shared code, read from here: its packages are this
-    // app's, and the two it names only for types come from packages/.
+    // app's, and the three it names only for types come from packages/.
     "paths": {
       "@wrkrsh/electron-update/state": [
         "../packages/electron-update/src/state.ts"
+      ],
+      "@wrkrsh/multibots-runtime": [
+        "../packages/multibots-runtime/src/protocol.ts"
       ],
       "@wrkrsh/whiteboard/scene": ["../packages/whiteboard/src/scene.ts"],
       "@noble/hashes/*": ["./node_modules/@noble/hashes/*"],

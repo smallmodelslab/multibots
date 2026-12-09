@@ -7,7 +7,7 @@ import type {
   OwnModel,
   OwnModelKind,
   OwnModelsState,
-} from "../../shared/types";
+} from "@wrkrsh/multibots-runtime";
 import { bridge, messageOf } from "../data";
 import { Hint } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { nextHue } from "../../src/features/bots/colors";
-import type { Bot } from "../../src/shared/types";
+import type { Bot } from "@wrkrsh/multibots-runtime";
 import { showError } from "../src/actions";
 import { BotAvatar } from "../src/bot-avatar";
 import { call, useBots, useComputers } from "../src/data";

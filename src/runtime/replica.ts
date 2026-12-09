@@ -12,10 +12,10 @@ import {
 } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
-import { unseal, writeSealed } from "./sealed";
+import { unseal, writeSealed } from "./seal";
 
 // Every server keeps a copy of every bot's folder (`bots/<id>`), so the bots
-// outlive any server. One server writes a bot at a time (src/main/bots.ts),
+// outlive any server. One server writes a bot at a time (src/runtime/bots.ts),
 // and sends each file it changes to the other servers at once, with its
 // version: when it was written, and by which server. A copy takes a file
 // only when it is newer than the one it has. Every change to a bot's

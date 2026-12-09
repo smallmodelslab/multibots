@@ -67,6 +67,22 @@ detail:
 
 ## How it works
 
+- **The runtime** (`src/runtime`) is everything but the window: one
+  `multibots` executable, built with `bun build --compile`, that starts at
+  login and keeps the bots running with every window closed. The app installs
+  it from the release catalog the first time it opens, showing what it is
+  doing, and the runtime then updates itself as the monorepo's
+  `docs/self-update.md` describes, moving to a new release once no bot is
+  running. Its commands: `multibots up` registers it as a login service
+  (a LaunchAgent, a systemd user unit, or a Windows logon task) and starts
+  it; `down` stops and removes that; `status`; `update [--check]`; `run`,
+  which the service runs. Windows reach it over a socket in the data folder
+  (a named pipe on Windows), never a TCP port, with the token beside it that
+  only the user can read; [`packages/multibots-runtime`](packages/multibots-runtime/README.md)
+  holds the protocol, the connection and the install, for any app that uses
+  it. Each window says which protocol it speaks, and one that needs a newer
+  runtime has it update first. The runtime is also Chrome's native messaging
+  host.
 - **Bots** live in each server's data folder, one folder each under
   `bots/<id>`: `bot.json`, the visible `messages.json`, the model's
   `context.json`, with its older turns, which no model is sent again, in
@@ -76,13 +92,13 @@ detail:
   sees the newest four images and reaches the rest by path. `messages.json`
   also keeps the recap the bot last wrote with `write_recap` of what it has
   in progress, shown as plain text after its newest message.
-- **Servers** (`src/main/replica.ts`) each keep every bot's folder. One server
+- **Servers** (`src/runtime/replica.ts`) each keep every bot's folder. One server
   writes a bot at a time and sends each file it changes to the others at
   once, with its version: when it was written, and by which server. The one
   holding a bot while it runs or is in a voice chat writes it; an idle bot is
   written by the server its id picks among those online, and a bot woken
   then goes to the server holding the fewest of those with a model to run
-  it on (`src/main/bots.ts`). Each
+  it on (`src/runtime/bots.ts`). Each
   time a server is given a bot, its run state's term goes up, and outranks
   the time a copy was written, so a server that held the bot before cannot
   write over the one holding it now. Every
@@ -102,22 +118,22 @@ detail:
   without a run, as what a shell left running writes. Turning server mode off hands every bot
   to the servers online first; the last server cannot be turned off, nor
   one whose bots keep files over 200 MiB until the user moves them out.
-- **The agent** (`src/main/bots.ts`) runs in a server's main process with the AI SDK
-  on Codex's Responses endpoint (`src/main/codex.ts`), on GPT-6.1 Terra where
-  the ChatGPT account offers it and else its best model (`src/main/chatgpt.ts`),
+- **The agent** (`src/runtime/bots.ts`) runs in a server's runtime with the AI SDK
+  on Codex's Responses endpoint (`src/runtime/codex.ts`), on GPT-6.1 Terra where
+  the ChatGPT account offers it and else its best model (`src/runtime/chatgpt.ts`),
   and the user's own models, in the fallback order Settings sets: each model
-  call goes to the first that answers (`src/main/fallback.ts`), so a run that loses ChatGPT
+  call goes to the first that answers (`src/runtime/fallback.ts`), so a run that loses ChatGPT
   midway carries on with the next. A model further down is had only when a
   call reaches it, and gets as much of the conversation as fits its own
   window. It has a shell on its server, and, from a Mac or Linux, through
   Multidesktop on the user's other computers, web search on ChatGPT, and tools to set and delete
-  its routines (`src/main/tools.ts`). A run sends the
+  its routines (`src/runtime/tools.ts`). A run sends the
   newest turns that fit, at most about half the first model's window, and
   leaves out its oldest tools' results once its own steps would not;
   messages that arrive during a run wait for the next one. A shell command
   is done when its shell exits, so what it starts in the background goes
   on. A run saves each
-  step as it finishes, with its inbox and its reply, so if the app quits or
+  step as it finishes, with its inbox and its reply, so if the runtime quits or
   crashes, or its server goes, it goes on from its last finished step: nothing
   is lost or said twice, but a tool call in flight at that moment may run
   again.
@@ -132,7 +148,7 @@ detail:
   ([`packages/webhooks`](packages/webhooks/src/senders.ts)). The secret is
   made here, for the user to copy, or pasted from the sender. Every server
   keeps it with the bot, and the secret its writer listens with, sealed like
-  the ChatGPT sign-in (`src/main/webhooks.ts`), and the bot never sees either. The relay keeps
+  the ChatGPT sign-in (`src/runtime/webhooks.ts`), and the bot never sees either. The relay keeps
   the sender's secret to check each request and to answer the sender's own
   checks while the computer sleeps. A request wakes the bot with its body as
   data, once it is saved with the bot's context in one write, so a request
@@ -146,10 +162,13 @@ detail:
   elements in `whiteboard.json`, its images' files in `whiteboard/`. Windows
   draw on it through the bot's server, which merges what each changed
   element by element. The bot looks with `view_whiteboard`, its elements as
-  text and an image its server renders in a hidden window
-  (`src/renderer/whiteboard.html`), and draws with `edit_whiteboard`.
+  text and an image its server renders by running the installed app
+  headless (its `render-whiteboard` mode, a hidden window on
+  `src/renderer/whiteboard.html`), with or without a window open; with no app
+  installed the bot gets the elements alone and is told why. It draws with
+  `edit_whiteboard`.
 - **The screen** of a bot's server on a Mac or Linux is its own to see and
-  use, as Grok Bot's bots have theirs (`src/main/computer.ts`), through the
+  use, as Grok Bot's bots have theirs (`src/runtime/computer.ts`), through the
   server's own
   [Multidesktop](https://wrkrsh.com/multidesktop), so one copy of its bridge holds
   the screen's permissions. When Multidesktop runs as the user's service,
@@ -170,11 +189,15 @@ detail:
   computers watches the server's screen live there, over WebRTC, its offer
   handed to the desktop by that server's Multibots. A bot on this computer
   uses the screen the user sees, so nothing streams.
-- **ChatGPT** (`src/main/chatgpt.ts`) signs in with Codex's device code. The
-  tokens stay on this computer, sealed by the system keychain, or on Linux
-  without a keyring in a file only the user can read, as Codex keeps them.
+- **ChatGPT** (`src/runtime/chatgpt.ts`) signs in with Codex's device code. The
+  tokens stay on this computer, sealed with a key the runtime keeps in the
+  system keychain (Windows' DPAPI), or on Linux without a keyring in a file
+  only the user can read, as Codex keeps them (`src/runtime/seal.ts`). What
+  the app sealed with Electron before the runtime existed, the app opens once
+  on its first launch after the update and hands to the runtime, which seals
+  it its own way before it starts.
   Each server signs in for itself, since a refresh token works once.
-- **Own models** (`src/main/ownModels.ts`, `src/main/ownServer.ts`) are
+- **Own models** (`src/runtime/ownModels.ts`, `src/runtime/ownServer.ts`) are
   servers behind an OpenAI-style API, such as vLLM, SGLang, Ollama, LM
   Studio, mlx-audio or OpenAI's own: each an address, a model and an
   optional key, kept on each server and sealed like the ChatGPT sign-in.
@@ -192,7 +215,7 @@ detail:
   else 128K tokens. A model
   that turns down a request for its images and takes it without them gets
   a note in each image's place from then on.
-- **Plugins** (`src/main/plugins.ts`) are the apps bots reach through
+- **Plugins** (`src/runtime/plugins.ts`) are the apps bots reach through
   [Composio](https://composio.dev), on the user's own Composio API key,
   kept on each server and sealed like the ChatGPT sign-in. The Plugins
   page lists Composio's apps, those connected first, and connects one with
@@ -201,7 +224,7 @@ detail:
   them, and hand the user a link to connect an app that is not connected
   yet. Every computer given the same key shares its connections, since its
   Composio project has the one user `openbots`.
-- **Grok Bot's bots** come over in the new-bot wizard (`src/main/grokBot.ts`):
+- **Grok Bot's bots** come over in the new-bot wizard (`src/runtime/grokBot.ts`):
   one of those Grok Bot's app keeps on this computer, with its name,
   instructions and colour, or one from a Grok Bot template recipe, a JSON
   file the user asks their Grok bot for. A recipe's skills and the log of its
@@ -209,7 +232,7 @@ detail:
   rest of what it remembers; on its first run the bot sets up its routines,
   whose schedules Grok Bot gives in words, paused until the user turns them
   on, and links the apps it used.
-- **Peers** (`src/main/peers.ts`) come from `tailscale status`: the online
+- **Peers** (`src/runtime/peers.ts`) come from `tailscale status`: the online
   devices of the same Tailscale user, not tagged devices such as shared
   servers. Each client listens on its own tailnet
   address (port 47100, or `MULTIBOTS_PORT`) and answers only those devices'
@@ -218,13 +241,13 @@ detail:
   computer's into the others and into the phone. Every request is signed
   with the code, for the address it is sent to, and the computer answering
   proves it holds the code too, so the code never crosses the tailnet. A
-  client asks a server about the bots (`src/shared/types.ts`, `Commands`),
+  client asks a server about the bots (`packages/multibots-runtime`, `Commands`),
   which hands each bot's command to its writer, and hears what changes on
   each computer's event stream, which also tells the servers what the bots
   each one writes are doing. A client that finds another says hello, so the
   other connects back, and asks it for the computers it reaches.
 - **Voice chat** is Codex's voice mode on the ChatGPT sign-in of the bot's
-  server (`src/main/voice.ts`), or its own transcription and speech
+  server (`src/runtime/voice.ts`), or its own transcription and speech
   models, whichever comes first in the voice's fallback order once it can
   be had (one of each kind for its own); a call ChatGPT can't place falls
   back to the user's models. The window offers a WebRTC call with its
@@ -242,8 +265,9 @@ detail:
   servers: an Expo app in Messages' layout that reaches the user's computers
   over the tailnet as they reach each other. Given one computer's address, it
   finds the rest through it (`GET /openbots/peers`).
-- **The window** (`src/renderer`, `src/features`) is Multiwork's desktop GUI in
-  Grok Bot's layout, without a bar along the top: pinned bots in a grid over
+- **The window** (`src/renderer`, `src/features`, and `src/main`, which
+  installs and starts the runtime, connects and relays) is Multiwork's
+  desktop GUI in Grok Bot's layout, without a bar along the top: pinned bots in a grid over
   the rest of the user's bots, the conversation, and the bot's details beside
   it.
 
@@ -277,8 +301,8 @@ command line with `bun run avatar:gif --hue 215 --hat cap --glasses round --out 
 Use Node 24 and Bun 1.4.4.
 
 `packages/` holds copies of the wrkrsh packages Multibots shares with other
-apps: client-log, composer, computer-use, electron-update, flags, glow, pencil,
-webhooks, whiteboard and wizard. They are kept as they are there, so formatting and lint leave them
+apps: client-log, composer, computer-use, electron-update, flags, glow,
+multibots-runtime, pencil, webhooks, whiteboard and wizard. They are kept as they are there, so formatting and lint leave them
 alone; types still check them.
 
 ```sh
@@ -286,6 +310,14 @@ cd multibots
 bun install
 bun run dev
 ```
+
+`bun run dev` runs the runtime from source (`MULTIBOTS_RUNTIME`, the command
+the app starts instead of installing one) beside the window, and
+`bun run runtime -- <command>` runs its commands; closing the window leaves it
+running. `MULTIBOTS_INSTALL` puts an installed runtime and its `bin/multibots`
+link elsewhere, `MULTIBOTS_SERVICE` names its login service, and
+`MULTIBOTS_DOWNLOADS` points both at another release catalog, so a test
+install never touches the real one.
 
 `MULTIBOTS_HOME` points a client at another data folder and `MULTIBOTS_PORT` at
 another port, so more clients, servers or not, run beside the first on one
@@ -303,7 +335,8 @@ On macOS the app needs Local Network access to reach other clients; until it
 is allowed, requests to and from it hang.
 
 Checks: `bun run format:check`, `bun run lint`, `bun run typecheck`, `bun run test`
-and `bun run build`; in `relay/` and `site/`, the same but `test`.
+and `bun run build`, here and in `packages/multibots-runtime`; in `relay/` and
+`site/`, the same but `test`.
 
 [multibots.ca](https://multibots.ca) is [`site`](site/index.html), its own
 package beside the app: the bot from `src/features/avatars` wakes up, greets
@@ -319,14 +352,16 @@ The monorepo's CI deploys it when a commit that moves its `multibots`
 gitlink reaches the monorepo's `main`; a merge here alone deploys nothing.
 
 Released builds tell PostHog which features are used, whether they worked,
-and what failed (`src/main/analytics.ts`), unless the user turns it off under
+and what failed (`src/runtime/analytics.ts`), unless the user turns it off under
 Privacy in Settings. Features in progress ship behind flags
 (`src/features/flags.ts`), set under Flags in Settings; every analytics event
 and log record names the flags on.
 
-`bun run package` builds an unsigned installer for this computer into `dist/`.
-Signed installers and JavaScript updates are released from the wrkrsh
-monorepo's GitHub Actions. Installed apps update through
+`bun run package` builds an unsigned installer for this computer into `dist/`,
+and `bun run build` the runtime into `dist-runtime/release`
+(`bun run runtime:pack` archives it as the release catalog serves it).
+Signed installers, runtimes and JavaScript updates are released from the
+wrkrsh monorepo's GitHub Actions. Installed apps update through
 [`packages/electron-update`](packages/electron-update/README.md).
 
 ## License

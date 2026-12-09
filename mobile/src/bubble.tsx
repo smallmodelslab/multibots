@@ -17,7 +17,7 @@ import Animated, {
 import Svg, { Path } from "react-native-svg";
 
 import { previewOf } from "../../src/shared/preview";
-import type { Attachment, Bot, Message } from "../../src/shared/types";
+import type { Attachment, Bot, Message } from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
 import { openFile, useDataUrl } from "./files";
 import { colors, Icon } from "./ui";

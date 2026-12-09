@@ -11,11 +11,7 @@ export default defineConfig({
   main: {
     build: {
       rolldownOptions: {
-        input: {
-          index: entry("src/main/index.ts"),
-          // Run alone by Chrome, from the folder Chrome is set up with.
-          browserHost: entry("src/main/browserHost.ts"),
-        },
+        input: { index: entry("src/main/index.ts") },
       },
     },
   },
@@ -31,7 +27,7 @@ export default defineConfig({
     build: {
       rolldownOptions: {
         // The window, and the page a bot's computer renders its whiteboard
-        // in (`renderBoard` in src/main/index.ts).
+        // in (`render-whiteboard` in src/main/index.ts).
         input: {
           index: entry("src/renderer/index.html"),
           whiteboard: entry("src/renderer/whiteboard.html"),

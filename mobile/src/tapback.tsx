@@ -7,7 +7,7 @@ import {
   toggleReaction,
   type Bot,
   type Message,
-} from "../../src/shared/types";
+} from "@wrkrsh/multibots-runtime";
 import { change } from "./actions";
 import { Bubble } from "./bubble";
 import { botKey, call } from "./data";

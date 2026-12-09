@@ -1,11 +1,77 @@
-import type { Channel, UpdateState } from "@wrkrsh/electron-update/state";
 import type { Sender } from "@wrkrsh/webhooks";
 import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 
-import type { GrokRecipe } from "./grokBot";
-import type { Schedule } from "./schedule";
-import type { VoiceSettings } from "./voice";
-import type { Accessories } from "../features/avatars/appearance";
+// What a Multibots GUI and the Multibots runtime say to each other: the
+// runtime keeps and runs the bots, finds the user's other computers and
+// routes commands to them; a GUI, such as Multibots' window or Multiwork's,
+// shows them. They talk over a private local socket (./connect.ts).
+
+// The protocol this package speaks. A runtime answers GUIs of any protocol
+// from its `minimum` to its own; a GUI of a newer one has the runtime
+// update, and one of an older one than the runtime's `minimum` is too old.
+export const protocol = 1;
+
+// When a routine wakes its bot: a time, once or every week on chosen days,
+// or every so many minutes within hours of chosen days; or whenever its
+// webhook is called. Days are 0 for Sunday to 6 for Saturday; times are
+// wall-clock in `timeZone`, minutes after midnight (`until` up to 1440, the
+// day's end), so a routine keeps its time across daylight saving changes.
+export type Schedule =
+  | { kind: "once"; at: number }
+  | {
+      kind: "weekly";
+      days: number[];
+      hour: number;
+      minute: number;
+      timeZone: string;
+    }
+  | {
+      kind: "every";
+      minutes: number;
+      days: number[];
+      from: number;
+      until: number;
+      timeZone: string;
+    }
+  | { kind: "webhook" };
+
+// How a bot sounds in a voice chat. On ChatGPT the voices are those of
+// Codex's voice mode (gpt-live-1-codex); its calls take nothing but the
+// voice, so the pace and the language are asked of the voice in words.
+// Asked to, it speaks slower, but no faster than it does. On the user's own
+// speech model the voice is one its server offers.
+export type VoiceSettings = {
+  voice: string;
+  // Null for the speech server's default.
+  ownVoice: string | null;
+  speed: "normal" | "slow";
+  // Null to speak whatever the user speaks.
+  language: string | null;
+};
+
+// What a bot wears on its avatar.
+export type Accessories = {
+  hat: "none" | "beanie" | "cap" | "top-hat" | "party";
+  glasses: "none" | "round" | "square" | "sunglasses";
+};
+
+// A bot of Grok Bot's, in the recipe Grok Bot shares its templates in: its
+// profile (`description` is its instructions), what it remembers, its
+// skills, routines and plugins, and the skill it starts with. A bot read
+// from Grok Bot's app on this computer has its profile alone.
+type GrokPiece = { name: string; description: string; content: string };
+export type GrokRecipe = {
+  profile: { name: string; description: string; avatarColor?: string };
+  memory: {
+    kind?: string | null;
+    createdAt?: string | null;
+    content: string;
+  }[];
+  skills: GrokPiece[];
+  routines: GrokPiece[];
+  plugins: { name: string }[];
+  gettingStarted?: { skill: string };
+};
 
 // Whether a host's bots can see and use its screen, through the Multidesktop
 // Multibots carries: they can, or the system has yet to allow it, or the host
@@ -351,7 +417,12 @@ export type PairingState = {
   unpaired: string[];
 };
 
-export type AppState = {
+export type ChannelName = "stable" | "nightly";
+
+// What the runtime tells every GUI about this computer and the user's.
+export type RuntimeState = {
+  // The runtime's release, 0.0.0 for a build from source.
+  version: string;
   // This computer's user, by name.
   user: string;
   // This computer first.
@@ -363,79 +434,101 @@ export type AppState = {
   tailscale: "running" | "stopped" | "missing";
   multidesktop: MultidesktopState;
   chrome: ChromeState;
-  update: UpdateState;
-  // The channel updates follow.
-  channel: Channel;
   // Whether this computer tells us which features are used and what fails.
   analytics: boolean;
 };
 
-export type Bridge = {
-  // Node's name for the window's system, such as "darwin".
-  platform: string;
-  state: () => Promise<AppState>;
+// What a GUI asks the runtime, each settling with its result.
+export type Runtime = {
+  state: () => RuntimeState;
   call: <K extends CommandName>(
     command: { type: K } & Commands[K]["args"],
-  ) => Promise<ResultOf<K>>;
+  ) => ResultOf<K>;
   // Makes this computer a server, or only a client once another server has
   // every bot.
-  setServer: (on: boolean) => Promise<void>;
-  signIn: () => Promise<void>;
-  signOut: () => Promise<void>;
+  setServer: (on: boolean) => void;
+  signIn: () => void;
+  signOut: () => void;
   // Takes another computer's pairing code, or makes a new one (null).
-  pair: (code: string | null) => Promise<void>;
+  pair: (code: string | null) => void;
   // The models a server serves, with the context window it says each has,
   // for the model and context window fields to suggest.
   servedModels: (
     address: string,
     key: string,
-  ) => Promise<{ id: string; contextWindow: number | null }[]>;
+  ) => { id: string; contextWindow: number | null }[];
   // Checks the server answers before keeping it, unless its attempt is
   // cancelled first; settles with the kept model's id.
   connectModel: (
     kind: OwnModelKind,
     input: OwnModelInput,
     attempt: string,
-  ) => Promise<string>;
-  cancelConnectModel: (attempt: string) => Promise<void>;
-  disconnectModel: (id: string) => Promise<void>;
+  ) => string;
+  cancelConnectModel: (attempt: string) => void;
+  disconnectModel: (id: string) => void;
   // A list of models in a new order, by id ("chatgpt" for ChatGPT).
-  orderModels: (list: ModelList, order: string[]) => Promise<void>;
+  orderModels: (list: ModelList, order: string[]) => void;
   // Checks a Composio key works before keeping it; an empty one removes it.
-  setComposioKey: (key: string) => Promise<void>;
+  setComposioKey: (key: string) => void;
   // A page of the apps Composio offers, or only those connected.
   plugins: (query: {
     search: string;
     cursor: string | null;
     connected: boolean;
-  }) => Promise<{ plugins: Plugin[]; cursor: string | null }>;
-  // Opens the app's sign-in in the browser.
-  connectPlugin: (slug: string) => Promise<void>;
-  disconnectPlugin: (slug: string) => Promise<void>;
+  }) => {
+    plugins: Plugin[];
+    cursor: string | null;
+  };
+  // Asks for the app's sign-in, which the runtime has a GUI open (`open`).
+  connectPlugin: (slug: string) => void;
+  disconnectPlugin: (slug: string) => void;
   // Asks the system to let bots see and use this computer's screen.
-  allowScreen: () => Promise<void>;
-  installMultidesktop: () => Promise<void>;
-  // Sets this computer's Chrome up for the extension, shows its folder and
-  // opens Chrome's extensions page to load it.
-  setUpChrome: () => Promise<void>;
+  allowScreen: () => void;
+  installMultidesktop: () => void;
+  // Sets this computer's Chrome up for the extension: the folder Chrome
+  // loads it from, for the GUI to show.
+  setUpChrome: () => string;
   // Signs m11 in to Multidesktop's cloud, so bots reach the user's other
   // computers.
-  signInMultidesktop: () => Promise<void>;
+  signInMultidesktop: () => void;
   // The bots of Grok Bot's app on this computer, to bring over.
-  grokBots: () => Promise<GrokRecipe[]>;
-  checkForUpdate: () => Promise<UpdateState>;
-  installUpdate: () => Promise<void>;
-  // Follows the channel from now on and checks it.
-  setChannel: (channel: Channel) => Promise<UpdateState>;
-  openFile: (botId: string, path: string) => Promise<void>;
-  openFolder: (botId: string) => Promise<void>;
-  onState: (listener: (state: AppState) => void) => () => void;
-  onChange: (listener: (change: Change) => void) => () => void;
-  // The window has drawn the app: the JavaScript running works.
-  ready: () => void;
-  setAnalytics: (on: boolean) => Promise<void>;
-  // The feature flags on, by id, which analytics and log records name.
+  grokBots: () => GrokRecipe[];
+  setAnalytics: (on: boolean) => void;
+  // The feature flags on in the GUI, by id, which analytics and log records
+  // name. The first report of a launch means a GUI opened.
   setFlags: (flags: string[]) => void;
-  // What the window failed at that nothing caught, serialized.
-  reportError: (error: unknown) => void;
+  // An action the user took in a GUI alone, and whether it worked.
+  track: (action: string, succeeded: boolean) => void;
+  // What a GUI failed at, for analytics: never its message.
+  reportError: (scope: string, msg: string, error: unknown) => void;
+  // Where a bot's file, or its folder without `path`, is on this computer
+  // when it is a server, for a GUI to open; null on a computer that only
+  // shows the bots, which reads the file with `file.read` instead.
+  localPath: (botId: string, path: string | null) => string | null;
+  // How the GUI draws a bot's whiteboard with no window open, for
+  // view_whiteboard: a command that reads `{ elements, files }` as JSON on
+  // its stdin and writes the PNG in base64 on its stdout.
+  registerRenderer: (command: string[]) => void;
+  // The files of the data folder still sealed by the Multibots app of
+  // before the runtime, by their paths in it, which that app's identity
+  // alone opens. The runtime starts once each is handed over.
+  sealedFiles: () => string[];
+  // One of them, opened: the runtime seals it its own way.
+  handOver: (path: string, value: unknown) => void;
+  // Installs the newest release of the runtime's channel, which the
+  // runtime then moves to, for a GUI that needs a newer protocol.
+  update: () => { latest: string; available: boolean };
+  // Stops the runtime, as `multibots down` does after the login service.
+  quit: () => void;
+};
+export type Method = keyof Runtime;
+export type Args<M extends Method> = Parameters<Runtime[M]>;
+export type Result<M extends Method> = ReturnType<Runtime[M]>;
+
+// What the runtime tells GUIs as it happens: its state, a change to the
+// bots, and a page for the user to open in the browser, such as a sign-in.
+export type RuntimeEvents = {
+  state: RuntimeState;
+  change: Change;
+  open: string;
 };

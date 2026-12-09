@@ -1,4 +1,4 @@
-import type { ChatgptState } from "../shared/types";
+import type { ChatgptState } from "@wrkrsh/multibots-runtime";
 import {
   chatgptModel,
   listModels,
@@ -11,7 +11,7 @@ import {
   type ChatgptModel,
   type Tokens,
 } from "./codex";
-import { readSealed, removeSealed, writeSealed } from "./sealed";
+import { readSealed, removeSealed, writeSealed } from "./seal";
 import { startVoiceCall } from "./voice";
 
 // The model bots run on where the account offers it; else its best.

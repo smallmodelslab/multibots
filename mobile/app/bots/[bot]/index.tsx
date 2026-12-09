@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { botColor } from "../../../../src/features/bots/colors";
 import { daysAgo } from "../../../../src/shared/preview";
-import type { Message } from "../../../../src/shared/types";
+import type { Message } from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../../../src/bot-avatar";
 import { Bubble, Typing } from "../../../src/bubble";
 import { Composer } from "../../../src/composer";

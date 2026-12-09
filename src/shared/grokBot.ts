@@ -1,3 +1,4 @@
+import type { GrokRecipe } from "@wrkrsh/multibots-runtime";
 import { z } from "zod";
 
 // A bot of Grok Bot's, in the recipe Grok Bot shares its templates in: its
@@ -40,9 +41,7 @@ export const grokRecipeSchema = z.object({
     .default([]),
   plugins: z.array(z.object({ name: text.min(1) })).default([]),
   gettingStarted: z.object({ skill: text.min(1) }).optional(),
-});
-
-export type GrokRecipe = z.infer<typeof grokRecipeSchema>;
+}) satisfies z.ZodType<GrokRecipe, unknown>;
 
 // Grok Bot's avatar colours as the nearest of a bot's colours here; its
 // black, brown and gray have none.

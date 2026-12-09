@@ -9,7 +9,7 @@ import {
   type BotDetail,
   type Message,
   type Quote,
-} from "../../shared/types";
+} from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../bots/BotAvatar";
 import { botKey, call, messageOf, patch, refresh, useBots } from "../data";
 import { Hint } from "../shell/Hint";

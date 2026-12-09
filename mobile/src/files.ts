@@ -7,7 +7,7 @@ import {
   uploadLimits,
   type Attachment,
   type Upload,
-} from "../../src/shared/types";
+} from "@wrkrsh/multibots-runtime";
 import { call } from "./data";
 
 // A file of a bot's, as a data URL, read once from a server.

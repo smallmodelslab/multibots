@@ -1,4 +1,4 @@
-import type { Bot } from "./types";
+import type { Bot } from "@wrkrsh/multibots-runtime";
 
 // How lists and quotes say a message in a line: its text without markdown,
 // and when it was said.

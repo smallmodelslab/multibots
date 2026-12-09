@@ -15,7 +15,7 @@ import {
   type Host,
   type Message,
   type Upload,
-} from "../../shared/types";
+} from "@wrkrsh/multibots-runtime";
 import {
   botKey,
   bridge,

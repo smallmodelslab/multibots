@@ -1,6 +1,6 @@
 import { Alert } from "react-native";
 
-import type { Bot } from "../../src/shared/types";
+import type { Bot } from "@wrkrsh/multibots-runtime";
 import { botsKey, call, messageOf, store } from "./data";
 
 export const showError = (error: unknown) =>

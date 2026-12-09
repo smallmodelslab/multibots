@@ -1,7 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
-import type { PairingState } from "../../shared/types";
+import type { PairingState } from "@wrkrsh/multibots-runtime";
 import { bridge, messageOf } from "../data";
 import { Button } from "../ui/button";
 import { confirm } from "../ui/confirm";

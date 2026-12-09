@@ -5,7 +5,7 @@ import {
   type LanguageModelMiddleware,
 } from "ai";
 
-import { defaultContextWindow } from "../shared/types";
+import { defaultContextWindow } from "@wrkrsh/multibots-runtime";
 import type { CallableModel } from "./codex";
 
 // A model the user hosts behind an OpenAI-style API (vLLM, SGLang, Ollama,

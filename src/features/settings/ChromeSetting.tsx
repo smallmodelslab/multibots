@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import type { ChromeState } from "../../shared/types";
+import type { ChromeState } from "@wrkrsh/multibots-runtime";
 import { bridge, messageOf } from "../data";
 import { Button } from "../ui/button";
 import { SettingRow } from "./SettingRow";

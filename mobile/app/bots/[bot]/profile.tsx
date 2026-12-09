@@ -20,13 +20,13 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { describeTrigger } from "../../../../src/shared/schedule";
-import type { Bot, BotDetail, Host } from "../../../../src/shared/types";
-import {
-  languages,
-  speeds,
-  voices,
-  type VoiceSettings,
-} from "../../../../src/shared/voice";
+import type {
+  Bot,
+  BotDetail,
+  Host,
+  VoiceSettings,
+} from "@wrkrsh/multibots-runtime";
+import { languages, speeds, voices } from "../../../../src/shared/voice";
 import { change, pin, remove, showError } from "../../../src/actions";
 import { BotAvatar } from "../../../src/bot-avatar";
 import {

@@ -1,13 +1,13 @@
 import { useState, type CSSProperties } from "react";
 
 import { bytes } from "@/lib/utils";
-import type { Bot, BotDetail, Host } from "../../shared/types";
-import {
-  languages,
-  speeds,
-  voices,
-  type VoiceSettings,
-} from "../../shared/voice";
+import type {
+  Bot,
+  BotDetail,
+  Host,
+  VoiceSettings,
+} from "@wrkrsh/multibots-runtime";
+import { languages, speeds, voices } from "../../shared/voice";
 import {
   bridge,
   botKey,

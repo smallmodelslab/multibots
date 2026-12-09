@@ -29,7 +29,7 @@ import type {
   Commands,
   Host,
   ResultOf,
-} from "../../src/shared/types";
+} from "@wrkrsh/multibots-runtime";
 
 // The user's computers running Multibots, reached over their tailnet as they
 // reach each other: the phone is one of the user's devices there, and holds

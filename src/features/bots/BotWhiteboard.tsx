@@ -12,14 +12,14 @@ import {
 } from "@wrkrsh/whiteboard/scene";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import type { Bot } from "../../shared/types";
+import type { Bot } from "@wrkrsh/multibots-runtime";
 import { call, messageOf, useWhiteboard } from "../data";
 import { Hint } from "../shell/Hint";
 import { CloseIcon, DrawIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 
 // The whiteboard the bot and the user both draw on, kept by the bot's
-// computer (src/main/bots.ts), in the bot's panel: an image of it, which
+// computer (src/runtime/bots.ts), in the bot's panel: an image of it, which
 // opens it over the whole window to draw on.
 
 // Excalidraw's fonts ship with the renderer (@wrkrsh/whiteboard/vite).

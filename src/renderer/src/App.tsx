@@ -5,7 +5,7 @@ import { Conversation } from "@/features/bots/Conversation";
 import { Details } from "@/features/bots/Details";
 import { markSeen, type Pane, Sidebar } from "@/features/bots/Sidebar";
 import { followVoiceChat } from "@/features/bots/voiceChat";
-import { useAppState, useBots } from "@/features/data";
+import { useAppState, useBots, useRuntime } from "@/features/data";
 import { followChannel } from "@/features/flags";
 import { Plugins } from "@/features/plugins/Plugins";
 import { Settings } from "@/features/settings/Settings";
@@ -13,9 +13,10 @@ import {
   SidebarResizer,
   useSidebarLayout,
 } from "@/features/shell/SidebarControls";
+import { RuntimeScreen } from "@/features/shell/RuntimeScreen";
 import { Toasts } from "@/features/shell/Toasts";
 import { Confirmations } from "@/features/ui/confirm";
-import type { Bot } from "../../shared/types";
+import type { Bot } from "@wrkrsh/multibots-runtime";
 
 type Chosen = Pick<Bot, "id">;
 
@@ -31,6 +32,7 @@ const remembered = <T,>(key: string, fallback: T): T => {
 // The window as Grok Bot lays it out, with no bar along the top: the bots
 // down the left, the chosen one's conversation, and its details beside it.
 export const App = () => {
+  const runtime = useRuntime();
   const state = useAppState();
   const bots = useBots();
   useEffect(() => followVoiceChat(bots), [bots]);
@@ -48,7 +50,8 @@ export const App = () => {
   useEffect(() => {
     if (channel) followChannel(channel);
   }, [channel]);
-  const drawn = Boolean(state);
+  // Drawn once it shows the runtime's state, or what keeps it from it.
+  const drawn = Boolean(state) || runtime.step === "failed";
   useEffect(() => {
     if (drawn) window.multibots.ready();
   }, [drawn]);
@@ -79,7 +82,8 @@ export const App = () => {
     return () => window.removeEventListener("focus", see);
   }, [bot, pane]);
 
-  if (!state || !self) return null;
+  if (runtime.step !== "connected" || !state || !self)
+    return <RuntimeScreen status={runtime} />;
   const mac = window.multibots.platform === "darwin";
   const shownDetails = Boolean(!pane && details && bot && host);
   return (

@@ -5,7 +5,7 @@ import type {
   OwnModelInput,
   OwnModelKind,
   OwnModelsState,
-} from "../shared/types";
+} from "@wrkrsh/multibots-runtime";
 import {
   baseUrlOf,
   listServedModels,
@@ -13,7 +13,7 @@ import {
   speechVoices,
   type OwnServer,
 } from "./ownServer";
-import { readSealed, writeSealed } from "./sealed";
+import { readSealed, writeSealed } from "./seal";
 
 type Saved = OwnServer & {
   id: string;

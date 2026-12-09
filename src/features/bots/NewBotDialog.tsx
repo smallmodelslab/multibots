@@ -11,11 +11,7 @@ import {
 } from "react";
 
 import { Button, buttonVariants } from "@/features/ui/button";
-import {
-  grokHues,
-  grokRecipeSchema,
-  type GrokRecipe,
-} from "../../shared/grokBot";
+import { grokHues, grokRecipeSchema } from "../../shared/grokBot";
 import { bridge, call, messageOf } from "../data";
 import { useAvatar, SquircleAvatar } from "../avatars/SquircleAvatar";
 import {
@@ -23,7 +19,6 @@ import {
   defaultAccessories,
   glasses,
   hats,
-  type Accessories,
   type Appearance,
 } from "../avatars/appearance";
 import { renderAvatar } from "../avatars/artwork";
@@ -38,6 +33,7 @@ import { WizardTop } from "../shell/WizardTop";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { botColors, nextHue } from "./colors";
 import "./newBot.css";
+import type { GrokRecipe, Accessories } from "@wrkrsh/multibots-runtime";
 
 type Step = "name" | "look" | "purpose" | "import";
 const newSteps: Step[] = ["name", "look", "purpose"];

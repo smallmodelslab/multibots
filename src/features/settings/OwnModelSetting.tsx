@@ -13,7 +13,7 @@ import {
   type OwnModel,
   type OwnModelKind,
   type OwnModelsState,
-} from "../../shared/types";
+} from "@wrkrsh/multibots-runtime";
 import { bridge, messageOf } from "../data";
 import { Hint } from "../shell/Hint";
 import { CloseIcon } from "../shell/icons";

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-import type { MultidesktopState, Screen } from "../shared/types";
+import type { MultidesktopState, Screen } from "@wrkrsh/multibots-runtime";
 
 // This server's screen, for the bots it runs and the windows that watch
 // them, through the computer's own Multidesktop, so its bridge is the one

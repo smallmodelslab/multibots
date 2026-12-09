@@ -8,7 +8,12 @@ import {
   describeTrigger,
   webhookWait,
 } from "../../shared/schedule";
-import type { Bot, BotDetail, Routine, Webhook } from "../../shared/types";
+import type {
+  Bot,
+  BotDetail,
+  Routine,
+  Webhook,
+} from "@wrkrsh/multibots-runtime";
 import { botKey, call, messageOf, patch, refresh } from "../data";
 import { Hint } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";

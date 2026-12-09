@@ -7,7 +7,7 @@ import {
   toHearingRate,
   wav,
 } from "../../shared/hearing";
-import type { Bot, Host } from "../../shared/types";
+import type { Bot, Host } from "@wrkrsh/multibots-runtime";
 import { bridge, call, messageOf } from "../data";
 import { toastError } from "../shell/Toasts";
 

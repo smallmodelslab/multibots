@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
-import type { Plugin, PluginsState } from "../../shared/types";
+import type { Plugin, PluginsState } from "@wrkrsh/multibots-runtime";
 import { bridge, messageOf } from "../data";
 import { SettingRow } from "../settings/SettingRow";
 import { SettingsSection } from "../settings/SettingsSection";

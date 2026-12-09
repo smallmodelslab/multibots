@@ -2,10 +2,10 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
-import type { BotStatus, Change, Host } from "./types";
+import type { BotStatus, Change, Host } from "@wrkrsh/multibots-runtime";
 
 // How a client reaches another's Multibots over the user's tailnet: another
-// computer's (src/main/peers.ts), or the phone's (mobile/src/data.ts).
+// computer's (src/runtime/peers.ts), or the phone's (mobile/src/data.ts).
 //
 // The user's computers and phone share a pairing code. Every request is
 // signed with it, and the computer answering proves it holds the code too,

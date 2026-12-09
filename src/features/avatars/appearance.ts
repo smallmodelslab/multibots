@@ -1,3 +1,4 @@
+import type { Accessories } from "@wrkrsh/multibots-runtime";
 import { z } from "zod";
 
 export const hats = ["none", "beanie", "cap", "top-hat", "party"] as const;
@@ -5,11 +6,10 @@ export const glasses = ["none", "round", "square", "sunglasses"] as const;
 export const accessoriesSchema = z.object({
   hat: z.enum(hats),
   glasses: z.enum(glasses),
-});
+}) satisfies z.ZodType<Accessories>;
 export const appearanceSchema = accessoriesSchema.extend({
   hue: z.number().min(0).lt(360),
 });
-export type Accessories = z.infer<typeof accessoriesSchema>;
 export const accessoryNames: Record<
   Accessories["hat"] | Accessories["glasses"],
   string

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Bot } from "../../shared/types";
+import type { Accessories, Bot } from "@wrkrsh/multibots-runtime";
 import { Button } from "../ui/button";
 import {
   Select,
@@ -11,13 +11,7 @@ import {
 import { toastError } from "../shell/Toasts";
 import { messageOf } from "../data";
 import { botColors } from "../bots/colors";
-import {
-  accessoryNames,
-  appearanceOf,
-  glasses,
-  hats,
-  type Accessories,
-} from "./appearance";
+import { accessoryNames, appearanceOf, glasses, hats } from "./appearance";
 import { downloadAvatarGif } from "./download";
 import { motions, type Motion } from "./motion";
 

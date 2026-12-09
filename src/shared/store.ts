@@ -1,4 +1,4 @@
-import type { Change } from "./types";
+import type { Change } from "@wrkrsh/multibots-runtime";
 
 // What a window reads of the bots, cached for the window's life so moving
 // between views never shows a reload. Each entry loads once it is first

@@ -1,7 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { ChatgptState } from "../../shared/types";
+import type { ChatgptState } from "@wrkrsh/multibots-runtime";
 import { bridge, messageOf } from "../data";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";

@@ -16,7 +16,7 @@ import {
   toHearingRate,
   wav,
 } from "../../src/shared/hearing";
-import type { Bot, Host } from "../../src/shared/types";
+import type { Bot, Host } from "@wrkrsh/multibots-runtime";
 import { call, messageOf } from "./data";
 
 export type VoiceCall = {

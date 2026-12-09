@@ -1,0 +1,854 @@
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { connect, createServer, type Socket } from "node:net";
+import { homedir, hostname, userInfo } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+import {
+  protocol,
+  type Bot,
+  type Change,
+  type Command,
+  type Host,
+  type Method,
+  type Runtime,
+  type RuntimeEvents,
+  type RuntimeState,
+} from "@wrkrsh/multibots-runtime";
+import {
+  dataFolder,
+  lines,
+  send,
+  socketPath,
+  tokenPath,
+  type Hello,
+} from "@wrkrsh/multibots-runtime/connect";
+import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
+
+import {
+  analyticsOn,
+  capture,
+  captureError,
+  setAnalytics,
+  setFlags,
+  startAnalytics,
+  tracked,
+} from "./analytics";
+import { Bots, mergeConversations } from "./bots";
+import { Browser } from "./browser";
+import { Chatgpt } from "./chatgpt";
+import { Computer } from "./computer";
+import { localGrokBots } from "./grokBot";
+import { logError } from "./log";
+import { OwnModels } from "./ownModels";
+import { defaultPort, type HostInfo } from "../shared/peer";
+import { Peers } from "./peers";
+import { Plugins } from "./plugins";
+import { follow, update, VERSION } from "./release";
+import { Replica } from "./replica";
+import { appSealed, readSealed, writeSealed } from "./seal";
+import { Webhooks, type SavedWebhook } from "./webhooks";
+
+// The Multibots runtime: keeps and runs this computer's copies of the bots
+// when it is a server, finds the user's other computers over Tailscale and
+// routes commands to them, and answers the GUIs on this computer over its
+// private socket (@wrkrsh/multibots-runtime). It starts at login and keeps
+// running with every window closed.
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+// The oldest protocol this runtime still answers.
+const minimum = 1;
+
+// The Chrome extension: beside a released runtime, or built from source
+// when `again` runs the source.
+const extensionFolder = (again: string[]) =>
+  again.length > 1
+    ? resolve(here, "../../out/extension")
+    : join(dirname(process.execPath), "extension");
+
+const appData = () =>
+  process.platform === "darwin"
+    ? join(homedir(), "Library/Application Support")
+    : process.platform === "win32"
+      ? process.env.APPDATA || join(homedir(), "AppData/Roaming")
+      : process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+
+// Opens a page in the browser of whoever uses this computer.
+const openInBrowser = (url: string) =>
+  spawn(
+    process.platform === "darwin"
+      ? "open"
+      : process.platform === "win32"
+        ? "explorer.exe"
+        : "xdg-open",
+    [url],
+    { detached: true, stdio: "ignore" },
+  )
+    .on("error", () => {})
+    .unref();
+
+const computerName = () => {
+  if (process.platform === "darwin")
+    try {
+      return execFileSync("scutil", ["--get", "ComputerName"], {
+        encoding: "utf8",
+      }).trim();
+    } catch {
+      // Falls back to the host name.
+    }
+  return hostname().replace(/\.local$/, "");
+};
+
+// The user's full name where the system knows it.
+const userName = () => {
+  if (process.platform === "darwin")
+    try {
+      return execFileSync("id", ["-F"], { encoding: "utf8" }).trim();
+    } catch {
+      // Falls back to the account name.
+    }
+  return userInfo().username;
+};
+
+const osName =
+  { darwin: "macOS", linux: "Linux", win32: "Windows" }[
+    process.platform as string
+  ] ?? process.platform;
+
+// This computer's id among the user's, kept across launches, and whether
+// this launch made it: the computer's first.
+const computerId = async (home: string) => {
+  const file = join(home, "computer.json");
+  const saved = await readFile(file, "utf8").then(
+    (text) => JSON.parse(text) as { id: string },
+    () => null,
+  );
+  if (saved) return { id: saved.id, first: false };
+  const id = randomUUID();
+  await writeFile(file, JSON.stringify({ id }));
+  return { id, first: true };
+};
+
+// Whether this computer is one of the user's Multibots servers, which keep
+// and run the bots: each is, until the user turns server mode off.
+const serverFile = (home: string) => join(home, "server.json");
+const readServerMode = (home: string) =>
+  readFile(serverFile(home), "utf8").then(
+    (text) => (JSON.parse(text) as { server: boolean }).server,
+    () => true,
+  );
+
+// What a server answers to a command handed to it for a bot it no longer
+// writes, or as it stops: the server that handed it asks again.
+const moved = "That bot just moved to another server. Try again.";
+
+// What a window asks that changes no bot.
+const reads = new Set<Command["type"]>([
+  "bot.get",
+  "file.read",
+  "voice.hear",
+  "voice.listen",
+  "whiteboard.file",
+  "whiteboard.get",
+  "whiteboard.image",
+]);
+
+// What a GUI asks often, which analytics leaves out: what only reads, and
+// the whiteboard saving as the user draws.
+const untracked = new Set<Command["type"]>([
+  ...reads,
+  "bots.list",
+  "whiteboard.save",
+]);
+
+// Whether a runtime answers at `path`.
+const answers = (path: string) =>
+  new Promise<boolean>((done) => {
+    const probe = connect(path)
+      .once("connect", () => {
+        probe.destroy();
+        done(true);
+      })
+      .once("error", () => done(false));
+  });
+
+// A GUI connected over the socket, by the name it gave.
+type Client = { socket: Socket; name: string };
+
+// What a GUI may ask before the runtime has started, such as handing over
+// what it needs to start.
+const early = new Set<Method>([
+  "handOver",
+  "quit",
+  "registerRenderer",
+  "sealedFiles",
+  "update",
+]);
+
+// Starts the runtime for the data folder, with `again` the command that
+// runs it again; null when another already runs for it. Settles once it has
+// started, with how to stop it.
+export const serve = async (again: string[]) => {
+  const home = dataFolder();
+  // Only the user reads their bots: another user of this computer could
+  // otherwise read every conversation and file.
+  await mkdir(home, { recursive: true });
+  if (process.platform !== "win32") await chmod(home, 0o700);
+  const path = socketPath(home);
+  if (await answers(path)) return null;
+  if (process.platform !== "win32") await rm(path, { force: true });
+  // Only the user reads it, so only the user's GUIs connect.
+  const token = randomBytes(32).toString("hex");
+  await writeFile(tokenPath(home), token, { mode: 0o600 });
+
+  const clients = new Set<Client>();
+  // The GUI that asked last, which opens what the runtime has opened.
+  let asking: Client | null = null;
+  const emit = <E extends keyof RuntimeEvents>(
+    event: E,
+    value: RuntimeEvents[E],
+  ) => {
+    for (const client of clients) send(client.socket, { event, value });
+  };
+  const openUrl = (url: string) => {
+    const to = asking && clients.has(asking) ? asking : [...clients].at(-1);
+    if (to) send(to.socket, { event: "open", value: url });
+    else openInBrowser(url);
+  };
+
+  // Everything else waits for the runtime to start, which waits for the
+  // app's credentials to be handed over.
+  let started = () => {};
+  const ready = new Promise<void>((done) => (started = done));
+  let methods: {
+    [M in Method]?: (...args: never[]) => unknown;
+  } = {};
+  let sealed = await appSealed(home);
+  let handed = () => {};
+  const allHanded = new Promise<void>((done) => (handed = done));
+  if (!sealed.length) handed();
+  let stopping: Promise<void> | null = null;
+  let shutDown = async () => {};
+  const stop = (code: number) =>
+    (stopping ??= (async () => {
+      await shutDown();
+      process.exit(code);
+    })());
+
+  // Asked to move to a new release at once.
+  const now = { asked: false };
+  const earlyMethods: Pick<
+    Runtime,
+    "handOver" | "quit" | "registerRenderer" | "sealedFiles" | "update"
+  > = {
+    sealedFiles: () => sealed as never,
+    handOver: (file, value) =>
+      (async () => {
+        if (!sealed.includes(file))
+          throw new Error(`${file} isn't sealed by the Multibots app.`);
+        await writeSealed(join(home, file), value);
+        sealed = await appSealed(home);
+        if (!sealed.length) handed();
+        return null;
+      })() as never,
+    registerRenderer: (command) =>
+      writeFile(join(home, "renderer.json"), JSON.stringify({ command })).then(
+        () => null,
+      ) as never,
+    // Installs the newest release, which the runtime moves to at once.
+    update: () =>
+      update(true).then((result) => {
+        if (result.available) now.asked = true;
+        return result;
+      }) as never,
+    quit: () => {
+      setTimeout(() => void stop(0), 100);
+      return null;
+    },
+  };
+  const answer = async (
+    client: Client,
+    { id, method, args }: { id: number; method: Method; args: unknown[] },
+  ) => {
+    asking = client;
+    try {
+      if (!early.has(method)) await ready;
+      const run = (
+        early.has(method)
+          ? earlyMethods[method as keyof typeof earlyMethods]
+          : methods[method]
+      ) as ((...args: unknown[]) => unknown) | undefined;
+      if (!run) throw new Error(`The runtime has no ${method}.`);
+      send(client.socket, { id, result: (await run(...args)) ?? null });
+    } catch (error) {
+      send(client.socket, {
+        error: error instanceof Error ? error.message : String(error),
+        id,
+      });
+    }
+  };
+
+  const server = createServer((socket) => {
+    socket.on("error", () => {});
+    let client: Client | null = null;
+    lines(socket, (message) => {
+      if (client) {
+        void answer(client, message as Parameters<typeof answer>[1]);
+        return;
+      }
+      const hello = message as {
+        token?: unknown;
+        protocol?: unknown;
+        client?: unknown;
+      };
+      const given = Buffer.from(String(hello.token ?? ""));
+      if (
+        given.length !== token.length ||
+        !timingSafeEqual(given, Buffer.from(token))
+      )
+        return socket.destroy();
+      send(socket, {
+        hello: { minimum, protocol, version: VERSION } satisfies Hello,
+      });
+      const theirs = Number(hello.protocol);
+      // A GUI of a protocol this runtime doesn't speak hears which it
+      // does, and goes.
+      if (!(theirs >= minimum && theirs <= protocol)) return socket.end();
+      client = { name: String(hello.client ?? "A GUI"), socket };
+      clients.add(client);
+    });
+    socket.on("close", () => {
+      if (client) clients.delete(client);
+    });
+  });
+  await new Promise<void>((done, fail) => {
+    server.once("error", fail);
+    server.listen(path, done);
+  });
+  await allHanded;
+
+  const { id: hostId, first } = await computerId(home);
+  await startAnalytics(home, hostId, first);
+  const name = computerName();
+  const user = userName();
+  const botsDir = join(home, "bots");
+
+  const hostChanged = () => {
+    void pushState();
+    peers.hostChanged();
+  };
+  const chatgpt = new Chatgpt(join(home, "chatgpt.json"), hostChanged);
+  const own = new OwnModels(join(home, "own-models.json"), hostChanged);
+  const plugins = new Plugins(
+    join(home, "plugins.json"),
+    () => void pushState(),
+    openUrl,
+  );
+  // This computer's Chrome, which its bots use when this is a server.
+  const browser = new Browser(
+    home,
+    extensionFolder(again),
+    again,
+    () => void pushState(),
+  );
+  // A server's: its screen, and its copies of the bots, which it runs once
+  // it has caught up with the other servers and serves.
+  let computer: Computer | null = null;
+  let bots: Bots | null = null;
+  let serving = false;
+  const self = (): HostInfo => {
+    const signedIn = chatgpt.state().signedIn;
+    const [voice] = own.voice(signedIn);
+    const first = own.bots().find((entry) => entry !== "chatgpt" || signedIn);
+    return {
+      id: hostId,
+      model: first === "chatgpt" ? "ChatGPT" : (first?.model ?? null),
+      name,
+      os: osName,
+      running: bots?.running() ?? 0,
+      screen: computer?.screen() ?? null,
+      server: serving,
+      voice:
+        voice?.kind === "own"
+          ? { kind: "own", voices: voice.speech[0]!.voices }
+          : (voice ?? null),
+    };
+  };
+  // The servers online, this one first when it is one.
+  const servers = () => [
+    ...(serving && bots
+      ? [{ id: hostId, ready: self().model !== null, running: bots.running() }]
+      : []),
+    ...peers.servers().map(({ id, model, running }) => ({
+      id,
+      ready: model !== null,
+      running,
+    })),
+  ];
+  // The webhooks of the bots this server writes.
+  const webhooks = new Webhooks({
+    onRegistered: (routineId, saved) => void bots?.registered(routineId, saved),
+    onRequest: async (routineId, listen, body, at, id) => {
+      if (!bots) throw new Error("Not a server.");
+      await bots.webhookCalled(routineId, listen, body, at, id);
+    },
+  });
+  const replica = new Replica({
+    dir: botsDir,
+    fetch: (server, botId, path) => peers.copy(server, botId, path),
+    hostId,
+    manifest: (server) => peers.manifest(server),
+    merge: (path, older, newer) =>
+      path === "messages.json" ? mergeConversations(older, newer) : null,
+    onApplied: async (botId, path) => {
+      await bots?.applied(botId, path);
+    },
+    onBehind: (server, error) =>
+      logError("replica", "Could not catch up with another server.", {
+        error,
+        server,
+      }),
+    send: (server, copy) => peers.replicate(server, copy),
+    servers: () => peers.servers().map(({ id }) => id),
+  });
+
+  // What a window asks, here or elsewhere: a screen is its computer's own;
+  // a bot's command goes to the server writing the bot, and anything else
+  // to a server, this one when it is one.
+  const route = async (command: Command, handedOn = false) => {
+    if (command.type === "screen.view" || command.type === "screen.close") {
+      if (command.hostId !== hostId) return peers.call(command.hostId, command);
+      if (!computer) throw new Error("This computer's screen isn't shown.");
+      if (command.type === "screen.view") return computer.view(command.sdp);
+      computer.stopView(command.session);
+      return null;
+    }
+    const here = serving ? bots : null;
+    if (!here) {
+      if (handedOn) throw new Error(moved);
+      const [server] = peers.servers();
+      if (!server) throw new Error("None of your Multibots servers is online.");
+      return peers.call(server.id, command);
+    }
+    if (!("botId" in command)) return here.handle(command);
+    const { botId } = command;
+    const read = reads.has(command.type);
+    // Once what the bot's last writer sent here is taken in: handled here
+    // when this server writes the bot, else to go to the one that does. A
+    // command handed here is handled here, or refused when this server no
+    // longer writes the bot, except what only reads.
+    const act = async (): Promise<{ result: unknown } | { to: string }> => {
+      await replica.settled(botId);
+      const writer = here.writer(botId);
+      if (writer !== hostId && !(handedOn && read)) {
+        if (handedOn) throw new Error(moved);
+        return { to: writer };
+      }
+      return { result: await here.handle(command) };
+    };
+    // What changes the bot waits its turn here, and goes on to another
+    // server only once its turn ends, so no two servers wait on each other.
+    for (let tries = 1; ; tries += 1) {
+      const done = read ? await act() : await here.exclusive(botId, act);
+      if ("result" in done) return done.result;
+      try {
+        return await peers.handOn(done.to, command);
+      } catch (error) {
+        if (
+          tries === 5 ||
+          !(error instanceof Error) ||
+          !error.message.includes(moved)
+        )
+          throw error;
+        await new Promise((wait) => setTimeout(wait, 200 * tries));
+      }
+    }
+  };
+
+  // The servers this one has met since they came online.
+  let met = new Set<string>();
+  const serversChanged = async () => {
+    const online = peers.servers().map(({ id }) => id);
+    const fresh = online.filter((id) => !met.has(id));
+    met = new Set(online);
+    if (!bots) return;
+    await Promise.all(fresh.map((id) => replica.meet(id)));
+    bots?.serversChanged();
+  };
+
+  const peers = new Peers({
+    file: join(home, "pairing.json"),
+    handle: (command, handedOn) => route(command, handedOn),
+    onChange: (change, from, status) => {
+      if (status && change.botId) bots?.hear(from, change.botId, status);
+      emit("change", change);
+    },
+    onHosts: () => {
+      void pushState();
+      void serversChanged();
+    },
+    port: Number(process.env.MULTIBOTS_PORT) || defaultPort,
+    // Only a server that serves takes copies, and says what it has: one
+    // turning server mode off does neither, so another doing so at once
+    // cannot hand it the bots.
+    replica: {
+      apply: async (copy) => {
+        if (!serving) throw new Error("Not a server.");
+        await replica.apply(copy);
+      },
+      copy: (botId, path) => replica.copy(botId, path),
+      manifest: () => {
+        if (!serving) throw new Error("Not a server.");
+        return replica.manifest();
+      },
+    },
+    self,
+    statuses: () => (serving && bots ? bots.statuses() : []),
+  });
+
+  // A bot's whiteboard as the bot sees it, a PNG in base64, drawn by the
+  // GUI installed last that can (`registerRenderer`), so the bot sees it
+  // with no window open. With none, the bot is told why it has the board's
+  // elements alone.
+  const renderBoard = async (
+    elements: readonly BoardElement[],
+    files: readonly BoardFile[],
+    signal?: AbortSignal,
+  ) => {
+    const command = await readFile(join(home, "renderer.json"), "utf8").then(
+      (text) => (JSON.parse(text) as { command: string[] }).command,
+      () => null,
+    );
+    if (!command?.[0] || !existsSync(command[0]))
+      throw new Error(
+        "There's no image of the board: no Multibots app is installed on this computer to draw it.",
+      );
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    return new Promise<string>((done, fail) => {
+      const child = execFile(
+        command[0]!,
+        command.slice(1),
+        {
+          env,
+          maxBuffer: 256 * 1024 * 1024,
+          signal,
+          timeout: 60_000,
+          windowsHide: true,
+        },
+        (error, stdout, stderr) =>
+          error
+            ? fail(
+                new Error(
+                  `There's no image of the board: Multibots couldn't draw it (${stderr.trim() || error.message}).`,
+                ),
+              )
+            : done(stdout.trim()),
+      );
+      child.stdin?.end(JSON.stringify({ elements, files }));
+    });
+  };
+
+  // Becomes a server: takes every bot the servers online have, then runs
+  // what it writes. The first server makes a bot to start with, pinned.
+  const startServer = async (resumed = false) => {
+    computer = new Computer(home, name, hostChanged, openUrl);
+    await replica.load();
+    const made = new Bots({
+      browser,
+      chatgpt,
+      computer,
+      dir: botsDir,
+      hostId,
+      hostName: name,
+      onChange: (botId, extra) => {
+        emit("change", {
+          botId,
+          ...(extra?.whiteboard && { whiteboard: true }),
+        } satisfies Change);
+        peers.changed(botId, extra);
+      },
+      onError: (botId, error) =>
+        logError("bots", "Changing a bot failed.", { botId, error }),
+      analytics: { capture, captureError },
+      onRunning: hostChanged,
+      own,
+      plugins,
+      renderBoard,
+      replica,
+      servers,
+      webhooks,
+      ask: (command) => route(command),
+    });
+    bots = made;
+    await made.load();
+    met = new Set(peers.servers().map(({ id }) => id));
+    // Each server online takes what this one wrote while they were apart
+    // before any copy made since, as one coming online later does.
+    await Promise.all([...met].map((id) => replica.meet(id)));
+    serving = true;
+    made.start();
+    hostChanged();
+    // Released versions kept webhooks for the whole computer.
+    const legacy = join(home, "webhooks.json");
+    const webhooksBefore = await readSealed<{
+      [routineId: string]: SavedWebhook;
+    }>(legacy).catch(() => null);
+    if (webhooksBefore) {
+      await made.adopt(webhooksBefore);
+      await rm(legacy, { force: true });
+    }
+    await computer.start();
+    // Not when it serves again after turning server mode off was refused.
+    if (!resumed && !replica.ids().length) {
+      const first = (await made.handle({
+        hue: 145,
+        instructions: "",
+        name: "Multibot",
+        type: "bot.create",
+      })) as Bot;
+      await made.handle({ botId: first.id, pinned: true, type: "bot.update" });
+    }
+  };
+
+  // Files too large to go to another server, which turning server mode off
+  // would lose: the user moves them out first.
+  const tooLarge = (files: string[]) =>
+    new Error(
+      `Move these files out of your bots' folders first. They're over 200 MiB, so they stay on this computer: ${files.join(", ")}`,
+    );
+
+  // Stops being a server: its runs end first, what they were reading saved
+  // for the next server, then another that still serves takes every bot,
+  // and only then are its copies let go. With none to take them, or with
+  // files only it has, it serves again.
+  const stopServer = async () => {
+    const large = await replica.large();
+    if (large.length) throw tooLarge(large);
+    // Takes no more commands, then lets those taken, and the runs, end.
+    const stopping = bots;
+    bots = null;
+    await stopping?.close();
+    serving = false;
+    computer?.close();
+    computer = null;
+    hostChanged();
+    // What the bots' shells left running wrote since the last scan goes
+    // too: handed, then looked for again, until a look finds nothing new,
+    // a few times at most. A bot whose files can't be read keeps them here.
+    let unread: unknown = null;
+    const scanAll = async () => {
+      let changed = 0;
+      for (const botId of replica.ids())
+        changed += await replica.scan(botId).catch((error: unknown) => {
+          unread ??= error;
+          return 0;
+        });
+      return changed;
+    };
+    // With no bots, only what marks bots deleted is left, handed like them
+    // to a server online when there is one, which hands it on to the rest
+    // as they meet, so none brings a bot back.
+    const empty = !replica.ids().length;
+    let kept = empty;
+    let settled = empty && !peers.servers().length;
+    await scanAll();
+    // Bots go to a server online that takes them all.
+    for (let pass = 0; pass < 3 && unread === null && !settled; pass += 1) {
+      let handed = false;
+      for (const { id } of peers.servers())
+        if ((await replica.hand(id).catch(() => null))?.size === 0)
+          handed = true;
+      if (!handed) break;
+      kept = true;
+      settled = (await scanAll()) === 0;
+    }
+    const left =
+      settled && unread === null
+        ? await replica.large().catch((error: unknown) => {
+            unread = error;
+            return [];
+          })
+        : [];
+    if (unread !== null || !settled || left.length) {
+      await startServer(true);
+      throw unread !== null
+        ? new Error(
+            `Your bots' files couldn't all be read, so this computer keeps them: ${unread instanceof Error ? unread.message : String(unread)}`,
+          )
+        : !kept
+          ? new Error(
+              "Turn on server mode on another of your computers first, so it keeps your bots.",
+            )
+          : !settled
+            ? new Error(
+                empty
+                  ? "None of your other computers took which bots you deleted. Try again once one can be reached."
+                  : "Your bots' files kept changing as they were handed over. Try again once what their shells started has stopped.",
+              )
+            : tooLarge(left);
+    }
+    await replica.clear();
+  };
+
+  const setServer = async (on: boolean) => {
+    if (on === serving) return;
+    if (on) await startServer();
+    else await stopServer();
+    await writeFile(serverFile(home), JSON.stringify({ server: on }));
+    hostChanged();
+    emit("change", { botId: null } satisfies Change);
+  };
+
+  const state = (): RuntimeState => ({
+    version: VERSION,
+    chatgpt: chatgpt.state(),
+    ownModels: own.state(),
+    plugins: plugins.state(),
+    hosts: [
+      { ...self(), online: true, self: true } satisfies Host,
+      ...peers.hosts(),
+    ],
+    multidesktop: computer?.multidesktop() ?? {
+      computers: null,
+      current: false,
+      installing: false,
+      signingIn: false,
+      usable: false,
+      version: null,
+    },
+    chrome: browser.state(),
+    pairing: peers.pairing(),
+    tailscale: peers.tailscale,
+    analytics: analyticsOn(),
+    user,
+  });
+  const pushState = async () => emit("state", state());
+
+  await chatgpt.load();
+  await own.load();
+  await plugins.load();
+  await peers.load();
+  await peers.start();
+  await browser
+    .start()
+    .catch((error: unknown) =>
+      logError("browser", "Chrome's connection failed to start.", { error }),
+    );
+  if (await readServerMode(home)) await startServer();
+
+  // Where a bot's folder, or a file in it, is on this computer: the folder
+  // always, made when missing, and a file only on a server, which has it.
+  const localPath = async (botId: string, file: string | null) => {
+    const folder = resolve(botsDir, botId, "files");
+    if (dirname(dirname(folder)) !== resolve(botsDir))
+      throw new Error("That isn't one of your bots.");
+    if (file === null) {
+      await mkdir(folder, { recursive: true });
+      return folder;
+    }
+    if (!bots) return null;
+    const found = resolve(folder, file);
+    if (!found.startsWith(folder + sep))
+      throw new Error("That file is outside the bot's folder.");
+    return found;
+  };
+
+  // What a GUI asks, the user's actions recorded by name and outcome.
+  const all: Omit<Runtime, keyof typeof earlyMethods> = {
+    state: () => state(),
+    call: ((command: Command) =>
+      untracked.has(command.type)
+        ? route(command)
+        : tracked(command.type, () => route(command))) as never,
+    setServer: (on) => tracked("server", () => setServer(on)) as never,
+    signIn: () => tracked("sign-in", () => chatgpt.signIn()) as never,
+    signOut: () => tracked("sign-out", () => chatgpt.signOut()) as never,
+    pair: (code) => tracked("pair", () => peers.pair(code)) as never,
+    servedModels: (address, key) => own.served(address, key) as never,
+    connectModel: (kind, input, attempt) =>
+      tracked("connect-model", () =>
+        own.connect(kind, input, attempt),
+      ) as never,
+    cancelConnectModel: (attempt) => own.cancelConnect(attempt) as never,
+    disconnectModel: (id) =>
+      tracked("disconnect-model", () => own.disconnect(id)) as never,
+    orderModels: (list, order) =>
+      tracked("order-models", () => own.order(list, order)) as never,
+    setComposioKey: (key) =>
+      tracked("composio-key", () => plugins.setKey(key)) as never,
+    plugins: (query) => plugins.plugins(query) as never,
+    connectPlugin: (slug) =>
+      tracked("connect-plugin", () => plugins.connect(slug)) as never,
+    disconnectPlugin: (slug) =>
+      tracked("disconnect-plugin", () => plugins.disconnect(slug)) as never,
+    allowScreen: () =>
+      tracked("allow-screen", () => computer?.allow()) as never,
+    installMultidesktop: () =>
+      tracked("install-multidesktop", () => computer?.install()) as never,
+    setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()) as never,
+    signInMultidesktop: () =>
+      tracked("sign-in-multidesktop", () => computer?.signIn()) as never,
+    grokBots: () => localGrokBots(appData()) as never,
+    setAnalytics: (on) =>
+      setAnalytics(on).then(() => void pushState()) as never,
+    setFlags: (flags) => {
+      setFlags(flags);
+      return null;
+    },
+    track: (action, succeeded) => {
+      capture("action completed", { action, succeeded });
+      return null;
+    },
+    reportError: (scope, msg, error) => {
+      captureError(scope, msg, error);
+      return null;
+    },
+    localPath: (botId, file) => localPath(botId, file) as never,
+  };
+  methods = all;
+
+  // Stops every bot's run, with what its shell started, the webhooks, the
+  // desktop and then the peers: peering stays open until the runs have
+  // saved, and sent on, their steps, for up to ten seconds.
+  shutDown = async () => {
+    server.close();
+    for (const client of clients) client.socket.destroy();
+    const settled = bots?.close();
+    computer?.close();
+    void browser.close();
+    await Promise.race([settled, delay(10_000)]);
+    peers.close();
+  };
+  process.on("SIGTERM", () => void stop(0));
+  process.on("SIGINT", () => void stop(0));
+  started();
+
+  // Moves to a newer release once no bot runs: stops, and the login
+  // service starts the release the PATH leads to.
+  void follow(
+    () => !bots?.running(),
+    () => {
+      void (async () => {
+        await shutDown();
+        if (process.platform === "win32") {
+          spawn("cmd.exe", ["/c", again[0]!, "run"], {
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+          }).unref();
+          process.exit(0);
+        }
+        // Not a success, so the service starts it again.
+        process.exit(75);
+      })();
+    },
+    now,
+  );
+  return { stop };
+};

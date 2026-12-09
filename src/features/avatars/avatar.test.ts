@@ -9,8 +9,8 @@ import { cycleMs, motions, samplePose } from "./motion";
 import { renderAvatar } from "./artwork";
 import { encodeAvatarGif } from "./gif";
 import { createAvatarController } from "./controller";
-import { Bots } from "../../main/bots";
-import { Replica } from "../../main/replica";
+import { Bots } from "../../runtime/bots";
+import { Replica } from "../../runtime/replica";
 
 describe("squircle engine", () => {
   test("all motions loop without a pose jump, including looking and blinking", () => {

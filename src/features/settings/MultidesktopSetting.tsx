@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import type { MultidesktopState } from "../../shared/types";
+import type { MultidesktopState } from "@wrkrsh/multibots-runtime";
 import { bridge, messageOf } from "../data";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";

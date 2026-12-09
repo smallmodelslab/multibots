@@ -2,7 +2,7 @@ import { fontsFrom, renderBoard } from "@wrkrsh/whiteboard/board";
 import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 
 // A page that only renders a whiteboard, which a bot's computer opens hidden
-// to show the bot its board (`renderBoard` in src/main/index.ts).
+// to show the bot its board (`renderBoard` in src/runtime/index.ts).
 
 declare global {
   interface Window {

@@ -25,14 +25,14 @@ import {
 } from "../shared/peer";
 import {
   uploadLimits,
-  type AppState,
+  type RuntimeState,
   type Change,
   type BotStatus,
   type Command,
   type Host,
-} from "../shared/types";
+} from "@wrkrsh/multibots-runtime";
 import type { Copy, Manifests } from "./replica";
-import { readSealed, writeSealed } from "./sealed";
+import { readSealed, writeSealed } from "./seal";
 
 // Multibots on the user's other computers, found and reached over their
 // tailnet: nothing on the internet between them. Each client listens on its
@@ -43,7 +43,7 @@ import { readSealed, writeSealed } from "./sealed";
 // its pairing code (src/shared/peer.ts), and it reaches only those. A client
 // asks the servers about the bots, and hears what changes on their events
 // streams; the servers send each other their copies of the bots
-// (src/main/replica.ts), and what a bot one of them writes is doing.
+// (src/runtime/replica.ts), and what a bot one of them writes is doing.
 
 type Status = {
   BackendState: string;
@@ -120,7 +120,7 @@ export class Peers {
   private server: Server | null = null;
   private listening: string | null = null;
   private timer: NodeJS.Timeout | null = null;
-  tailscale: AppState["tailscale"] = "stopped";
+  tailscale: RuntimeState["tailscale"] = "stopped";
 
   constructor(
     private readonly options: {
@@ -151,7 +151,7 @@ export class Peers {
     else await this.pair(null);
   }
 
-  pairing(): AppState["pairing"] {
+  pairing(): RuntimeState["pairing"] {
     return {
       code: formatCode(this.code) ?? "",
       unpaired: [...new Set(this.unpaired.values())],

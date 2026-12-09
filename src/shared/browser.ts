@@ -1,5 +1,5 @@
 // What Multibots and its Chrome extension say to each other, through the
-// native messaging host Chrome starts for the extension (src/main/browser.ts).
+// native messaging host Chrome starts for the extension (src/runtime/browser.ts).
 // Multibots asks only for what a bot does in its own tabs; the extension
 // carries each out with code of its own, and never runs code it was sent.
 

@@ -1,0 +1,94 @@
+import type { Channel, UpdateState } from "@wrkrsh/electron-update/state";
+import type { Progress } from "@wrkrsh/multibots-runtime/install";
+import type {
+  Change,
+  CommandName,
+  Commands,
+  ResultOf,
+  Runtime,
+  RuntimeState,
+} from "@wrkrsh/multibots-runtime";
+
+// What the window shows: the runtime's state, with the app's own updates.
+export type AppState = RuntimeState & {
+  update: UpdateState;
+  // The channel the app's updates follow.
+  channel: Channel;
+};
+
+// How the app is getting the runtime going: what it is doing, connected,
+// or what failed, until the user retries.
+export type RuntimeStatus =
+  | Progress
+  | { step: "connected" }
+  | { step: "failed"; error: string };
+
+// What the window asks of the runtime, through the app.
+type Remote<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<R>
+    : never;
+};
+export type RuntimeMethods = Omit<
+  Runtime,
+  | "state"
+  | "call"
+  | "setUpChrome"
+  | "registerRenderer"
+  | "sealedFiles"
+  | "handOver"
+  | "update"
+  | "quit"
+  | "track"
+  | "reportError"
+  | "localPath"
+>;
+export const runtimeMethods = [
+  "allowScreen",
+  "cancelConnectModel",
+  "connectModel",
+  "connectPlugin",
+  "disconnectModel",
+  "disconnectPlugin",
+  "grokBots",
+  "installMultidesktop",
+  "orderModels",
+  "pair",
+  "plugins",
+  "servedModels",
+  "setAnalytics",
+  "setComposioKey",
+  "setFlags",
+  "setServer",
+  "signIn",
+  "signInMultidesktop",
+  "signOut",
+] as const satisfies (keyof RuntimeMethods)[];
+
+export type Bridge = Remote<RuntimeMethods> & {
+  // Node's name for the window's system, such as "darwin".
+  platform: string;
+  state: () => Promise<AppState>;
+  call: <K extends CommandName>(
+    command: { type: K } & Commands[K]["args"],
+  ) => Promise<ResultOf<K>>;
+  runtime: () => Promise<RuntimeStatus>;
+  // Tries again to get the runtime going after it failed.
+  retryRuntime: () => Promise<void>;
+  // Sets this computer's Chrome up for the extension, shows its folder and
+  // opens Chrome's extensions page to load it.
+  setUpChrome: () => Promise<void>;
+  checkForUpdate: () => Promise<UpdateState>;
+  installUpdate: () => Promise<void>;
+  // Follows the channel from now on and checks it.
+  setChannel: (channel: Channel) => Promise<UpdateState>;
+  openFile: (botId: string, path: string) => Promise<void>;
+  openFolder: (botId: string) => Promise<void>;
+  onState: (listener: (state: AppState) => void) => () => void;
+  onChange: (listener: (change: Change) => void) => () => void;
+  onRuntime: (listener: (status: RuntimeStatus) => void) => () => void;
+  // The window has drawn the app: the JavaScript running works.
+  ready: () => void;
+  // What the window failed at that nothing caught, serialized.
+  reportError: (error: unknown) => void;
+};

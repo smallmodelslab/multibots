@@ -21,8 +21,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { BrowserTab } from "../shared/browser";
-import { nextRun, type Schedule } from "../shared/schedule";
-import type { Routine } from "../shared/types";
+import { nextRun } from "../shared/schedule";
+import type { Routine, Schedule } from "@wrkrsh/multibots-runtime";
 import type { Browser } from "./browser";
 import { remoteShell, type Repls } from "./computer";
 

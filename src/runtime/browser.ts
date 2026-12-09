@@ -2,7 +2,6 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   chmod,
-  copyFile,
   cp,
   mkdir,
   mkdtemp,
@@ -21,13 +20,13 @@ import {
   type BrowserReply,
   type BrowserResults,
 } from "../shared/browser";
-import type { ChromeState } from "../shared/types";
+import type { ChromeState } from "@wrkrsh/multibots-runtime";
 
 // The user's Chrome, for bots to use tabs of their own in, through the
 // Multibots extension. Setting it up copies the extension to a folder of
 // Multibots', for the user to load in Chrome once, and registers a native
-// messaging host that only that extension may start: Multibots itself run as
-// Node (browserHost.ts). The host reaches Multibots over a private socket,
+// messaging host that only that extension may start: the runtime itself
+// (host.ts). The host reaches the runtime over a private socket,
 // with a token both read from a file only the user can; nothing listens on
 // a port a web page could find. A setup made before is refreshed at each
 // launch, so updates reach the extension, which reloads when its protocol
@@ -76,8 +75,10 @@ export class Browser {
 
   constructor(
     home: string,
-    // The built app's main folder: the host, with the extension beside it.
-    private readonly built: string,
+    // The built extension.
+    private readonly extensionFolder: string,
+    // The runtime's command, which Chrome runs as the host.
+    private readonly runtime: string[],
     private readonly onChange: () => void,
     // Where Chrome looks for native messaging hosts.
     private readonly hosts = [chromeHosts],
@@ -99,21 +100,17 @@ export class Browser {
     await mkdir(this.folder, { mode: 0o700, recursive: true });
     const extension = join(this.folder, "extension");
     await rm(extension, { force: true, recursive: true });
-    await cp(join(this.built, "../extension"), extension, { recursive: true });
+    await cp(this.extensionFolder, extension, { recursive: true });
     const { key } = JSON.parse(
       await readFile(join(extension, "manifest.json"), "utf8"),
     ) as { key: string };
     const origin = `chrome-extension://${idOf(key)}/`;
-    await copyFile(
-      join(this.built, "browserHost.js"),
-      join(this.folder, "host.mjs"),
-    );
-    // A release's AppImage moves at each launch, but not the file itself.
-    const node = process.env.APPIMAGE ?? process.execPath;
+    // The host before the runtime was a copy of the app's.
+    await rm(join(this.folder, "host.mjs"), { force: true });
     const host = join(this.folder, "host");
     await writeFile(
       host,
-      `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${quoted(node)} ${quoted(join(this.folder, "host.mjs"))} "$@"\n`,
+      `#!/bin/sh\nexec ${[...this.runtime, "browser-host", this.folder].map(quoted).join(" ")} "$@"\n`,
     );
     await chmod(host, 0o700);
     await writeFile(

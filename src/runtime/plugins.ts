@@ -1,10 +1,9 @@
 import { Composio } from "@composio/core";
 import { VercelProvider } from "@composio/vercel";
 import type { ToolSet } from "ai";
-import { shell } from "electron";
 
-import type { Bridge, Plugin, PluginsState } from "../shared/types";
-import { readSealed, writeSealed } from "./sealed";
+import type { Args, Plugin, PluginsState } from "@wrkrsh/multibots-runtime";
+import { readSealed, writeSealed } from "./seal";
 
 // The one user of the Composio project the key belongs to. The project is
 // the user's own, so each of their computers given its key shares the apps
@@ -80,6 +79,8 @@ export class Plugins {
   constructor(
     private readonly file: string,
     private readonly onChange: () => void,
+    // Opens a sign-in in the browser.
+    private readonly open: (url: string) => void,
   ) {}
 
   async load() {
@@ -144,7 +145,7 @@ export class Plugins {
 
   // Apps without a sign-in work for bots as they are, with nothing to
   // connect, so they are not listed. Those connected come all at once.
-  plugins({ connected, cursor, search }: Parameters<Bridge["plugins"]>[0]) {
+  plugins({ connected, cursor, search }: Args<"plugins">[0]) {
     return asked(async () => {
       const session = await this.current();
       const plugins: Plugin[] = [];
@@ -179,7 +180,7 @@ export class Plugins {
     const { connecting } = this;
     connecting.add(signIn);
     this.onChange();
-    await shell.openExternal(request.redirectUrl);
+    this.open(request.redirectUrl);
     void request
       .waitForConnection(10 * 60_000)
       .catch(() => {})

@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { UpdateState } from "@wrkrsh/electron-update/state";
 import { cn } from "@/lib/utils";
 import { botPreview, listTime } from "../../shared/preview";
-import type { Bot, Host } from "../../shared/types";
+import type { Bot, Host } from "@wrkrsh/multibots-runtime";
 import { botsKey, bridge, call, messageOf, patch } from "../data";
 import { Hint } from "../shell/Hint";
 import {

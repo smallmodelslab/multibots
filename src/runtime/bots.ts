@@ -53,7 +53,7 @@ import {
   type ResultOf,
   type Routine,
   type Upload,
-} from "../shared/types";
+} from "@wrkrsh/multibots-runtime";
 import type { capture, captureError } from "./analytics";
 import type { Chatgpt } from "./chatgpt";
 import type { Browser } from "./browser";
@@ -63,7 +63,7 @@ import { fromRecipe } from "./grokBot";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { deleted, type Replica } from "./replica";
-import { readSealed } from "./sealed";
+import { readSealed } from "./seal";
 import { botTools } from "./tools";
 import { startOwnVoiceCall, type VoiceCall } from "./voice";
 import type { SavedWebhook, Webhooks } from "./webhooks";
@@ -98,7 +98,7 @@ type Saved = Pick<
 // time was saved does not run it again; the server holding it while it runs or is in a
 // voice chat, which writes it until then; and how many times a server was
 // given it, its term, which every server's copy of it goes by
-// (src/main/replica.ts).
+// (src/runtime/replica.ts).
 type RunState = {
   context: ModelMessage[];
   inbox: { id: string; content: UserContent }[];
@@ -316,7 +316,7 @@ const unreached =
 // they are its own: each in a folder of its own (`bots/<id>`), with its
 // conversation, routines, context and whiteboard, and the folder its shell
 // starts in, whose files are its library. Every server keeps every bot
-// (src/main/replica.ts). A bot is written by one server at a time: the one
+// (src/runtime/replica.ts). A bot is written by one server at a time: the one
 // holding it while it runs or is in a voice chat, else the one the bot's id
 // picks among the servers online. A bot woken while idle goes to the server
 // holding the fewest, which runs it.
@@ -1166,7 +1166,7 @@ export class Bots {
   }
 
   // The whiteboard as the bot sees it: its elements as text, and an image
-  // of it once something is drawn.
+  // of it once something is drawn and a Multibots app here can draw it.
   private async viewBoard(botId: string, signal?: AbortSignal) {
     const { whiteboard } = this.bot(botId);
     const text = describeBoard(whiteboard);
@@ -1179,10 +1179,20 @@ export class Bots {
         .filter((id) => kept.has(id))
         .map((id) => readBoardFile(dir, id)),
     );
-    return {
-      image: await this.options.renderBoard(whiteboard, files, signal),
-      text,
-    };
+    // Drawn by a Multibots app on this computer: without one, or when it
+    // fails, the bot has the elements alone and is told why.
+    try {
+      return {
+        image: await this.options.renderBoard(whiteboard, files, signal),
+        text,
+      };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return {
+        image: null,
+        text: `${text}\n\n${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
   }
 
   // Files sent with a message, kept in the bot's folder under `attachments`,

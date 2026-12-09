@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
-import type { Bot } from "../../src/shared/types";
+import type { Bot } from "@wrkrsh/multibots-runtime";
 import { pin, remove } from "../src/actions";
 import { BotAvatar } from "../src/bot-avatar";
 import { useBots, useComputers, useSeen } from "../src/data";

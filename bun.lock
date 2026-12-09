@@ -5,19 +5,16 @@
     "": {
       "name": "multibots",
       "dependencies": {
+        "electron-updater": "6.8.11",
+      },
+      "devDependencies": {
         "@ai-sdk/openai": "4.0.106",
         "@ai-sdk/openai-compatible": "3.0.81",
         "@ai-sdk/provider-utils": "5.0.72",
+        "@base-ui/react": "1.9.0",
         "@composio/core": "0.27.0",
         "@composio/vercel": "0.13.0",
         "@noble/hashes": "2.4.0",
-        "ai": "7.0.159",
-        "electron-updater": "6.8.11",
-        "gifenc": "1.0.3",
-        "zod": "4.6.7",
-      },
-      "devDependencies": {
-        "@base-ui/react": "1.9.0",
         "@resvg/resvg-js": "2.6.2",
         "@tailwindcss/postcss": "4.3.3",
         "@types/chrome": "0.3.7",
@@ -31,14 +28,17 @@
         "@wrkrsh/electron-update": "file:./packages/electron-update",
         "@wrkrsh/flags": "file:./packages/flags",
         "@wrkrsh/glow": "file:./packages/glow",
+        "@wrkrsh/multibots-runtime": "file:./packages/multibots-runtime",
         "@wrkrsh/webhooks": "file:./packages/webhooks",
         "@wrkrsh/whiteboard": "file:./packages/whiteboard",
         "@wrkrsh/wizard": "file:./packages/wizard",
+        "ai": "7.0.159",
         "class-variance-authority": "0.7.1",
         "clsx": "2.1.1",
         "electron": "45.2.1",
         "electron-builder": "26.18.0",
         "electron-vite": "6.0.0",
+        "gifenc": "1.0.3",
         "lucide-react": "1.66.0",
         "oxfmt": "0.75.0",
         "oxlint": "1.90.0",
@@ -53,6 +53,7 @@
         "tw-animate-css": "1.4.0",
         "typescript": "7.0.2",
         "vite": "8.3.5",
+        "zod": "4.6.7",
       },
     },
   },
@@ -699,6 +700,8 @@
     "@wrkrsh/flags": ["@wrkrsh/flags@file:packages/flags", {}],
 
     "@wrkrsh/glow": ["@wrkrsh/glow@file:packages/glow", {}],
+
+    "@wrkrsh/multibots-runtime": ["@wrkrsh/multibots-runtime@file:packages/multibots-runtime", { "devDependencies": { "@types/node": "24.19.2", "oxfmt": "0.75.0", "oxlint": "1.90.0", "typescript": "7.0.2" } }],
 
     "@wrkrsh/webhooks": ["@wrkrsh/webhooks@file:packages/webhooks", {}],
 

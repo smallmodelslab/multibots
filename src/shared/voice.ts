@@ -1,16 +1,4 @@
-// How a bot sounds in a voice chat. On ChatGPT the voices are those of
-// Codex's voice mode (gpt-live-1-codex); its calls take nothing but the
-// voice, so the pace and the language are asked of the voice in words.
-// Asked to, it speaks slower, but no faster than it does. On the user's own
-// speech model the voice is one its server offers.
-export type VoiceSettings = {
-  voice: string;
-  // Null for the speech server's default.
-  ownVoice: string | null;
-  speed: "normal" | "slow";
-  // Null to speak whatever the user speaks.
-  language: string | null;
-};
+import type { VoiceSettings } from "@wrkrsh/multibots-runtime";
 
 export const defaultVoice: VoiceSettings = {
   language: null,

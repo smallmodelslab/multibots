@@ -15,7 +15,7 @@ import {
   type Bot,
   type Message,
   type Upload,
-} from "../../src/shared/types";
+} from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
 import { botKey, call, store } from "./data";
 import { pickFiles, pickPhotos } from "./files";

@@ -31,7 +31,7 @@ at it, and neither applies:
 - **OpenAI, on a ChatGPT voice call.** The user's computer places the call
   with its own ChatGPT sign-in, and the phone's microphone audio then goes
   straight to OpenAI over WebRTC (`mobile/src/voice.ts`,
-  `src/main/voice.ts`). It is the user's own ChatGPT account and only while
+  `src/runtime/voice.ts`). It is the user's own ChatGPT account and only while
   they are on a call they started; we have no access to it and no
   agreement with OpenAI for it. If you prefer to declare it anyway: User
   Content → Audio Data, App Functionality, not linked, not tracking.

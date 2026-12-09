@@ -1,0 +1,24 @@
+{
+  "name": "@wrkrsh/multibots-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/protocol.ts",
+    "./connect": "./src/connect.ts",
+    "./install": "./src/install.ts"
+  },
+  "scripts": {
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --pass-with-no-tests",
+    "build": "bun build ./src/protocol.ts ./src/connect.ts ./src/install.ts --target node --outdir dist --external '@wrkrsh/*'"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "oxfmt": "0.75.0",
+    "oxlint": "1.90.0",
+    "typescript": "7.0.2"
+  }
+}

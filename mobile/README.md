@@ -11,7 +11,7 @@ their tailnet, as they reach each other, so the phone needs Tailscale on the
 same account and the pairing code the computers share. The user adds one
 computer by its Tailscale address and that code; the phone finds the others
 through it (`GET /openbots/peers`) and keeps their addresses. It asks a server
-what the desktop's window asks (`src/shared/types.ts`, `Commands`) and hears
+what the desktop's window asks (`packages/multibots-runtime`, `Commands`) and hears
 what changes on each computer's events stream, with the window's cache
 (`src/shared/store.ts`). The whiteboard is an image a server draws
 (`whiteboard.image`).

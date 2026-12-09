@@ -2,13 +2,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { redactText, serializeError } from "@wrkrsh/client-log";
-import { updates } from "@wrkrsh/electron-update";
-import { app } from "electron";
 import { PostHog } from "posthog-node";
+
+import { channel, RELEASE, VERSION } from "./release";
 
 // Which features Multibots is used for and what fails, sent to the PostHog
 // project every wrkrsh product reports to (docs/analytics.md in the
-// monorepo), through multibots.ca, from released builds, unless the user turns
+// monorepo), through multibots.ca, from released runtimes, unless the user turns
 // it off in Settings. Events name an action or an error and how it ended,
 // never messages, files, keys or what a model or tool gave. Each carries the
 // feature flags on, so a failure can be compared with how many have a flag on.
@@ -27,8 +27,8 @@ let file = "";
 // This computer's id among the user's: there is no account to name them by.
 let distinctId = "";
 let on = false;
-// The feature flags on, by id, as this computer's window reports them;
-// unknown until it first does.
+// The feature flags on, by id, as this computer's GUIs report them; unknown
+// until one first does.
 let flags: string[] | undefined;
 
 export const startAnalytics = async (
@@ -42,7 +42,7 @@ export const startAnalytics = async (
     (text) => (JSON.parse(text) as { on: boolean }).on,
     () => true,
   );
-  if (app.isPackaged && app.getVersion() !== "0.0.0")
+  if (RELEASE)
     client = new PostHog("phc_oFwEfJVgTTkyJDj6xCPSCb2bbSjb7suJYan9AyfJBqpr", {
       fetch: (url, options) =>
         on
@@ -70,8 +70,8 @@ const properties = (extra?: Properties) => ({
   product: "multibots",
   surface: "desktop",
   // Error tracking breaks issues down by the standard `$app_version`.
-  $app_version: updates().version,
-  channel: updates().channel(),
+  $app_version: VERSION,
+  channel,
   $os: os,
   $process_person_profile: false,
   ...(flags && { flags }),
@@ -124,8 +124,8 @@ export const captureError = (
   );
 };
 
-// The window reports the flags on as it starts and whenever they change. Its
-// first report of this launch means the app opened.
+// A GUI reports the flags on as it starts and whenever they change. Its
+// first report since the runtime started means the app opened.
 export const setFlags = (next: string[]) => {
   const opened = !flags;
   flags = next;

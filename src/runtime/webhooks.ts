@@ -2,13 +2,13 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { senders, type Sender } from "@wrkrsh/webhooks";
 
-import type { Webhook } from "../shared/types";
+import type { Webhook } from "@wrkrsh/multibots-runtime";
 import { logError } from "./log";
 
 // Webhook routines' webhooks. Multibots has no server of its own on the
 // internet, so they are at a relay (relay/, at hooks.wrkrsh.com) that holds
 // each request until the server writing the routine's bot takes it. Each
-// webhook is kept with its bot (src/main/bots.ts), sealed on every server:
+// webhook is kept with its bot (src/runtime/bots.ts), sealed on every server:
 // who calls it, which the user picks; the secret that sender proves itself
 // with, made here for a sender that takes one and pasted by the user from
 // one that makes its own; and the secret its server listens with, whose

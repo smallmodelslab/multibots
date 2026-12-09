@@ -15,6 +15,7 @@
     "@config-plugins/react-native-webrtc": "15.0.2",
     "@expo/ui": "58.0.25",
     "@noble/hashes": "2.4.0",
+    "@wrkrsh/multibots-runtime": "file:../packages/multibots-runtime",
     "@wrkrsh/webhooks": "file:../packages/webhooks",
     "expo": "58.0.21",
     "expo-audio": "58.0.10",

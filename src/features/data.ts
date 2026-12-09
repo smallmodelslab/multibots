@@ -1,14 +1,13 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import type {
-  AppState,
   Bot,
   BotDetail,
-  Bridge,
   Commands,
   CommandName,
   ResultOf,
-} from "../shared/types";
+} from "@wrkrsh/multibots-runtime";
+import type { AppState, Bridge, RuntimeStatus } from "../shared/bridge";
 import {
   botKey,
   botsKey,
@@ -75,8 +74,30 @@ const setState = (next: AppState) => {
   if (changed) store.changed({ botId: null });
   for (const listener of stateListeners) listener();
 };
-void bridge.state().then(setState);
 bridge.onState(setState);
+
+// How the app is getting the runtime going; the state comes once it is.
+let runtime: RuntimeStatus = { step: "connecting" };
+const runtimeListeners = new Set<() => void>();
+const setRuntime = (next: RuntimeStatus) => {
+  runtime = next;
+  if (next.step === "connected") {
+    store.changed({ botId: null });
+    void bridge.state().then(setState);
+  }
+  for (const listener of runtimeListeners) listener();
+};
+void bridge.runtime().then(setRuntime);
+bridge.onRuntime(setRuntime);
+
+export const useRuntime = () =>
+  useSyncExternalStore(
+    (listener) => {
+      runtimeListeners.add(listener);
+      return () => runtimeListeners.delete(listener);
+    },
+    () => runtime,
+  );
 
 export const useAppState = () =>
   useSyncExternalStore(
