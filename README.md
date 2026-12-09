@@ -379,6 +379,8 @@ and log record names the flags on.
 `bun run package` builds an unsigned installer for this computer into `dist/`,
 and `bun run build` the runtime into `dist-runtime/release`
 (`bun run runtime:pack` archives it as the release catalog serves it).
+The runtime also has an Intel Mac release, for Multiwork's Intel app; a Mac
+builds it with `MULTIBOTS_RUNTIME_TARGET=x86_64-apple-darwin`.
 `bun scripts/runtime-smoke.ts` runs two releases of it as a user's computer
 does (installed, supervised, restarted, updated), as the release workflow
 does on each platform; give it a stub `tailscale` first on `PATH` on a

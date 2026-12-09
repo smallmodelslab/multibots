@@ -29,12 +29,14 @@ const run = promisify(execFile);
 // link to the current one. `MULTIBOTS_INSTALL` puts both in one folder of
 // its own, so a runtime tried out leaves the user's alone.
 export const product = "multibots-runtime";
-// The release this computer runs: Apple silicon macOS, Windows (x64, which
-// Windows on Arm runs too) and x86-64 Linux; none for others, such as Arm
-// Linux, which `releaseTarget` says plainly.
+// The release this computer runs: macOS on Apple silicon or Intel, Windows
+// (x64, which Windows on Arm runs too) and x86-64 Linux; none for others,
+// such as Arm Linux, which `releaseTarget` says plainly.
 export const target =
-  process.platform === "darwin" && process.arch === "arm64"
-    ? "aarch64-apple-darwin"
+  process.platform === "darwin"
+    ? process.arch === "arm64"
+      ? "aarch64-apple-darwin"
+      : "x86_64-apple-darwin"
     : process.platform === "win32"
       ? "x86_64-pc-windows-msvc"
       : process.platform === "linux" && process.arch === "x64"
@@ -43,9 +45,9 @@ export const target =
 export const releaseTarget = () => {
   if (target) return target;
   const system =
-    { darwin: "macOS on Intel", linux: `Linux on ${process.arch}` }[
-      process.platform as string
-    ] ?? `${process.platform} on ${process.arch}`;
+    process.platform === "linux"
+      ? `Linux on ${process.arch}`
+      : `${process.platform} on ${process.arch}`;
   throw new Error(`Multibots' runtime has no release for ${system} yet.`);
 };
 export const executable =

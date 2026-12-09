@@ -16,6 +16,7 @@ import {
   executable,
   product,
   releaseTarget,
+  target as hostTarget,
 } from "@wrkrsh/multibots-runtime/install";
 
 // The runtime's release for this computer's platform, as the release
@@ -35,12 +36,17 @@ const root = join(import.meta.dir, "..");
 const out = process.env.MULTIBOTS_RUNTIME_OUT || join(root, "dist-runtime");
 const release = join(out, "release");
 const version = process.env.MULTIBOTS_VERSION || "0.0.0";
-const target = releaseTarget();
+// MULTIBOTS_RUNTIME_TARGET builds another platform's release: the Mac
+// runner builds the Intel Mac's, which runs here only under Rosetta.
+const target = process.env.MULTIBOTS_RUNTIME_TARGET || releaseTarget();
 const bunTarget = {
   "aarch64-apple-darwin": "bun-darwin-arm64",
+  "x86_64-apple-darwin": "bun-darwin-x64",
   "x86_64-pc-windows-msvc": "bun-windows-x64",
   "x86_64-unknown-linux-gnu": "bun-linux-x64",
 }[target];
+if (!bunTarget)
+  throw new Error(`Multibots' runtime has no release for ${target}.`);
 
 const build = async () => {
   await rm(out, { force: true, recursive: true });
@@ -54,6 +60,14 @@ const build = async () => {
   await cp(join(root, "out/extension"), join(release, "extension"), {
     recursive: true,
   });
+  // An Intel build runs on Apple silicon only through Rosetta.
+  if (
+    target !== hostTarget &&
+    (await $`arch -x86_64 /usr/bin/true`.nothrow().quiet()).exitCode !== 0
+  ) {
+    console.log(`Not checked: ${target} can't run here without Rosetta.`);
+    return;
+  }
   const reported = (
     await $`${join(release, executable)} --version`.text()
   ).trim();
