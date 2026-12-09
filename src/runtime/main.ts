@@ -1,5 +1,11 @@
+import "./service-environment";
+
 import { spawn } from "node:child_process";
+import { openSync, writeSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { format } from "node:util";
 
 import { Connection, dataFolder } from "@wrkrsh/multibots-runtime/connect";
 import {
@@ -66,9 +72,10 @@ const main = async () => {
       return;
     }
     case "run": {
+      const log = args[0] === "--service" ? await asService() : null;
       // An installed release keeps the runtime going under the login
       // service, across its updates; one from source is the runtime.
-      if (await installed()) return supervise();
+      if (await installed()) return supervise(log);
       const started = await serveHere(selfCommand());
       if (!started) {
         console.log("Multibots' runtime is already running.");
@@ -121,8 +128,9 @@ const main = async () => {
         }
         await new Promise((wait) => setTimeout(wait, 500));
       }
+      const { serviceLog } = await import("./service");
       throw new Error(
-        "Multibots' runtime didn't start. Its log is in the data folder's logs.",
+        `Multibots' runtime didn't start. Its log: ${serviceLog()}`,
       );
     }
     case "down": {
@@ -195,7 +203,7 @@ const main = async () => {
 // Ends when the runtime ends of itself, as `down` stops it, or when stopped.
 // The login service starts this once; on Windows nothing else would start
 // the runtime again.
-const supervise = async () => {
+const supervise = async (log: number | null) => {
   let child: ReturnType<typeof spawn> | null = null;
   let stopping = false;
   for (const signal of ["SIGTERM", "SIGINT"] as const)
@@ -208,7 +216,10 @@ const supervise = async () => {
   for (;;) {
     const release = (await commandTarget()) ?? process.execPath;
     const started = Date.now();
-    child = spawn(release, ["serve"], { stdio: "inherit", windowsHide: true });
+    child = spawn(release, ["serve"], {
+      stdio: log === null ? "inherit" : ["ignore", log, log],
+      windowsHide: true,
+    });
     const code = await new Promise<number | null>((done) => {
       child!.once("exit", (exit) => done(exit));
       child!.once("error", () => done(null));
@@ -227,6 +238,19 @@ const supervise = async () => {
     );
     await delay(Math.min(60_000, 1000 * 2 ** failures));
   }
+};
+
+// As Windows' logon task starts `run`, with the environment `up` kept
+// (`service-environment.ts`): its output and the runtime's go to the data
+// folder's log, which nothing else keeps. The log's descriptor.
+const asService = async () => {
+  const { logFolder } = await import("./service");
+  await mkdir(logFolder(), { recursive: true });
+  const log = openSync(join(logFolder(), "runtime.log"), "a");
+  console.log = console.error = (...parts: unknown[]) => {
+    writeSync(log, `${format(...parts)}\n`);
+  };
+  return log;
 };
 
 // Serves this data folder; what keeps it from starting is kept for a GUI

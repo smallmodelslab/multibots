@@ -11,7 +11,8 @@ import { setTimeout as delay } from "node:timers/promises";
 // path has a space, `run` keeping `serve` going (killed, it comes back), a
 // GUI's connection, a second `run` joining the first, a sealed credential
 // kept across a restart, and an update to the second from a local catalog.
-// The login service (`up`) is left out: Windows starts it at logon only.
+// The login service (`up`) is left out: Windows starts it at logon only,
+// so there the smoke runs the logon task's command line itself.
 
 const root = join(import.meta.dir, "..");
 const work = await mkdtemp(join(tmpdir(), "multibots smoke "));
@@ -160,6 +161,47 @@ try {
     ).trim(),
   );
 
+  if (process.platform === "win32") {
+    // Exactly as the logon task starts it, which a runner can't log on to:
+    // the paths have spaces, and the variables come from the file `up`
+    // keeps, not from the environment.
+    step("The logon task's command line starts the runtime and logs it");
+    const { keepServiceEnvironment, logFolder, windowsAction } =
+      await import("../src/runtime/service");
+    await keepServiceEnvironment();
+    const action = windowsAction();
+    console.log(`  ${action.command} ${action.arguments}`);
+    const task = spawn(action.command, [action.arguments], {
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !name.startsWith("MULTIBOTS_"),
+        ),
+      ),
+      stdio: "ignore",
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    runs.push(task);
+    const ended = new Promise((done) => task.once("exit", done));
+    const started = await connect();
+    if (started.runtime.version !== first)
+      fail(`The task started ${started.runtime.version}, not ${first}.`);
+    // Its `run` keeps `serve` going, rather than serving itself, as one
+    // that doesn't find its install would.
+    const serving =
+      await $`powershell.exe -NoProfile -Command ${`(Get-CimInstance Win32_Process -Filter "Name='multibots.exe'" | Where-Object { $_.CommandLine -like '* serve' -and $_.ExecutablePath -like '${process.env.MULTIBOTS_INSTALL}\*' }).ProcessId`}`.text();
+    if (!serving.trim())
+      fail("The task's run serves the runtime itself, with no serve to keep.");
+    await started.call("quit").catch(() => {});
+    started.close();
+    if ((await Promise.race([ended, delay(60_000, "timeout")])) !== 0)
+      fail("The task's run didn't end once the runtime quit.");
+    const log = await readFile(join(logFolder(), "runtime.log"), "utf8");
+    if (!log.includes(`Multibots' runtime ${first} is running.`))
+      fail(`The task's log doesn't say it ran:\n${log}`);
+    console.log(`  started ${first}, and logged it`);
+  }
+
   step("run starts serve, and a GUI connects");
   const supervisor = await run();
   let connection = await connect();
@@ -249,6 +291,7 @@ try {
   console.log("\n== What the runtime left");
   for (const file of [
     join(dataFolder(), "logs", "runtime.jsonl"),
+    join(dataFolder(), "logs", "runtime.log"),
     join(dataFolder(), "runtime-failed.json"),
     join(process.env.MULTIBOTS_INSTALL!, "healthy"),
   ])

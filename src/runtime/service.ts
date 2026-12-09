@@ -40,8 +40,14 @@ export const serviceName = () =>
       ? "Multibots"
       : "multibots-runtime");
 
-// The runtime's output, where the service writes it.
+// The runtime's output, where the service writes it: the journal on
+// Linux, a file in the data folder elsewhere (`run --service` writes it on
+// Windows).
 export const logFolder = () => join(dataFolder(), "logs");
+export const serviceLog = () =>
+  process.platform === "linux"
+    ? `journalctl --user -u ${serviceName()}`
+    : join(logFolder(), "runtime.log");
 
 // What the service runs with besides what its system gives: the folders,
 // ports and services a runtime tried out uses, and the PATH of whoever set
@@ -188,14 +194,45 @@ WantedBy=default.target
   },
 };
 
+// What the logon task's `run` is given: a task carries no environment, so
+// `up` keeps the variables the other services carry in this file, which
+// `run --service` reads first (`service-environment.ts`).
+export const serviceFile = () => join(dataFolder(), "service.json");
+export const keepServiceEnvironment = () =>
+  write(
+    serviceFile(),
+    `${JSON.stringify(Object.fromEntries(environment()), null, 2)}\n`,
+  );
+
+// The task's action: `run` through the command, in a console no one sees.
+// conhost starts the command `.cmd` directly, which Windows runs as
+// `cmd /c ""<command>" run --service "<file>""`, keeping both paths whole
+// with spaces and parentheses in them; a `cmd.exe /c ""…""` of our own
+// didn't survive conhost with a space in the path. The CI smoke runs it.
+export const windowsAction = () => ({
+  command: "conhost.exe",
+  arguments: `--headless "${command()}" run --service "${serviceFile()}"`,
+});
+
 const windows = {
   async up() {
-    const user = `${process.env.USERDOMAIN ?? ""}\\${process.env.USERNAME ?? ""}`;
-    // Run with no console window, as a logon task, restarted when it fails.
+    // The account's own SID: the name the environment gives
+    // (`USERDOMAIN\USERNAME`) needn't map to an account, as over SSH.
+    const { stdout } = await exec("whoami", ["/user", "/fo", "csv", "/nh"], {
+      windowsHide: true,
+    });
+    const user = stdout.trim().split(",").pop()?.replaceAll('"', "");
+    if (!user?.startsWith("S-"))
+      throw new Error(`whoami gave no account: ${stdout.trim()}`);
+    await keepServiceEnvironment();
+    const action = windowsAction();
+    // Started at logon, and checked every minute, which starts it again
+    // when `run` itself ended; while it runs, the check does nothing.
     const task = `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
     <LogonTrigger><Enabled>true</Enabled><UserId>${xml(user)}</UserId></LogonTrigger>
+    <TimeTrigger><Enabled>true</Enabled><StartBoundary>2000-01-01T00:00:00</StartBoundary><Repetition><Interval>PT1M</Interval></Repetition></TimeTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author"><UserId>${xml(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
@@ -205,10 +242,9 @@ const windows = {
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
   </Settings>
   <Actions Context="Author">
-    <Exec><Command>conhost.exe</Command><Arguments>${xml(`--headless cmd.exe /c ""${command()}" run"`)}</Arguments></Exec>
+    <Exec><Command>${xml(action.command)}</Command><Arguments>${xml(action.arguments)}</Arguments></Exec>
   </Actions>
 </Task>
 `;
@@ -234,6 +270,7 @@ const windows = {
       await run("schtasks", ["/End", "/TN", serviceName()]).catch(() => {});
       await run("schtasks", ["/Delete", "/F", "/TN", serviceName()]);
     }
+    await rm(serviceFile(), { force: true });
   },
 };
 
