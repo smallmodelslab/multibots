@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -242,6 +242,37 @@ try {
   ]);
   if (ended !== 0) fail(`run ended with ${ended}.`);
   console.log("\nThe runtime smoke passed.");
+} catch (error) {
+  // What the runtime wrote, and the newest release's `serve` run in view.
+  console.log("\n== What the runtime left");
+  for (const file of [
+    join(dataFolder(), "logs", "runtime.jsonl"),
+    join(dataFolder(), "runtime-failed.json"),
+    join(process.env.MULTIBOTS_INSTALL!, "healthy"),
+  ])
+    console.log(
+      `-- ${file}\n${(await readFile(file, "utf8").catch(() => "(none)")).slice(-6000)}`,
+    );
+  const versions = join(process.env.MULTIBOTS_INSTALL!, "versions");
+  console.log(
+    `-- versions: ${(await readdir(versions).catch(() => [])).join(", ")}`,
+  );
+  for (const child of runs) if (child.exitCode === null) child.kill();
+  const newest = await commandTarget();
+  if (newest) {
+    console.log(`-- ${newest} serve, alone`);
+    const alone = spawn(newest, ["serve"], {
+      stdio: "inherit",
+      windowsHide: true,
+    });
+    const code = await Promise.race([
+      new Promise((done) => alone.once("exit", done)),
+      delay(20_000, "still running after 20 s"),
+    ]);
+    console.log(`-- it ended: ${code}`);
+    if (alone.exitCode === null) alone.kill();
+  }
+  throw error;
 } finally {
   for (const child of runs) if (child.exitCode === null) child.kill();
   await catalog.stop(true);
