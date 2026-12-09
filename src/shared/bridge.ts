@@ -52,6 +52,7 @@ export const runtimeMethods = [
   "disconnectPlugin",
   "grokBots",
   "installMultidesktop",
+  "linkMultiwork",
   "orderModels",
   "pair",
   "plugins",
@@ -63,6 +64,7 @@ export const runtimeMethods = [
   "signIn",
   "signInMultidesktop",
   "signOut",
+  "unlinkMultiwork",
 ] as const satisfies (keyof RuntimeMethods)[];
 
 export type Bridge = Remote<RuntimeMethods> & {

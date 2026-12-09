@@ -6,6 +6,7 @@ import { ChromeSetting } from "./ChromeSetting";
 import { FlagSettings } from "./FlagSettings";
 import { ModelOrders } from "./ModelOrder";
 import { MultidesktopSetting } from "./MultidesktopSetting";
+import { MultiworkSetting } from "./MultiworkSetting";
 import { OwnModelSettings } from "./OwnModelSetting";
 import { PairingSetting } from "./PairingSetting";
 import { ServerSetting } from "./ServerSetting";
@@ -23,8 +24,9 @@ const tailscaleNotes = {
 // voice chats run on: its ChatGPT sign-in and the models the user hosts,
 // either or both, and the order each capability tries them in; and the
 // Multidesktop through which its bots use its screen and the user's other
-// computers; then the channel updates follow, the flags of features in
-// progress, and whether this computer tells us how Multibots is used.
+// computers, and its link to the user's Multiwork; then the channel updates
+// follow, the flags of features in progress, and whether this computer
+// tells us how Multibots is used.
 export const Settings = ({ state }: { state: AppState }) => {
   const self = state.hosts[0]!;
   return (
@@ -83,6 +85,9 @@ export const Settings = ({ state }: { state: AppState }) => {
               </SettingsSection>
               <SettingsSection title="Browser">
                 <ChromeSetting chrome={state.chrome} />
+              </SettingsSection>
+              <SettingsSection title="Multiwork">
+                <MultiworkSetting multiwork={state.multiwork} />
               </SettingsSection>
             </>
           ) : null}

@@ -157,6 +157,18 @@ detail:
   A scheduled routine is taken the same way: due, it is saved in the bot's
   inbox with when it came due, so a server that takes over before its next
   time was saved does not run it again.
+- **Multiwork** is where the user asks their bots about mail, and where the
+  bots answer (`src/runtime/multiwork.ts`; the protocol is Multiwork's
+  `ARCHITECTURE.md`, "Bots"). A server is linked to the user's account
+  through OAuth with PKCE, which Multiwork's desktop or Multibots' settings
+  start and the user allows in their browser. While linked it publishes the
+  bots it writes every 100 seconds, each with a hook of its own at the relay
+  and a Standard Webhooks secret, and withdraws them when unlinked. Multiwork
+  wakes a bot with a signed request to its hook, about an email it is asked
+  about, mail it watches, a pipeline's step or a question answered; the
+  runtime checks the signature again, takes each wake once, and runs it
+  alone. The bot reaches Multiwork's tools as itself, and what it answers is
+  sent as mail into that conversation, not to its chat here.
 - **The whiteboard** each bot shares with the user is Multiwork's, on the
   shared [`packages/whiteboard`](packages/whiteboard): Excalidraw's
   elements in `whiteboard.json`, its images' files in `whiteboard/`. Windows
@@ -326,6 +338,9 @@ rest through it.
 
 `MULTIBOTS_RELAY` points a client's webhooks at another relay, such as
 `wrangler dev`'s at `http://127.0.0.1:8787` (`bun run dev` in `relay/`).
+
+`MULTIWORK_APP_URL` links to another Multiwork, such as a local one, in place
+of multiwork.app.
 
 `MULTIBOTS_MULTIDESKTOP` points at a Multidesktop build of one's own, such as
 a `cargo build` directory after `./bundle-macos.sh` on macOS, which Multibots

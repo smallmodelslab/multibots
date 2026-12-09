@@ -9,7 +9,7 @@ import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 // The protocol this package speaks. A runtime answers GUIs of any protocol
 // from its `minimum` to its own; a GUI of a newer one has the runtime
 // update, and one of an older one than the runtime's `minimum` is too old.
-export const protocol = 1;
+export const protocol = 2;
 
 // When a routine wakes its bot: a time, once or every week on chosen days,
 // or every so many minutes within hours of chosen days; or whenever its
@@ -420,6 +420,17 @@ export type PairingState = {
 export type ChannelName = "stable" | "nightly";
 
 // What the runtime tells every GUI about this computer and the user's.
+// This computer's link to the user's Multiwork, whose bots are these:
+// Multiwork wakes a bot by mail it sees, and the bot answers by mail there.
+// `email` is the Multiwork account, once Multiwork has named it.
+export type MultiworkState = {
+  linked: { url: string; email: string | null } | null;
+  // A link waiting for the user to allow it in their browser.
+  linking: boolean;
+  // Why the last link failed, or why Multiwork dropped it.
+  error: string | null;
+};
+
 export type RuntimeState = {
   // The runtime's release, 0.0.0 for a build from source.
   version: string;
@@ -434,6 +445,7 @@ export type RuntimeState = {
   tailscale: "running" | "stopped" | "missing";
   multidesktop: MultidesktopState;
   chrome: ChromeState;
+  multiwork: MultiworkState;
   // Whether this computer tells us which features are used and what fails.
   analytics: boolean;
 };
@@ -491,6 +503,11 @@ export type Runtime = {
   // Signs m11 in to Multidesktop's cloud, so bots reach the user's other
   // computers.
   signInMultidesktop: () => void;
+  // Links this computer to the user's Multiwork, opening its sign-in in the
+  // browser (`open`), and settles once they allow it; or unlinks it, a link
+  // being made included, which takes its bots off Multiwork.
+  linkMultiwork: () => void;
+  unlinkMultiwork: () => void;
   // The bots of Grok Bot's app on this computer, to bring over.
   grokBots: () => GrokRecipe[];
   setAnalytics: (on: boolean) => void;

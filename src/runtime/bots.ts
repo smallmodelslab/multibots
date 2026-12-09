@@ -60,6 +60,7 @@ import type { Browser } from "./browser";
 import type { Computer, Repls } from "./computer";
 import { batchOf, fallback, fits, inOrder, unsent } from "./fallback";
 import { fromRecipe } from "./grokBot";
+import type { Multiwork, RosterBot } from "./multiwork";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { deleted, type Replica } from "./replica";
@@ -289,6 +290,11 @@ const errorText = (error: unknown) =>
 // inbox: the routines it sets then stay paused, as the bot in Grok Bot may
 // still run them.
 const importSetup = "grok-bot-setup:";
+// A wake from Multiwork, by its id in the inbox: read alone, its reply is
+// the bot's mail to the user there (./multiwork.ts).
+const multiworkWake = "multiwork-wake:";
+const alone = (id: string) =>
+  id.startsWith(importSetup) || id.startsWith(multiworkWake);
 
 // The routines a webhook wakes, by id.
 const hookedIds = (bot: Pick<Record, "routines">) =>
@@ -364,6 +370,8 @@ export class Bots {
       plugins: Plugins;
       // Listens to the webhooks of the bots this server writes.
       webhooks: Webhooks;
+      // The user's Multiwork, when this computer is linked to it.
+      multiwork: Multiwork;
       // Asks the servers as a window does.
       ask: (command: Command) => Promise<unknown>;
       onChange: (
@@ -516,6 +524,41 @@ export class Bots {
   // Whether nothing here is under way: no bot held, no command or run.
   idle() {
     return this.running() === 0 && this.runs.size === 0;
+  }
+
+  // The bots this server writes, as Multiwork shows them.
+  roster(): RosterBot[] {
+    return [...this.bots]
+      .filter(([botId]) => this.mine(botId))
+      .map(([botId, bot]) => ({
+        ...(bot.saved.accessories
+          ? { accessories: bot.saved.accessories }
+          : {}),
+        hue: bot.saved.hue,
+        id: botId,
+        name: bot.saved.name,
+        working: this.status(botId, bot).working,
+      }));
+  }
+
+  exists(botId: string) {
+    return this.bots.has(botId);
+  }
+
+  // A wake from Multiwork for a bot this server writes, in its inbox once,
+  // to run alone. Settles once every server has it; a deleted bot's is
+  // let go.
+  wakeFromMultiwork(botId: string, wakeId: string, text: string) {
+    return this.exclusive(botId, async () => {
+      const bot = this.bots.get(botId);
+      if (!bot) return;
+      if (!this.mine(botId))
+        throw new Error("Another server writes this bot now.");
+      const id = `${multiworkWake}${wakeId}`;
+      if (bot.inbox.some((each) => each.id === id) || bot.reading?.includes(id))
+        return;
+      if (!(await this.wake(botId, bot, text, id))) throw new Error(unreached);
+    });
   }
 
   // The server that writes a bot now.
@@ -1858,13 +1901,12 @@ export class Bots {
         if (!bot.inbox.length) return;
         // What came since the run began waits for the next one. What a bot
         // brought from Grok Bot sets up in a run of its own, as the routines
-        // it sets then stay paused.
+        // it sets then stay paused; a wake from Multiwork runs alone too, its
+        // reply being the mail that answers it.
         let end = bot.inbox.findIndex(({ id }) => !waited.has(id));
         if (end === -1) end = bot.inbox.length;
-        const setup = bot.inbox
-          .slice(0, end)
-          .findIndex(({ id }) => id.startsWith(importSetup));
-        if (setup >= 0) end = setup || 1;
+        const single = bot.inbox.slice(0, end).findIndex(({ id }) => alone(id));
+        if (single >= 0) end = single || 1;
         if (!end) return;
         const read = bot.inbox.splice(
           0,
@@ -1915,6 +1957,17 @@ export class Bots {
         if (abort.signal.aborted) break;
         take(contextWindow);
         if (!bot.reading) break;
+        const [first] = bot.reading;
+        const wake =
+          bot.reading.length === 1 && first?.startsWith(multiworkWake)
+            ? first.slice(multiworkWake.length)
+            : null;
+        const multiwork = await this.options.multiwork.forBot(
+          botId,
+          wake,
+          abort.signal,
+        );
+        if (abort.signal.aborted) break;
         await this.archive(botId, bot);
         start = bot.context.length;
         if (!(await this.save(botId, bot, fenced)).wrote) break;
@@ -1934,7 +1987,13 @@ export class Bots {
             ),
           }),
           stopWhen: stepCountIs(100),
-          system: this.instructions(botId, bot, about, plugins.about),
+          system: this.instructions(
+            botId,
+            bot,
+            about,
+            [plugins.about, multiwork.about].filter(Boolean).join("\n\n"),
+            wake !== null && this.options.multiwork.linked(),
+          ),
           tools: {
             ...botTools({
               browser: this.options.browser.state().connected
@@ -1985,6 +2044,7 @@ export class Bots {
               },
             }),
             ...plugins.tools,
+            ...multiwork.tools,
             ...hosted,
           },
           // A step whose every tool call here ran (to a result or an error),
@@ -2027,10 +2087,18 @@ export class Bots {
         );
         const text = result.text.trim();
         await this.options.replica.scan(botId);
+        // A wake's reply is the bot's mail in Multiwork, unless this
+        // computer isn't linked, as when the run moved to another server.
+        const mailed =
+          wake !== null &&
+          Boolean(text) &&
+          (await this.options.multiwork.answer(botId, wake, text));
         await this.finish(
           botId,
           bot,
-          text ? { at: Date.now(), id: randomUUID(), role: "bot", text } : null,
+          text && !mailed
+            ? { at: Date.now(), id: randomUUID(), role: "bot", text }
+            : null,
           fenced,
         );
         this.options.analytics.capture("bot replied", { succeeded: true });
@@ -2108,6 +2176,8 @@ export class Bots {
     { call, recap, routines, saved }: Record,
     model: string,
     plugins: string,
+    // The reply is mail to the user in Multiwork, answering a wake.
+    mail = false,
   ) {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     return [
@@ -2131,7 +2201,9 @@ export class Bots {
       plugins,
       call?.kind === "own"
         ? `The user is in a voice chat with you, and your reply is read aloud: answer in a few short spoken sentences, without Markdown, lists, links or code.${saved.voice.language ? ` Answer in ${saved.voice.language}.` : ""}`
-        : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
+        : mail
+          ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
+          : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
       `The user sees the recap you write with write_recap at the end of your conversation, after your replies too. Write one when you start on something that takes more than a few steps, and again whenever what you have in progress changes, so it always says what that is.${recap ? ` Your recap now: ${JSON.stringify(recap)}` : ""}`,
       `Routines wake you on a schedule, or when their webhook is called. Set one with set_routine when the user wants something done later or regularly, or whenever something elsewhere that can call a webhook happens. The user opens a webhook routine among your details to copy its URL and pick who calls it; tell them which to pick: ${senderChoices} You never see a webhook's secrets. Times are in ${timeZone}; a routine you replace keeps its own timeZone, if it has one. It is now ${new Date().toString()}.`,
       `Your routines: ${JSON.stringify(routines.map(({ id, title, instructions, schedule, enabled }) => ({ enabled, id, instructions, schedule, title })))}`,

@@ -51,6 +51,7 @@ import {
 import { Bots, mergeConversations } from "./bots";
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
+import { Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localGrokBots } from "./grokBot";
 import { lockDataFolder } from "./lock";
@@ -433,6 +434,11 @@ export const serve = async (again: string[]) => {
     () => void pushState(),
     openUrl,
   );
+  const multiwork = new Multiwork(join(home, "multiwork.json"), {
+    computerName: name,
+    onChange: () => void pushState(),
+    openUrl,
+  });
   // This computer's Chrome, which its bots use when this is a server.
   const browser = new Browser(
     home,
@@ -672,6 +678,7 @@ export const serve = async (again: string[]) => {
           ...(extra?.whiteboard && { whiteboard: true }),
         } satisfies Change);
         peers.changed(botId, extra);
+        multiwork.changed();
       },
       onError: (botId, error) =>
         logError("bots", "Changing a bot failed.", { botId, error }),
@@ -683,6 +690,7 @@ export const serve = async (again: string[]) => {
       replica,
       servers,
       webhooks,
+      multiwork,
       ask: (command) => route(command),
     });
     bots = made;
@@ -693,6 +701,12 @@ export const serve = async (again: string[]) => {
     await Promise.all([...met].map((id) => replica.meet(id)));
     serving = true;
     made.start();
+    multiwork.serve({
+      exists: (botId) => made.exists(botId),
+      roster: () => made.roster(),
+      wake: (botId, wakeId, text) =>
+        made.wakeFromMultiwork(botId, wakeId, text),
+    });
     hostChanged();
     // Released versions kept webhooks for the whole computer.
     const legacy = join(home, "webhooks.json");
@@ -733,6 +747,7 @@ export const serve = async (again: string[]) => {
     // Takes no more commands, then lets those taken, and the runs, end.
     const stopping = bots;
     bots = null;
+    multiwork.serve(null);
     await stopping?.close();
     serving = false;
     computer?.close();
@@ -823,6 +838,7 @@ export const serve = async (again: string[]) => {
       version: null,
     },
     chrome: browser.state(),
+    multiwork: multiwork.state(),
     pairing: peers.pairing(),
     tailscale: peers.tailscale,
     analytics: analyticsOn(),
@@ -833,6 +849,7 @@ export const serve = async (again: string[]) => {
   await chatgpt.load();
   await own.load();
   await plugins.load();
+  await multiwork.load();
   await peers.load();
   await peers.start();
   await browser
@@ -841,6 +858,7 @@ export const serve = async (again: string[]) => {
       logError("browser", "Chrome's connection failed to start.", { error }),
     );
   if (await readServerMode(home)) await startServer();
+  multiwork.start();
 
   // Where a bot's folder, or a file in it, is on this computer: the folder
   // always, made when missing, and a file only on a server, which has it.
@@ -894,6 +912,10 @@ export const serve = async (again: string[]) => {
     setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()) as never,
     signInMultidesktop: () =>
       tracked("sign-in-multidesktop", () => computer?.signIn()) as never,
+    linkMultiwork: () =>
+      tracked("link-multiwork", () => multiwork.link()) as never,
+    unlinkMultiwork: () =>
+      tracked("unlink-multiwork", () => multiwork.unlink()) as never,
     grokBots: () => localGrokBots(appData()) as never,
     setAnalytics: (on) =>
       setAnalytics(on).then(() => void pushState()) as never,
@@ -926,6 +948,7 @@ export const serve = async (again: string[]) => {
     server.close();
     await Promise.race([drained(), delay(30_000)]);
     for (const client of clients) client.socket.destroy();
+    multiwork.close();
     const settled = bots?.close();
     computer?.close();
     void browser.close();

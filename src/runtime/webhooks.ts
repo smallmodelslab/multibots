@@ -54,7 +54,8 @@ export class Webhooks {
       // A request for a routine's webhook, named by the secret it is
       // listened with, so one for a webhook since replaced is told apart:
       // what it carried, when it came and its id at the relay, both newer
-      // for each new request. The relay holds it until this has kept it,
+      // for each new request, and a Standard Webhooks sender's signature
+      // headers, to check again. The relay holds it until this has kept it,
       // and sends it again otherwise.
       onRequest: (
         routineId: string,
@@ -62,6 +63,7 @@ export class Webhooks {
         body: string,
         at: number,
         id: number,
+        headers: Record<string, string> | null,
       ) => Promise<void>;
       // The relay took a routine's webhook as it was saved then.
       onRegistered: (routineId: string, saved: SavedWebhook) => void;
@@ -256,7 +258,12 @@ export class Webhooks {
     socket: WebSocket,
     data: string,
   ) {
-    let request: { at: number; body: string; id: number };
+    let request: {
+      at: number;
+      body: string;
+      id: number;
+      headers?: Record<string, string> | null;
+    };
     try {
       request = JSON.parse(data) as typeof request;
     } catch (error) {
@@ -266,10 +273,10 @@ export class Webhooks {
       });
       return;
     }
-    const { at, body, id } = request;
+    const { at, body, id, headers = null } = request;
     for (let wait = 15_000; ; wait = Math.min(wait * 2, 300_000))
       try {
-        await this.options.onRequest(routineId, listen, body, at, id);
+        await this.options.onRequest(routineId, listen, body, at, id, headers);
         if (socket.readyState === WebSocket.OPEN)
           socket.send(JSON.stringify({ ack: id }));
         return;

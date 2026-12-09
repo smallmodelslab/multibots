@@ -19,7 +19,10 @@ import { check, isSender, type Sender } from "@wrkrsh/webhooks";
 // GET /<id>     A WebSocket, with Authorization: Bearer <secret>, X-Sender
 //               and, once it is known, X-Secret: the sender's secret. It
 //               registers the webhook, or changes its sender, then sends
-//               each request held as {"id", "at", "body"}, oldest first, and
+//               each request held as {"id", "at", "body", "headers"}, oldest
+//               first, with a Standard Webhooks sender's signature headers
+//               for the computer to check again (`headers` null otherwise),
+//               and
 //               each new one as it comes; each stays held until the computer
 //               answers {"ack": id}, for 7 days at most. "ping" is answered
 //               "pong". A new listener replaces the one before.
@@ -65,6 +68,26 @@ const answer = (status: number, text?: string) =>
     status,
   });
 
+// A request held, its headers as they are kept.
+type Held = { id: number; at: number; body: string; headers: string | null };
+const sent = ({ headers, ...held }: Held) => ({
+  ...held,
+  headers: headers === null ? null : (JSON.parse(headers) as object),
+});
+
+// A Standard Webhooks sender's id, timestamp and signature, kept as JSON
+// under their standard names, for the computer to check the request again
+// (Svix names them svix-*); none for other senders.
+const signatureHeaders = (sender: Sender, headers: Headers) => {
+  if (sender !== "standard") return null;
+  const kept: Record<string, string> = {};
+  for (const name of ["id", "timestamp", "signature"]) {
+    const value = headers.get(`webhook-${name}`) ?? headers.get(`svix-${name}`);
+    if (value !== null) kept[`webhook-${name}`] = value;
+  }
+  return JSON.stringify(kept);
+};
+
 // The body as text, or null once it passes the limit, read no further.
 const readBody = async (request: Request) => {
   const chunks: Uint8Array[] = [];
@@ -85,12 +108,20 @@ export class Hook extends DurableObject<Env> {
     );
   }
 
-  // The requests held, made before they are first used.
+  // The requests held, made before they are first used; a table from
+  // before headers were kept gains them.
   private requests() {
     const { sql } = this.ctx.storage;
     sql.exec(
-      "CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, body TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, body TEXT NOT NULL, headers TEXT)",
     );
+    if (
+      !sql
+        .exec<{ name: string }>("PRAGMA table_info(requests)")
+        .toArray()
+        .some(({ name }) => name === "headers")
+    )
+      sql.exec("ALTER TABLE requests ADD COLUMN headers TEXT");
     return sql;
   }
 
@@ -154,12 +185,16 @@ export class Hook extends DurableObject<Env> {
     )
       return { status: 429 };
     const at = Date.now();
+    const kept = signatureHeaders(registered.sender, new Headers(headers));
     const { id } = sql
-      .exec<{
-        id: number;
-      }>("INSERT INTO requests (at, body) VALUES (?, ?) RETURNING id", at, body)
+      .exec<{ id: number }>(
+        "INSERT INTO requests (at, body, headers) VALUES (?, ?, ?) RETURNING id",
+        at,
+        body,
+        kept,
+      )
       .one();
-    const request = JSON.stringify({ at, body, id });
+    const request = JSON.stringify(sent({ at, body, headers: kept, id }));
     for (const socket of this.ctx.getWebSockets()) socket.send(request);
     await this.schedule();
     return { status: 202 };
@@ -178,10 +213,10 @@ export class Hook extends DurableObject<Env> {
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     this.expire();
-    for (const held of sql.exec(
-      "SELECT id, at, body FROM requests ORDER BY id",
+    for (const held of sql.exec<Held>(
+      "SELECT id, at, body, headers FROM requests ORDER BY id",
     ))
-      server.send(JSON.stringify(held));
+      server.send(JSON.stringify(sent(held)));
     await this.ctx.storage.delete("left");
     await this.schedule();
     return new Response(null, { status: 101, webSocket: client });
