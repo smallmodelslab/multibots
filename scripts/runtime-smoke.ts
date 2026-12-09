@@ -116,11 +116,11 @@ const run = async () => {
   return { child, exited, said: () => said };
 };
 
-// The processes `run` started: `serve`.
+// The processes `run` started: `serve`, not the console Windows gives it.
 const children = async (pid: number) =>
   process.platform === "win32"
     ? (
-        await $`powershell.exe -NoProfile -Command ${`(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}").ProcessId`}`.text()
+        await $`powershell.exe -NoProfile -Command ${`(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name='multibots.exe'").ProcessId`}`.text()
       )
         .split(/\s+/)
         .filter(Boolean)
@@ -202,6 +202,8 @@ try {
   connection = await connect();
   const [served2] = await children(supervisor.child.pid!);
   if (!served2 || served2 === served1) fail("serve didn't start again.");
+  if (!/starting it again/.test(supervisor.said()))
+    fail("run didn't say it started serve again.");
   console.log(`  serve ${served1} killed, ${served2} serves`);
 
   step("The credential is there after the restart");
