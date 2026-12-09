@@ -192,13 +192,17 @@ try {
       await $`powershell.exe -NoProfile -Command ${`(Get-CimInstance Win32_Process -Filter "Name='multibots.exe'" | Where-Object { $_.CommandLine -like '* serve' -and $_.ExecutablePath -like '${process.env.MULTIBOTS_INSTALL}\*' }).ProcessId`}`.text();
     if (!serving.trim())
       fail("The task's run serves the runtime itself, with no serve to keep.");
+    // It says so once `serve` is up, which may be just after it answers.
+    const log = join(logFolder(), "runtime.log");
+    await until("the task's log to say it ran", async () =>
+      (await readFile(log, "utf8")).includes(
+        `Multibots' runtime ${first} is running.`,
+      ),
+    );
     await started.call("quit").catch(() => {});
     started.close();
     if ((await Promise.race([ended, delay(60_000, "timeout")])) !== 0)
       fail("The task's run didn't end once the runtime quit.");
-    const log = await readFile(join(logFolder(), "runtime.log"), "utf8");
-    if (!log.includes(`Multibots' runtime ${first} is running.`))
-      fail(`The task's log doesn't say it ran:\n${log}`);
     console.log(`  started ${first}, and logged it`);
   }
 
