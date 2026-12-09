@@ -102,10 +102,17 @@ const keychains: Record<
         account(),
       ]).then(
         (key) => key.trim() || null,
-        (error: Failed) => {
+        async (error: Failed) => {
           if (absent(error)) throw new NoKeychain();
-          // Found nothing: it says nothing and exits 1.
-          if (error.code === 1 && !error.said) return null;
+          // Found nothing, or found it in a locked collection: either way
+          // it says nothing and exits 1.
+          if (error.code === 1 && !error.said) {
+            if (await lockedKey())
+              throw new Error(
+                "Your keyring is locked, and Multibots' key is in it. Unlock it, as signing in to the desktop does, then start Multibots again.",
+              );
+            return null;
+          }
           throw new Error(`The keyring didn't open: ${error.message}`);
         },
       ),
@@ -167,12 +174,35 @@ const keychains: Record<
   },
 };
 
-// No Secret Service to ask: secret-tool is missing, or D-Bus has none.
+// No Secret Service to ask: secret-tool is missing, there is no D-Bus
+// session, or nothing on it provides one. A keyring that is there but
+// doesn't answer, as one that hangs as it starts, is not absent.
 const absent = (error: Failed) =>
   error.code === "ENOENT" ||
-  /org\.freedesktop\.secrets|ServiceUnknown|autolaunch D-Bus|dbus-launch|Could not connect/i.test(
-    error.said,
-  );
+  (!/Timeout was reached|NoReply/i.test(error.said) &&
+    /ServiceUnknown|not provided by any \.service files|autolaunch D-Bus|dbus-launch|Could not connect/i.test(
+      error.said,
+    ));
+
+// Whether the Secret Service has this data folder's key in a locked
+// collection, which `secret-tool lookup` doesn't tell from having none;
+// false when it can't be asked.
+const lockedKey = async () => {
+  const said = await exec("gdbus", [
+    "call",
+    "--session",
+    "--dest",
+    "org.freedesktop.secrets",
+    "--object-path",
+    "/org/freedesktop/secrets",
+    "--method",
+    "org.freedesktop.Secret.Service.SearchItems",
+    `{'application': 'multibots', 'folder': '${account()}'}`,
+  ]).catch(() => "");
+  // `([unlocked…], [locked…])`, each a list of object paths.
+  const locked = /^\((?:@ao )?\[.*?\], (?:@ao )?\[(.*?)\]\)/s.exec(said.trim());
+  return Boolean(locked?.[1]?.includes("/"));
+};
 
 // The files of this data folder sealed with a key.
 const keySealed = async () => {
@@ -197,7 +227,7 @@ const sealingKey = () =>
       const left = await keySealed();
       if (left.length)
         throw new Error(
-          `The system keychain has lost Multibots' key, which ${left.join(", ")} need. Restore the keychain from a backup, or move them out of ${dataFolder()} to start over without them.`,
+          `The system keychain has no Multibots key for ${left.join(", ")}, which were sealed with one. If it is locked, unlock it and start Multibots again; if it was reset, restore it from a backup.`,
         );
       const made = randomBytes(32).toString("hex");
       await keychain.set(made);

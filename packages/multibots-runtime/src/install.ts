@@ -29,12 +29,25 @@ const run = promisify(execFile);
 // link to the current one. `MULTIBOTS_INSTALL` puts both in one folder of
 // its own, so a runtime tried out leaves the user's alone.
 export const product = "multibots-runtime";
+// The release this computer runs: Apple silicon macOS, Windows (x64, which
+// Windows on Arm runs too) and x86-64 Linux; none for others, such as Arm
+// Linux, which `releaseTarget` says plainly.
 export const target =
-  process.platform === "darwin"
+  process.platform === "darwin" && process.arch === "arm64"
     ? "aarch64-apple-darwin"
     : process.platform === "win32"
       ? "x86_64-pc-windows-msvc"
-      : "x86_64-unknown-linux-gnu";
+      : process.platform === "linux" && process.arch === "x64"
+        ? "x86_64-unknown-linux-gnu"
+        : null;
+export const releaseTarget = () => {
+  if (target) return target;
+  const system =
+    { darwin: "macOS on Intel", linux: `Linux on ${process.arch}` }[
+      process.platform as string
+    ] ?? `${process.platform} on ${process.arch}`;
+  throw new Error(`Multibots' runtime has no release for ${system} yet.`);
+};
 export const executable =
   process.platform === "win32" ? "multibots.exe" : "multibots";
 
@@ -101,26 +114,60 @@ export type Options = {
   runtime?: string[];
 };
 
-// Runs a command of the installed runtime's, or of `file`.
+// Runs a command of the installed runtime's, or of `file`; what fails
+// throws with what the command said.
 const runtime = async (args: string[], file?: string) => {
   const found = file ?? (await commandTarget());
   if (!found) throw new Error("Multibots' runtime isn't installed.");
-  return run(found, args, { timeout: 120_000, windowsHide: true });
+  return run(found, args, { timeout: 120_000, windowsHide: true }).catch(
+    (error: Error & { stderr?: string }) => {
+      throw new Error(error.stderr?.trim() || error.message);
+    },
+  );
+};
+
+// Why the runtime of a data folder failed to start last, as it said, until
+// one starts: a GUI shows that, not only that nothing answers.
+const failedFile = (home: string) => join(home, "runtime-failed.json");
+export const startFailed = async (home: string, error: unknown) => {
+  await mkdir(home, { recursive: true });
+  await writeFile(
+    failedFile(home),
+    JSON.stringify({
+      at: Date.now(),
+      reason: error instanceof Error ? error.message : String(error),
+    }),
+  );
+};
+export const startedOk = (home: string) =>
+  rm(failedFile(home), { force: true });
+// The reason, once the runtime has failed since `since`, or 10 seconds
+// after it, by which a runtime that failed before has had time to start.
+export const failedSince = async (home: string, since: number) => {
+  const failed = (await readFile(failedFile(home), "utf8")
+    .then((text) => JSON.parse(text) as { at: number; reason: string })
+    .catch(() => null)) as { at: number; reason: string } | null;
+  return failed && (failed.at >= since || Date.now() - since > 10_000)
+    ? failed.reason
+    : null;
 };
 
 // Connects to the runtime, waiting up to `ms` for one of this GUI's
 // protocol to listen: a runtime of an older one may still be at work, as
-// it hands over to the release it updates to.
+// it hands over to the release it updates to. A runtime that fails to
+// start says why.
 const reach = async (home: string, client: string, ms: number) => {
-  const until = Date.now() + ms;
+  const since = Date.now();
   for (;;) {
     try {
       return await Connection.open(home, client);
     } catch (error) {
       if (error instanceof ProtocolMismatch) error.connection?.close();
       const older = error instanceof ProtocolMismatch && error.runtimeOlder;
-      if ((error instanceof ProtocolMismatch && !older) || Date.now() > until)
-        throw error;
+      if (error instanceof ProtocolMismatch && !older) throw error;
+      const failed = await failedSince(home, since);
+      if (failed) throw new Error(`Multibots' runtime didn't start: ${failed}`);
+      if (Date.now() > since + ms) throw error;
       await delay(250);
     }
   }
@@ -192,6 +239,7 @@ const install = async (
   options: Options,
   progress: (progress: Progress) => void,
 ) => {
+  const want = releaseTarget();
   const response = await fetch(
     `${downloads()}/${product}/channels/${options.channel}.json`,
     {
@@ -201,7 +249,7 @@ const install = async (
   if (!response.ok)
     throw new Error(`The release catalog answered ${response.status}.`);
   const catalog = (await response.json()) as Catalog;
-  const name = `${product}-${catalog.version}-${target}.tar.gz`;
+  const name = `${product}-${catalog.version}-${want}.tar.gz`;
   const asset = catalog.assets.find((each) => each.name === name);
   if (!asset)
     throw new Error(

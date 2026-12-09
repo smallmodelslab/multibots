@@ -2,7 +2,13 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Connection, dataFolder } from "@wrkrsh/multibots-runtime/connect";
-import { command, commandTarget } from "@wrkrsh/multibots-runtime/install";
+import {
+  command,
+  commandTarget,
+  failedSince,
+  startedOk,
+  startFailed,
+} from "@wrkrsh/multibots-runtime/install";
 
 import {
   back,
@@ -63,8 +69,7 @@ const main = async () => {
       // An installed release keeps the runtime going under the login
       // service, across its updates; one from source is the runtime.
       if (await installed()) return supervise();
-      const { serve } = await import("./server");
-      const started = await serve(selfCommand());
+      const started = await serveHere(selfCommand());
       if (!started) {
         console.log("Multibots' runtime is already running.");
         process.exit(0);
@@ -73,14 +78,13 @@ const main = async () => {
       return;
     }
     case "serve": {
-      const { serve } = await import("./server");
       const release = await installed();
       // A release on probation that does not come up gives way to the one
       // that last did.
       const from = release ? await fallback() : undefined;
       let started;
       try {
-        started = await serve(release ? [command()] : selfCommand());
+        started = await serveHere(release ? [command()] : selfCommand());
       } catch (error) {
         if (from) await back(from);
         throw error;
@@ -101,8 +105,12 @@ const main = async () => {
     }
     case "up": {
       const { up } = await import("./service");
+      const since = Date.now();
       await up();
       for (let tries = 0; tries < 120; tries++) {
+        const failed = await failedSince(dataFolder(), since);
+        if (failed)
+          throw new Error(`Multibots' runtime didn't start: ${failed}`);
         const connection = await running();
         if (connection) {
           console.log(
@@ -218,6 +226,20 @@ const supervise = async () => {
       `Multibots' runtime ended with ${code ?? "an error"}; starting it again.`,
     );
     await delay(Math.min(60_000, 1000 * 2 ** failures));
+  }
+};
+
+// Serves this data folder; what keeps it from starting is kept for a GUI
+// to show (`failedSince`) until one starts.
+const serveHere = async (again: string[]) => {
+  const { serve } = await import("./server");
+  try {
+    const started = await serve(again);
+    if (started) await startedOk(dataFolder());
+    return started;
+  } catch (error) {
+    await startFailed(dataFolder(), error).catch(() => {});
+    throw error;
   }
 };
 

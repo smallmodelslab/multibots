@@ -12,14 +12,19 @@ import {
 import { join, sep } from "node:path";
 import { gzipSync } from "node:zlib";
 
-import { executable, product, target } from "@wrkrsh/multibots-runtime/install";
+import {
+  executable,
+  product,
+  releaseTarget,
+} from "@wrkrsh/multibots-runtime/install";
 
 // The runtime's release for this computer's platform, as the release
 // workflow makes it: `build` compiles `multibots` with Bun into
 // dist-runtime/release, with the Chrome extension beside it, for the
 // workflow to sign; `pack` archives that folder as the release's
 // `multibots-runtime-<version>-<target>.tar.gz` beside its checksum.
-// MULTIBOTS_VERSION stamps the version (0.0.0 without), and
+// MULTIBOTS_VERSION stamps the version (0.0.0 without),
+// MULTIBOTS_RUNTIME_OUT puts both in another folder, and
 // MULTIBOTS_RUNTIME_RELEASE=1 marks a signed release build, which reports
 // to analytics and installs only signed releases.
 //
@@ -27,9 +32,10 @@ import { executable, product, target } from "@wrkrsh/multibots-runtime/install";
 // Bash on Windows, GNU tar reads `C:\…` as a remote host.
 
 const root = join(import.meta.dir, "..");
-const out = join(root, "dist-runtime");
+const out = process.env.MULTIBOTS_RUNTIME_OUT || join(root, "dist-runtime");
 const release = join(out, "release");
 const version = process.env.MULTIBOTS_VERSION || "0.0.0";
+const target = releaseTarget();
 const bunTarget = {
   "aarch64-apple-darwin": "bun-darwin-arm64",
   "x86_64-pc-windows-msvc": "bun-windows-x64",
@@ -41,6 +47,10 @@ const build = async () => {
   await mkdir(release, { recursive: true });
   await $`bun ${join(root, "src/extension/build.ts")}`;
   await $`bun build --compile --minify-syntax --sourcemap=inline --target=${bunTarget} --define MULTIBOTS_RUNTIME_VERSION=${JSON.stringify(version)} --define MULTIBOTS_RUNTIME_RELEASE=${process.env.MULTIBOTS_RUNTIME_RELEASE === "1" ? "true" : "false"} --outfile ${join(release, executable)} ${join(root, "src/runtime/main.ts")}`;
+  // The source map is inside the executable; Bun writes a copy beside it
+  // all the same, which the release has no use for.
+  for (const name of await readdir(release))
+    if (name.endsWith(".map")) await rm(join(release, name));
   await cp(join(root, "out/extension"), join(release, "extension"), {
     recursive: true,
   });

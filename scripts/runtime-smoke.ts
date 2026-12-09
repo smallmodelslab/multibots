@@ -1,0 +1,255 @@
+import { $ } from "bun";
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+// The runtime's release, run as a user's computer runs it: two releases of
+// this commit built and archived, the first installed from a folder whose
+// path has a space, `run` keeping `serve` going (killed, it comes back), a
+// GUI's connection, a second `run` joining the first, a sealed credential
+// kept across a restart, and an update to the second from a local catalog.
+// The login service (`up`) is left out: Windows starts it at logon only.
+
+const root = join(import.meta.dir, "..");
+const work = await mkdtemp(join(tmpdir(), "multibots smoke "));
+const [first, second] = ["0.0.1", "0.0.2"];
+const secret = `smoke-${crypto.randomUUID()}`;
+
+// Each release, built as the workflow builds one, then archived.
+const archives: Record<string, string> = {};
+for (const version of [first, second]) {
+  const out = join(work, `build ${version}`);
+  const env = {
+    ...process.env,
+    MULTIBOTS_RUNTIME_OUT: out,
+    MULTIBOTS_RUNTIME_RELEASE: "",
+    MULTIBOTS_VERSION: version,
+  };
+  await $`bun ${join(root, "scripts/runtime.ts")} build`.env(env).quiet();
+  archives[version] = (
+    await $`bun ${join(root, "scripts/runtime.ts")} pack`.env(env).text()
+  ).trim();
+}
+
+// The runtime's data, its install and its catalog are this run's own.
+Object.assign(process.env, {
+  MULTIBOTS_DOWNLOADS: "http://127.0.0.1:47381",
+  MULTIBOTS_HOME: join(work, "data folder"),
+  MULTIBOTS_INSTALL: join(work, "install folder"),
+  MULTIBOTS_MULTIDESKTOP: join(work, "no multidesktop"),
+  MULTIBOTS_PORT: "47382",
+  MULTIBOTS_RELAY: "http://127.0.0.1:9",
+});
+// Imported once the environment names them.
+const { Connection, dataFolder } =
+  await import("@wrkrsh/multibots-runtime/connect");
+const { commandTarget, unpackRelease } =
+  await import("@wrkrsh/multibots-runtime/install");
+
+const step = (text: string) => console.log(`\n== ${text}`);
+const fail = (text: string): never => {
+  throw new Error(text);
+};
+const until = async <T>(what: string, check: () => Promise<T | null>) => {
+  const end = Date.now() + 90_000;
+  for (;;) {
+    const found = await check().catch(() => null);
+    if (found) return found;
+    if (Date.now() > end) fail(`Timed out waiting for ${what}.`);
+    await delay(500);
+  }
+};
+const connect = () =>
+  until("the runtime to answer", () =>
+    Connection.open(dataFolder(), "runtime smoke", 2000),
+  );
+
+// The catalog the update comes from, and a model server the credential is
+// kept for.
+const served = new Map<string, Buffer>();
+const catalog = Bun.serve({
+  fetch: (request) => {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/multibots-runtime/channels/")) {
+      const bytes = served.get("archive");
+      const name = served.get("name")?.toString();
+      return bytes && name
+        ? Response.json({
+            assets: [
+              {
+                name,
+                sha256: createHash("sha256").update(bytes).digest("hex"),
+                size: bytes.length,
+                url: `http://127.0.0.1:47381/files/${name}`,
+              },
+            ],
+            version: second,
+          })
+        : new Response("none", { status: 404 });
+    }
+    if (path.startsWith("/files/")) return new Response(served.get("archive"));
+    if (path === "/v1/models")
+      return Response.json({ data: [{ id: "smoke", object: "model" }] });
+    return new Response("none", { status: 404 });
+  },
+  hostname: "127.0.0.1",
+  port: 47381,
+});
+
+const runs: ChildProcess[] = [];
+// `run`, as the login service starts it, with what it says shown.
+const run = async () => {
+  const file =
+    (await commandTarget()) ?? fail("The command leads to no release.");
+  const child = spawn(file, ["run"], { stdio: "pipe", windowsHide: true });
+  let said = "";
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk: Buffer) => {
+      said += chunk;
+      process.stdout.write(`  [run ${child.pid}] ${chunk}`);
+    });
+  const exited = new Promise<number | null>((done) => child.once("exit", done));
+  runs.push(child);
+  return { child, exited, said: () => said };
+};
+
+// The processes `run` started: `serve`.
+const children = async (pid: number) =>
+  process.platform === "win32"
+    ? (
+        await $`powershell.exe -NoProfile -Command ${`(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}").ProcessId`}`.text()
+      )
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(Number)
+    : (await $`pgrep -P ${pid}`.nothrow().text())
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(Number);
+
+const sealedOnDisk = async () => {
+  const saved = await readFile(join(dataFolder(), "own-models.json"));
+  if (saved.includes(secret))
+    // Only Linux without a Secret Service keeps it in a file only the user
+    // reads.
+    if (process.platform !== "linux")
+      fail("own-models.json holds the key in plain text.");
+    else console.log("  kept unsealed: this Linux has no Secret Service");
+  else console.log("  own-models.json is sealed");
+};
+
+try {
+  step(`Install ${first} from a folder whose path has a space`);
+  const downloaded = join(
+    work,
+    "my downloads",
+    archives[first]!.split(/[\\/]/).pop()!,
+  );
+  await mkdir(join(work, "my downloads"));
+  await cp(archives[first]!, downloaded);
+  const unpacked = join(work, "unpacked");
+  await unpackRelease(downloaded, unpacked, first!);
+  const executable =
+    process.platform === "win32" ? "multibots.exe" : "multibots";
+  console.log(
+    (
+      await $`${join(unpacked, executable)} install ${downloaded}`.text()
+    ).trim(),
+  );
+
+  step("run starts serve, and a GUI connects");
+  const supervisor = await run();
+  let connection = await connect();
+  if (connection.runtime.version !== first)
+    fail(`Connected to ${connection.runtime.version}, not ${first}.`);
+  console.log(`  connected to ${connection.runtime.version}`);
+
+  step("A sealed credential is kept");
+  await connection.call(
+    "connectModel",
+    "bots",
+    {
+      address: "http://127.0.0.1:47381/v1",
+      key: secret,
+      model: "smoke",
+      window: "",
+    },
+    "smoke",
+  );
+  await sealedOnDisk();
+  connection.close();
+
+  step("A second run joins the first");
+  const joining = await run();
+  const code = await Promise.race([joining.exited, delay(60_000, "timeout")]);
+  if (code !== 0) fail(`The second run ended with ${code}.`);
+  if (!/already running/.test(joining.said()))
+    fail("The second run didn't say the runtime already runs.");
+
+  step("serve, killed, comes back");
+  const [served1] = await until("serve to start", async () => {
+    const found = await children(supervisor.child.pid!);
+    return found.length ? found : null;
+  });
+  // As it crashes: SIGTERM is how serve is asked to quit.
+  process.kill(served1!, "SIGKILL");
+  await until("serve to end", async () =>
+    (await children(supervisor.child.pid!)).includes(served1!) ? null : true,
+  );
+  connection = await connect();
+  const [served2] = await children(supervisor.child.pid!);
+  if (!served2 || served2 === served1) fail("serve didn't start again.");
+  console.log(`  serve ${served1} killed, ${served2} serves`);
+
+  step("The credential is there after the restart");
+  const state = (await connection.call("state")) as {
+    ownModels: { bots: ({ model: string } | string)[] };
+  };
+  if (
+    !state.ownModels.bots.some(
+      (model) => typeof model === "object" && model.model === "smoke",
+    )
+  )
+    fail("The model connected before the restart is gone.");
+  await sealedOnDisk();
+
+  step(`Update to ${second} from the catalog`);
+  served.set("archive", await readFile(archives[second]!));
+  served.set("name", Buffer.from(archives[second]!.split(/[\\/]/).pop()!));
+  const updated = (await connection.call("update")) as { latest: string };
+  if (updated.latest !== second) fail(`The update found ${updated.latest}.`);
+  connection.close();
+  connection = await until("the update to run", async () => {
+    const next = await Connection.open(dataFolder(), "runtime smoke", 2000);
+    if (next.runtime.version === second) return next;
+    next.close();
+    return null;
+  });
+  console.log(`  ${second} runs`);
+  const after = (await connection.call("state")) as typeof state;
+  if (!after.ownModels.bots.some((model) => typeof model === "object"))
+    fail("The model is gone after the update.");
+
+  step("Quit");
+  await connection.call("quit").catch(() => {});
+  connection.close();
+  const ended = await Promise.race([
+    supervisor.exited,
+    delay(60_000, "timeout"),
+  ]);
+  if (ended !== 0) fail(`run ended with ${ended}.`);
+  console.log("\nThe runtime smoke passed.");
+} finally {
+  for (const child of runs) if (child.exitCode === null) child.kill();
+  await catalog.stop(true);
+  // The key macOS kept for this data folder.
+  if (process.platform === "darwin")
+    await $`security delete-generic-password -s Multibots -a ${createHash("sha256").update(dataFolder()).digest("hex")}`
+      .quiet()
+      .nothrow();
+  await delay(1000);
+  await rm(work, { force: true, recursive: true }).catch(() => {});
+}

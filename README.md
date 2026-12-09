@@ -360,6 +360,10 @@ and log record names the flags on.
 `bun run package` builds an unsigned installer for this computer into `dist/`,
 and `bun run build` the runtime into `dist-runtime/release`
 (`bun run runtime:pack` archives it as the release catalog serves it).
+`bun scripts/runtime-smoke.ts` runs two releases of it as a user's computer
+does (installed, supervised, restarted, updated), as the release workflow
+does on each platform; give it a stub `tailscale` first on `PATH` on a
+computer whose own Multibots uses the tailnet.
 Signed installers, runtimes and JavaScript updates are released from the
 wrkrsh monorepo's GitHub Actions. Installed apps update through
 [`packages/electron-update`](packages/electron-update/README.md).

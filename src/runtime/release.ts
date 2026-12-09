@@ -24,7 +24,7 @@ import {
   executable,
   installFolder,
   product,
-  target,
+  releaseTarget,
   unpackRelease,
   verifyRelease,
   versionsFolder,
@@ -181,7 +181,7 @@ export const installArchive = async (path: string) => {
   const [name, prefix, suffix] = [
     basename(path),
     `${product}-`,
-    `-${target}.tar.gz`,
+    `-${releaseTarget()}.tar.gz`,
   ];
   if (!name.startsWith(prefix) || !name.endsWith(suffix))
     throw new Error(
@@ -224,7 +224,7 @@ export const update = async (
     await install(latest);
     return { available, latest };
   }
-  const name = `${product}-${latest}-${target}.tar.gz`;
+  const name = `${product}-${latest}-${releaseTarget()}.tar.gz`;
   const asset = catalog.assets.find((each) => each.name === name);
   if (!asset) throw new Error(`Multibots' runtime ${latest} has no ${name}.`);
   const folder = await mkdtemp(join(tmpdir(), "multibots-update-"));
