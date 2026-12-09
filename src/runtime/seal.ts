@@ -339,6 +339,7 @@ export const removeSealed = (file: string) =>
 export const sealedFiles = async (home: string) => [
   ...[
     "chatgpt.json",
+    "multiwork.json",
     "own-models.json",
     "pairing.json",
     "plugins.json",
@@ -348,7 +349,11 @@ export const sealedFiles = async (home: string) => [
     await readdir(join(home, "bots"), { withFileTypes: true }).catch(() => [])
   )
     .filter((entry) => entry.isDirectory())
-    .map((entry) => `bots/${entry.name}/webhooks.sealed`),
+    .flatMap((entry) =>
+      ["webhooks.sealed", "multiwork.sealed"].map(
+        (file) => `bots/${entry.name}/${file}`,
+      ),
+    ),
 ];
 
 // Those still sealed by the Multibots app, which its identity alone opens.
