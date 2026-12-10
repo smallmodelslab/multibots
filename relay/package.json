@@ -12,8 +12,12 @@
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check ."
   },
+  "dependencies": {
+    "e2b": "2.62.0"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261031.1",
+    "@types/node": "24.19.2",
     "@wrkrsh/webhooks": "file:../packages/webhooks",
     "oxfmt": "0.75.0",
     "oxlint": "1.90.0",

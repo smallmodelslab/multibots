@@ -19,7 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
-  knowsDrafts,
+  knowsRunsOn,
   protocol,
   type Bot,
   type Change,
@@ -52,11 +52,12 @@ import {
   startAnalytics,
   tracked,
 } from "./analytics";
-import { Bots, mergeConversations } from "./bots";
+import { Bots, mergeConversations, type Server as BotServer } from "./bots";
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Multiwork } from "./multiwork";
 import { Computer } from "./computer";
+import { localDisk } from "./disk";
 import { localGrokBots } from "./grokBot";
 import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
@@ -66,9 +67,13 @@ import { defaultPort, type HostInfo } from "../shared/peer";
 import { Peers } from "./peers";
 import { Plugins } from "./plugins";
 import { follow, moving, update, VERSION } from "./release";
-import { Replica } from "./replica";
+import { largestFile, Replica } from "./replica";
+import { answerer, moved, reads, router } from "./route";
 import { appSealed, readSealed, writeSealed } from "./seal";
-import { Webhooks, type SavedWebhook } from "./webhooks";
+import { localShell } from "./tools";
+import type { SavedWebhook } from "./webhook";
+import { Webhooks } from "./webhooks";
+import { localZone } from "./zone";
 
 // The Multibots runtime: keeps and runs this computer's copies of the bots
 // when it is a server, finds the user's other computers over Tailscale and
@@ -164,21 +169,6 @@ const readServerMode = (home: string) =>
     (text) => (JSON.parse(text) as { server: boolean }).server,
     () => true,
   );
-
-// What a server answers to a command handed to it for a bot it no longer
-// writes, or as it stops: the server that handed it asks again.
-const moved = "That bot just moved to another server. Try again.";
-
-// What a window asks that changes no bot.
-const reads = new Set<Command["type"]>([
-  "bot.get",
-  "file.read",
-  "voice.hear",
-  "voice.listen",
-  "whiteboard.file",
-  "whiteboard.get",
-  "whiteboard.image",
-]);
 
 // What a GUI asks often, which analytics leaves out: what only reads, and
 // the whiteboard saving as the user draws.
@@ -359,6 +349,7 @@ export const serve = async (again: string[]) => {
     ownModels: { bots: [], voice: [] },
     plugins: { composio: false, connecting: [] },
     pairing: { code: "", unpaired: [] },
+    cloud: "off",
     tailscale: "stopped",
     multidesktop: {
       computers: null,
@@ -657,6 +648,7 @@ export const serve = async (again: string[]) => {
       running: bots?.running() ?? 0,
       screen: computer?.screen() ?? null,
       server: serving,
+      cloudAddress: peers.cloudAddress(),
       voice:
         voice?.kind === "own"
           ? { kind: "own", voices: voice.speech[0]!.voices }
@@ -664,14 +656,24 @@ export const serve = async (again: string[]) => {
     };
   };
   // The servers online, this one first when it is one.
-  const servers = () => [
+  const servers = (): BotServer[] => [
     ...(serving && bots
-      ? [{ id: hostId, ready: self().model !== null, running: bots.running() }]
+      ? [
+          {
+            cloud: false,
+            id: hostId,
+            pins: true,
+            ready: self().model !== null,
+            running: bots.running(),
+          },
+        ]
       : []),
-    ...peers.servers().map(({ id, model, running }) => ({
-      id,
-      ready: model !== null,
-      running,
+    ...peers.servers().map((server) => ({
+      cloud: server.cloud ?? false,
+      id: server.id,
+      pins: knowsRunsOn(server),
+      ready: server.model !== null,
+      running: server.running,
     })),
   ];
   // The webhooks of the bots this server writes.
@@ -683,10 +685,13 @@ export const serve = async (again: string[]) => {
     },
   });
   const replica = new Replica({
+    disk: localDisk,
     dir: botsDir,
     fetch: (server, botId, path) => peers.copy(server, botId, path),
     hostId,
     manifest: (server) => peers.manifest(server),
+    largest: (server) =>
+      peers.servers().find(({ id }) => id === server)?.largest ?? largestFile,
     merge: (path, older, newer) =>
       path === "messages.json" ? mergeConversations(older, newer) : null,
     onApplied: async (botId, path) => {
@@ -714,82 +719,17 @@ export const serve = async (again: string[]) => {
     );
     return done;
   };
-  // A server of before drafts would take what the user decides of one, and
-  // do nothing.
-  const takes = (server: HostInfo, command: Command) =>
-    command.type !== "draft.decide" || knowsDrafts(server);
-  const tooOld = (server: HostInfo) =>
-    new Error(`Update Multibots on ${server.name} first.`);
-  // What a window asks, here or elsewhere: a screen is its computer's own,
-  // and so is sending from its Messages;
-  // a bot's command goes to the server writing the bot, and anything else
-  // to a server, this one when it is one.
-  const routeNow = async (
-    command: Command,
-    handedOn = false,
-  ): Promise<unknown> => {
-    if (command.type === "screen.view" || command.type === "screen.close") {
-      if (command.hostId !== hostId) return peers.call(command.hostId, command);
-      if (!computer) throw new Error("This computer's screen isn't shown.");
-      if (command.type === "screen.view") return computer.view(command.sdp);
-      computer.stopView(command.session);
-      return null;
-    }
-    // A draft is sent by the Mac it was written on, once its copy of the
-    // conversation says the user sent it.
-    if (command.type === "draft.send") {
-      const { botId, hostId: mac, messageId } = command;
-      if (mac !== hostId) return peers.call(mac, command);
-      await replica.settled(botId);
-      if (!bots || !imessage) throw new Error("This computer isn't a server.");
-      return imessage.send(messageId, bots.approved(botId, messageId));
-    }
-    const here = serving ? bots : null;
-    if (!here) {
-      if (handedOn) throw new Error(moved);
-      const online = peers.servers();
-      if (!online.length)
-        throw new Error("None of your Multibots servers is online.");
-      const server = online.find((each) => takes(each, command));
-      if (!server) throw tooOld(online[0]!);
-      return peers.call(server.id, command);
-    }
-    if (!("botId" in command)) return here.handle(command);
-    const { botId } = command;
-    const read = reads.has(command.type);
-    // Once what the bot's last writer sent here is taken in: handled here
-    // when this server writes the bot, else to go to the one that does. A
-    // command handed here is handled here, or refused when this server no
-    // longer writes the bot, except what only reads.
-    const act = async (): Promise<{ result: unknown } | { to: string }> => {
-      await replica.settled(botId);
-      const writer = here.writer(botId);
-      if (writer !== hostId && !(handedOn && read)) {
-        if (handedOn) throw new Error(moved);
-        return { to: writer };
-      }
-      return { result: await here.handle(command) };
-    };
-    // What changes the bot waits its turn here, and goes on to another
-    // server only once its turn ends, so no two servers wait on each other.
-    for (let tries = 1; ; tries += 1) {
-      const done = read ? await act() : await here.exclusive(botId, act);
-      if ("result" in done) return done.result;
-      const writer = peers.servers().find(({ id }) => id === done.to);
-      if (writer && !takes(writer, command)) throw tooOld(writer);
-      try {
-        return await peers.handOn(done.to, command);
-      } catch (error) {
-        if (
-          tries === 5 ||
-          !(error instanceof Error) ||
-          !error.message.includes(moved)
-        )
-          throw error;
-        await new Promise((wait) => setTimeout(wait, 200 * tries));
-      }
-    }
-  };
+  const routeNow = router({
+    bots: () => (serving ? bots : null),
+    computer: () => computer,
+    hostId,
+    imessage: () => imessage,
+    // Made below.
+    get peers() {
+      return peers;
+    },
+    replica,
+  });
 
   // The servers this one has met since they came online.
   let met = new Set<string>();
@@ -803,8 +743,25 @@ export const serve = async (again: string[]) => {
   };
 
   const peers = new Peers({
+    answer: answerer({
+      handle: (command, handedOn) => route(command, handedOn),
+      // Only a server that serves takes copies, and says what it has: one
+      // turning server mode off does neither, so another doing so at once
+      // cannot hand it the bots.
+      replica: {
+        apply: async (copy) => {
+          if (!serving) throw new Error("Not a server.");
+          await replica.apply(copy);
+        },
+        copy: (botId, path, largest) => replica.copy(botId, path, largest),
+        manifest: () => {
+          if (!serving) throw new Error("Not a server.");
+          return replica.manifest();
+        },
+      },
+    }),
+    cloudFile: join(home, "cloud.json"),
     file: join(home, "pairing.json"),
-    handle: (command, handedOn) => route(command, handedOn),
     onChange: (change, from, status) => {
       if (status && change.botId) bots?.hear(from, change.botId, status);
       emit("change", change);
@@ -814,20 +771,6 @@ export const serve = async (again: string[]) => {
       void serversChanged();
     },
     port: Number(process.env.MULTIBOTS_PORT) || defaultPort,
-    // Only a server that serves takes copies, and says what it has: one
-    // turning server mode off does neither, so another doing so at once
-    // cannot hand it the bots.
-    replica: {
-      apply: async (copy) => {
-        if (!serving) throw new Error("Not a server.");
-        await replica.apply(copy);
-      },
-      copy: (botId, path) => replica.copy(botId, path),
-      manifest: () => {
-        if (!serving) throw new Error("Not a server.");
-        return replica.manifest();
-      },
-    },
     self,
     statuses: () => (serving && bots ? bots.statuses() : []),
   });
@@ -893,6 +836,23 @@ export const serve = async (again: string[]) => {
     );
     await replica.load();
     const made = new Bots({
+      disk: localDisk,
+      largest: largestFile,
+      models: (botId, signal) =>
+        own.bots().map((entry) =>
+          entry === "chatgpt"
+            ? { model: () => chatgpt.model(botId, signal), name: "ChatGPT" }
+            : {
+                model: () => own.chatModel(entry, signal),
+                name: entry.model,
+              },
+        ),
+      reach:
+        "You may use the rest of the user's computers as the user would; ask before anything destructive or irreversible outside your folder.",
+      shell: localShell,
+      system: process.platform,
+      timeZone: localZone,
+      timers: true,
       browser,
       chatgpt,
       computer,
@@ -917,6 +877,8 @@ export const serve = async (again: string[]) => {
       renderBoard,
       replica,
       servers,
+      awaited: () =>
+        peers.cloudState() === "offline" ? "Multibots Cloud" : null,
       webhooks,
       multiwork,
       ask: (command) => route(command),
@@ -961,9 +923,9 @@ export const serve = async (again: string[]) => {
 
   // Files too large to go to another server, which turning server mode off
   // would lose: the user moves them out first.
-  const tooLarge = (files: string[]) =>
+  const tooLarge = (files: string[], limit = largestFile) =>
     new Error(
-      `Move these files out of your bots' folders first. They're over 200 MiB, so they stay on this computer: ${files.join(", ")}`,
+      `Move these files out of your bots' folders first. They're over ${limit / (1024 * 1024)} MiB, so they stay on this computer: ${files.join(", ")}`,
     );
 
   // Stops being a server: its runs end first, what they were reading saved
@@ -1011,12 +973,16 @@ export const serve = async (again: string[]) => {
     let kept = empty;
     let settled = empty && !peers.servers().length;
     await scanAll();
-    // Bots go to a server online that takes them all.
+    // Bots go to a server online that takes them all, with every file.
+    let over: Error | null = null;
     for (let pass = 0; pass < 3 && unread === null && !settled; pass += 1) {
       let handed = false;
-      for (const { id } of peers.servers())
-        if ((await replica.hand(id).catch(() => null))?.size === 0)
-          handed = true;
+      for (const { id, largest } of peers.servers()) {
+        if ((await replica.hand(id).catch(() => null))?.size !== 0) continue;
+        const stay = await replica.large(id).catch(() => []);
+        if (stay.length) over = tooLarge(stay, largest);
+        else handed = true;
+      }
       if (!handed) break;
       kept = true;
       settled = (await scanAll()) === 0;
@@ -1035,9 +1001,10 @@ export const serve = async (again: string[]) => {
             `Your bots' files couldn't all be read, so this computer keeps them: ${unread instanceof Error ? unread.message : String(unread)}`,
           )
         : !kept
-          ? new Error(
+          ? (over ??
+            new Error(
               "Turn on server mode on another of your computers first, so it keeps your bots.",
-            )
+            ))
           : !settled
             ? new Error(
                 empty
@@ -1080,6 +1047,7 @@ export const serve = async (again: string[]) => {
     multiwork: multiwork.state(),
     waiting: null,
     pairing: peers.pairing(),
+    cloud: peers.cloudState(),
     tailscale: peers.tailscale,
     analytics: analyticsOn(),
     user,
@@ -1128,6 +1096,12 @@ export const serve = async (again: string[]) => {
     signIn: () => tracked("sign-in", () => chatgpt.signIn()) as never,
     signOut: () => tracked("sign-out", () => chatgpt.signOut()) as never,
     pair: (code) => tracked("pair", () => peers.pair(code)) as never,
+    turnOnCloud: (invite, key) =>
+      tracked("turn-on-cloud", () =>
+        peers.turnOnCloud(invite, key, localZone()),
+      ) as never,
+    turnOffCloud: () =>
+      tracked("turn-off-cloud", () => peers.turnOffCloud()) as never,
     servedModels: (address, key) => own.served(address, key) as never,
     connectModel: (kind, input, attempt) =>
       tracked("connect-model", () =>

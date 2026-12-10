@@ -1,5 +1,10 @@
-import { DurableObject } from "cloudflare:workers";
-import { check, isSender, type Sender } from "@wrkrsh/webhooks";
+import { isSender } from "@wrkrsh/webhooks";
+
+import { codeLength } from "../../src/shared/peer";
+import type { Env } from "./env";
+
+export { Cloud } from "./cloud";
+export { Hook } from "./hook";
 
 // Webhooks for Multibots, which has no server: a sender POSTs to a webhook's
 // URL here, and the relay holds each request until the computer whose bot it
@@ -29,6 +34,12 @@ import { check, isSender, type Sender } from "@wrkrsh/webhooks";
 // DELETE /<id>  Authorization: Bearer <secret>: 204, the webhook and what it
 //               held forgotten.
 //
+// POST /cloud   Turns a user's Multibots Cloud on (./cloud.ts), with {"code",
+//               "invite", "key", "timeZone"}: 200 with {"address"}, where
+//               their computers reach it, or {"error"} to show them.
+//               Its address is /cloud/<32 hex digits of its invite's hash>,
+//               and every request there is signed as between computers.
+//
 // Listening and deleting answer 429 past 60 a minute from one address. A
 // POST is limited only per webhook, as senders such as GitHub, Stripe and
 // Slack post for all their customers from shared addresses.
@@ -36,23 +47,12 @@ import { check, isSender, type Sender } from "@wrkrsh/webhooks";
 // A webhook nothing listened to for 30 days is forgotten too, and registered
 // again when its computer next listens.
 
-type Env = {
-  HOOKS: DurableObjectNamespace<Hook>;
-  // Listens and deletes a minute from one address, which bounds how fast it
-  // makes webhooks and wakes their objects to forget them.
-  COMPUTERS: RateLimit;
-  // Requests a minute to one webhook, refused before its object wakes.
-  POSTS: RateLimit;
-};
-
-// Who calls a webhook, and their secret, null until the user gives it.
-type Registered = { sender: Sender; secret: string | null };
-
 const bodyLimit = 64 * 1024;
-const heldLimit = 100;
-const heldBytes = 1024 * 1024;
-const holdMs = 7 * 24 * 60 * 60_000;
-const idleMs = 30 * 24 * 60 * 60_000;
+// A request to a cloud carries at most a file of 10 MB, in base64, and what
+// it is of, and a message a few of them.
+const cloudLimit = 32 * 1024 * 1024;
+
+const json = (status: number, body: unknown) => Response.json(body, { status });
 
 const sha256 = async (text: string) =>
   Array.from(
@@ -68,31 +68,12 @@ const answer = (status: number, text?: string) =>
     status,
   });
 
-// A request held, its headers as they are kept.
-type Held = { id: number; at: number; body: string; headers: string | null };
-const sent = ({ headers, ...held }: Held) => ({
-  ...held,
-  headers: headers === null ? null : (JSON.parse(headers) as object),
-});
-
-// A Standard Webhooks sender's id, timestamp and signature, kept as JSON
-// under their standard names, for the computer to check the request again
-// (Svix names them svix-*); none for other senders.
-const signatureHeaders = (sender: Sender, headers: Headers) => {
-  if (sender !== "standard") return null;
-  const kept: Record<string, string> = {};
-  for (const name of ["id", "timestamp", "signature"]) {
-    const value = headers.get(`webhook-${name}`) ?? headers.get(`svix-${name}`);
-    if (value !== null) kept[`webhook-${name}`] = value;
-  }
-  return JSON.stringify(kept);
-};
-
 // The body as text, or null once it passes the limit, read no further.
 const readBody = async (request: Request) => {
-  const chunks: Uint8Array[] = [];
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
-  for await (const chunk of request.body ?? new ReadableStream()) {
+  for await (const chunk of (request.body ??
+    new ReadableStream()) as ReadableStream<Uint8Array<ArrayBuffer>>) {
     size += chunk.byteLength;
     if (size > bodyLimit) return null;
     chunks.push(chunk);
@@ -100,177 +81,57 @@ const readBody = async (request: Request) => {
   return new Blob(chunks).text();
 };
 
-export class Hook extends DurableObject<Env> {
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    ctx.setWebSocketAutoResponse(
-      new WebSocketRequestResponsePair("ping", "pong"),
-    );
-  }
+// What turns a cloud on: the pairing code, an invite, the user's Anthropic
+// API key and their time zone.
+type Asked = { code: string; invite: string; key: string; timeZone: string };
 
-  // The requests held, made before they are first used; a table from
-  // before headers were kept gains them.
-  private requests() {
-    const { sql } = this.ctx.storage;
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, body TEXT NOT NULL, headers TEXT)",
-    );
-    if (
-      !sql
-        .exec<{ name: string }>("PRAGMA table_info(requests)")
-        .toArray()
-        .some(({ name }) => name === "headers")
-    )
-      sql.exec("ALTER TABLE requests ADD COLUMN headers TEXT");
-    return sql;
+const turnOn = async (request: Request, env: Env) => {
+  const from = request.headers.get("cf-connecting-ip") ?? "";
+  if (!(await env.COMPUTERS.limit({ key: from })).success)
+    return json(429, { error: "Too many tries. Wait a minute." });
+  const body = await readBody(request);
+  let asked: Partial<Record<keyof Asked, unknown>> = {};
+  try {
+    asked = Object(JSON.parse(body ?? "")) as typeof asked;
+  } catch {
+    // Turned down below.
   }
-
-  // What has waited past its time is let go.
-  private expire() {
-    this.requests().exec(
-      "DELETE FROM requests WHERE at < ?",
-      Date.now() - holdMs,
-    );
-  }
-
-  // Wakes when the oldest request held is due to go, and when the webhook
-  // has had no listener for 30 days, counted from when its last one left,
-  // or from now while one listens.
-  private async schedule() {
-    const { oldest } = this.requests()
-      .exec<{ oldest: number | null }>("SELECT min(at) AS oldest FROM requests")
-      .one();
-    let since = Date.now();
-    if (!this.ctx.getWebSockets().length) {
-      const left = await this.ctx.storage.get<number>("left");
-      if (left !== undefined) since = left;
-      else {
-        // A webhook from before `left` was kept: its alarm says when its
-        // listener left.
-        const alarm = await this.ctx.storage.getAlarm();
-        if (alarm !== null) since = Math.min(since, alarm - idleMs);
-        await this.ctx.storage.put("left", since);
-      }
-    }
-    await this.ctx.storage.setAlarm(
-      Math.min(since + idleMs, oldest === null ? Infinity : oldest + holdMs),
-    );
-  }
-
-  // A sender's request, its headers as entries.
-  async post(
-    headers: [string, string][],
-    body: string,
-  ): Promise<{ status: number; text?: string }> {
-    const registered = await this.ctx.storage.get<Registered>("registered");
-    if (!registered) return { status: 404 };
-    const checked = await check(
-      registered.sender,
-      registered.secret,
-      new Headers(headers),
-      body,
-    );
-    if (checked === "refuse") return { status: 401 };
-    if (checked !== "take") return { status: 200, text: checked.answer };
-    const sql = this.requests();
-    this.expire();
-    const { bytes, held } = sql
-      .exec<{ bytes: number; held: number }>(
-        "SELECT count(*) AS held, coalesce(sum(length(CAST(body AS BLOB))), 0) AS bytes FROM requests",
-      )
-      .one();
-    if (
-      held >= heldLimit ||
-      bytes + new TextEncoder().encode(body).byteLength > heldBytes
-    )
-      return { status: 429 };
-    const at = Date.now();
-    const kept = signatureHeaders(registered.sender, new Headers(headers));
-    const { id } = sql
-      .exec<{ id: number }>(
-        "INSERT INTO requests (at, body, headers) VALUES (?, ?, ?) RETURNING id",
-        at,
-        body,
-        kept,
-      )
-      .one();
-    const request = JSON.stringify(sent({ at, body, headers: kept, id }));
-    for (const socket of this.ctx.getWebSockets()) socket.send(request);
-    await this.schedule();
-    return { status: 202 };
-  }
-
-  // A listener, whose secret the Worker checked; it brings the sender and
-  // the sender's secret.
-  override async fetch(request: Request) {
-    const sql = this.requests();
-    await this.ctx.storage.put("registered", {
-      secret: request.headers.get("x-secret"),
-      sender: request.headers.get("x-sender") as Sender,
-    } satisfies Registered);
-    for (const socket of this.ctx.getWebSockets())
-      socket.close(1000, "Another listener took over.");
-    const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server);
-    this.expire();
-    for (const held of sql.exec<Held>(
-      "SELECT id, at, body, headers FROM requests ORDER BY id",
-    ))
-      server.send(JSON.stringify(sent(held)));
-    await this.ctx.storage.delete("left");
-    await this.schedule();
-    return new Response(null, { status: 101, webSocket: client });
-  }
-
-  override webSocketMessage(_socket: WebSocket, message: string | ArrayBuffer) {
-    try {
-      const { ack } = JSON.parse(String(message)) as { ack?: unknown };
-      if (typeof ack === "number")
-        this.ctx.storage.sql.exec("DELETE FROM requests WHERE id = ?", ack);
-    } catch {
-      // Not an answer.
-    }
-  }
-
-  // A webhook is kept 30 days from when its listener left.
-  override async webSocketClose(socket: WebSocket) {
-    if (!(await this.ctx.storage.get("registered"))) return;
-    if (!this.ctx.getWebSockets().some((each) => each !== socket))
-      await this.ctx.storage.put("left", Date.now());
-    await this.schedule();
-  }
-
-  override async webSocketError(socket: WebSocket) {
-    await this.webSocketClose(socket);
-  }
-
-  // Lets go of what waited 7 days, and of the whole webhook once nothing
-  // listened to it for 30, as a webhook from before `left` was kept, whose
-  // alarm was set for then.
-  override async alarm() {
-    const left = await this.ctx.storage.get<number>("left");
-    if (
-      !this.ctx.getWebSockets().length &&
-      Date.now() >= (left ?? 0) + idleMs
-    ) {
-      await this.ctx.storage.deleteAll();
-      return;
-    }
-    this.expire();
-    await this.schedule();
-  }
-
-  async forget() {
-    for (const socket of this.ctx.getWebSockets())
-      socket.close(1000, "This webhook was deleted.");
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
-  }
-}
+  const { code, invite, key, timeZone } = asked;
+  if (
+    typeof code !== "string" ||
+    code.length !== codeLength ||
+    typeof invite !== "string" ||
+    typeof key !== "string" ||
+    !/^[\x21-\x7e]{1,1024}$/.test(key) ||
+    typeof timeZone !== "string"
+  )
+    return json(400, { error: "Check your invite code and API key." });
+  const invited = (env.CLOUD_INVITES ?? "").split(/[\s,]+/).filter(Boolean);
+  if (!env.CLOUD_KEY || !invited.includes(invite.trim()))
+    return json(403, { error: "That invite code isn't valid." });
+  const id = (await sha256(`cloud ${invite.trim()}`)).slice(0, 32);
+  const address = `${new URL(request.url).host}/cloud/${id}`;
+  const { error } = await env.CLOUDS.getByName(id).turnOn(
+    { address, id },
+    { code, key, timeZone },
+  );
+  return error ? json(400, { error }) : json(200, { address });
+};
 
 export default {
   async fetch(request, env) {
-    const id = new URL(request.url).pathname.slice(1);
+    const { pathname } = new URL(request.url);
+    if (pathname === "/cloud" && request.method === "POST")
+      return turnOn(request, env);
+    const cloud = /^\/cloud\/([0-9a-f]{32})\/openbots(\/|$)/.exec(
+      pathname,
+    )?.[1];
+    if (cloud) {
+      if (Number(request.headers.get("content-length") ?? 0) > cloudLimit)
+        return answer(413);
+      return env.CLOUDS.getByName(cloud).fetch(request);
+    }
+    const id = pathname.slice(1);
     if (!/^[0-9a-f]{32}$/.test(id)) return answer(404);
     const hook = env.HOOKS.getByName(id);
     if (request.method === "POST") {

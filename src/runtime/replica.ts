@@ -1,18 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  rmdir,
-  writeFile,
-} from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
-import { unseal, writeSealed } from "./seal";
+import type { Disk } from "./disk";
 
 // Every server keeps a copy of every bot's folder (`bots/<id>`), so the bots
 // outlive any server. One server writes a bot at a time (src/runtime/bots.ts),
@@ -68,8 +58,9 @@ export const deleted = "deleted";
 // installs are left out; they come again from where they came.
 const scanned = ["files", "whiteboard"];
 const skipped = new Set(["node_modules"]);
-// Larger files stay on the server that has them.
-const largest = 200 * 1024 * 1024;
+// The largest file a computer takes; Multibots Cloud takes less, and says so
+// (`HostInfo`). One larger than a server takes never goes there.
+export const largestFile = 200 * 1024 * 1024;
 
 // A bot's own sealed file, such as its webhooks' secrets; one in its library
 // is the user's own file.
@@ -93,23 +84,17 @@ const absent = (error: NodeJS.ErrnoException) => {
 // Removes a folder that holds only folders, and what no copy keeps (links,
 // left as such, and scratch), deepest first, one at a time, so one that
 // holds a file, even one made meanwhile, fails it.
-const removeFolders = async (dir: string) => {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+const removeFolders = async (disk: Disk, dir: string) => {
+  for (const entry of await disk.entries(dir)) {
     const full = join(dir, entry.name);
     if (skipped.has(entry.name))
-      await rm(full, { force: true, recursive: true });
-    else if (entry.isDirectory()) await removeFolders(full);
+      await disk.rm(full, { force: true, recursive: true });
+    else if (entry.isDirectory()) await removeFolders(disk, full);
     else if (entry.isSymbolicLink() || entry.name.endsWith(".tmp"))
-      await rm(full, { force: true });
+      await disk.rm(full, { force: true });
   }
-  await rmdir(dir);
+  await disk.rmdir(dir);
 };
-
-// A file's bytes, not through a link put in its place.
-const readOwn = (file: string) =>
-  readFile(file, {
-    flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
-  }).catch(absent);
 
 const sameVersion = (a: Version, b: Version) =>
   a[0] === b[0] && a[1] === b[1] && (a[2] ?? 0) === (b[2] ?? 0);
@@ -161,10 +146,13 @@ export class Replica {
 
   constructor(
     private readonly options: {
+      disk: Disk;
       dir: string;
       hostId: string;
       // The other servers online, by id.
       servers: () => string[];
+      // The largest file a server takes, this one included.
+      largest: (hostId: string) => number;
       send: (hostId: string, copy: Copy, signal: AbortSignal) => Promise<void>;
       manifest: (hostId: string) => Promise<Manifests>;
       fetch: (
@@ -210,16 +198,35 @@ export class Replica {
     noted.set(hostId, new Set(noted.get(hostId)).add(botId));
   }
 
+  private get disk() {
+    return this.options.disk;
+  }
+
+  // The names in a folder, or null when it is not there.
+  private async names(dir: string) {
+    const entries = await this.disk.entries(dir).catch(absent);
+    return entries?.map(({ name }) => name) ?? null;
+  }
+
+  // A file's bytes, not through a link put in its place.
+  private readOwn(file: string) {
+    return this.disk
+      .readFile(file, {
+        flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+      })
+      .catch(absent);
+  }
+
   private file(botId: string, path = "") {
     return join(this.options.dir, botId, ...path.split("/"));
   }
 
   async load() {
     this.cleared = false;
-    await mkdir(this.options.dir, { recursive: true });
-    for (const botId of await readdir(this.options.dir)) {
-      const saved = await readFile(this.file(botId, versions), "utf8").then(
-        (text) => JSON.parse(text) as Manifest,
+    await this.disk.mkdir(this.options.dir, { recursive: true });
+    for (const { name: botId } of await this.disk.entries(this.options.dir)) {
+      const saved = await this.disk.readFile(this.file(botId, versions)).then(
+        (text) => JSON.parse(text.toString()) as Manifest,
         () => null,
       );
       if (saved) {
@@ -230,7 +237,7 @@ export class Replica {
       // last written.
       const manifest: Manifest = {};
       for (const [path, info] of await this.walk(botId, [""]))
-        if (info.size <= largest)
+        if (info.size <= this.limit())
           manifest[path] = {
             mtime: info.mtimeMs,
             size: info.size,
@@ -254,10 +261,19 @@ export class Replica {
     return Boolean(entry && !("gone" in entry));
   }
 
-  // Whether a file stays here for its size, so a copy of it never goes.
-  private async stays(botId: string, path: string) {
-    const info = await lstat(this.file(botId, path)).catch(absent);
-    return Boolean(info?.isFile() && info.size > largest);
+  // The largest file that goes to a server from here, or to any without one.
+  private limit(hostId = this.options.hostId) {
+    return Math.min(
+      this.options.largest(this.options.hostId),
+      this.options.largest(hostId),
+    );
+  }
+
+  // Whether a file stays here for its size, so a copy of it never goes to
+  // that server.
+  private async stays(botId: string, path: string, hostId: string) {
+    const info = await this.disk.lstat(this.file(botId, path)).catch(absent);
+    return Boolean(info?.isFile() && info.size > this.limit(hostId));
   }
 
   // Whether a folder on the way to a file in a bot's folder is a link,
@@ -265,9 +281,9 @@ export class Replica {
   private async linked(botId: string, path: string) {
     const names = path.split("/").slice(0, -1);
     for (let at = 1; at <= names.length; at += 1) {
-      const info = await lstat(
-        this.file(botId, names.slice(0, at).join("/")),
-      ).catch(absent);
+      const info = await this.disk
+        .lstat(this.file(botId, names.slice(0, at).join("/")))
+        .catch(absent);
       if (info && !info.isDirectory()) return true;
     }
     return false;
@@ -280,9 +296,7 @@ export class Replica {
     const root = this.file(botId);
     const found = new Map<string, Info>();
     const walk = async (dir: string) => {
-      for (const entry of (await readdir(dir, { withFileTypes: true }).catch(
-        absent,
-      )) ?? []) {
+      for (const entry of (await this.disk.entries(dir).catch(absent)) ?? []) {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) {
           if (!skipped.has(entry.name)) await walk(full);
@@ -291,14 +305,14 @@ export class Replica {
           entry.name !== versions &&
           !entry.name.endsWith(".tmp")
         ) {
-          const info = await lstat(full).catch(absent);
+          const info = await this.disk.lstat(full).catch(absent);
           if (info?.isFile())
             found.set(relative(root, full).split(sep).join("/"), info);
         }
       }
     };
     for (const dir of dirs) {
-      const info = await lstat(join(root, dir)).catch(absent);
+      const info = await this.disk.lstat(join(root, dir)).catch(absent);
       if (!dir || info?.isDirectory()) await walk(join(root, dir));
     }
     return found;
@@ -327,12 +341,12 @@ export class Replica {
 
   private async saveManifest(botId: string) {
     const path = this.file(botId, versions);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(
+    await this.disk.mkdir(dirname(path), { recursive: true });
+    await this.disk.writeFile(
       `${path}.tmp`,
       JSON.stringify(this.manifests.get(botId) ?? {}),
     );
-    await rename(`${path}.tmp`, path);
+    await this.disk.rename(`${path}.tmp`, path);
   }
 
   // The next version of a file, after the one here, in its term.
@@ -355,10 +369,9 @@ export class Replica {
     this.manifests.set(botId, manifest);
     const info =
       found === undefined
-        ? await lstat(this.file(botId, path)).then(
-            (stats) => (stats.isFile() ? stats : null),
-            absent,
-          )
+        ? await this.disk
+            .lstat(this.file(botId, path))
+            .then((stats) => (stats.isFile() ? stats : null), absent)
         : found;
     manifest[path] = info
       ? { mtime: info.mtimeMs, size: info.size, v }
@@ -369,22 +382,24 @@ export class Replica {
   // A file as it travels, or null when it does not: too large, or gone
   // since it was recorded, which the next scan records. One that cannot be
   // read now fails, to be sent again later.
-  private async encode(botId: string, path: string) {
+  private async encode(botId: string, path: string, limit: number) {
     const file = this.file(botId, path);
     if (sealed(path)) {
-      const saved = await readOwn(file);
+      const saved = await this.readOwn(file);
       return saved
-        ? Buffer.from(JSON.stringify(await unseal(saved))).toString("base64")
+        ? Buffer.from(JSON.stringify(await this.disk.unseal(saved))).toString(
+            "base64",
+          )
         : null;
     }
-    const info = await lstat(file).catch(absent);
+    const info = await this.disk.lstat(file).catch(absent);
     if (
       !info?.isFile() ||
-      info.size > largest ||
+      info.size > limit ||
       (await this.linked(botId, path))
     )
       return null;
-    return (await readOwn(file))?.toString("base64") ?? null;
+    return (await this.readOwn(file))?.toString("base64") ?? null;
   }
 
   // On a file system that doesn't tell letters' case apart, a folder on
@@ -395,14 +410,14 @@ export class Replica {
     for (let at = 0; at < names.length; at += 1) {
       const parent = this.file(botId, names.slice(0, at).join("/"));
       const name = names[at]!;
-      const here = await readdir(parent).catch(absent);
+      const here = await this.names(parent);
       if (!here || here.includes(name)) continue;
       const other = here.find(
         (each) => each.toLowerCase() === name.toLowerCase(),
       );
       // Only where that case is the same folder, not one of its own.
-      if (other && (await lstat(join(parent, name)).catch(absent)))
-        await rename(join(parent, other), join(parent, name));
+      if (other && (await this.disk.lstat(join(parent, name)).catch(absent)))
+        await this.disk.rename(join(parent, other), join(parent, name));
     }
   }
 
@@ -411,9 +426,9 @@ export class Replica {
     const names = path.split("/");
     for (let at = 0; at < names.length; at += 1) {
       // A folder that can't be read fails, so the copy comes again.
-      const here = await readdir(
+      const here = await this.names(
         this.file(botId, names.slice(0, at).join("/")),
-      ).catch(absent);
+      );
       if (!here?.includes(names[at]!)) return false;
     }
     return true;
@@ -428,16 +443,16 @@ export class Replica {
       // stay.
       if (
         (await this.spelled(botId, path)) &&
-        !(await lstat(file).catch(absent))?.isDirectory()
+        !(await this.disk.lstat(file).catch(absent))?.isDirectory()
       )
-        await rm(file, { force: true });
+        await this.disk.rm(file, { force: true });
       return;
     }
     await this.spell(botId, path);
-    await mkdir(dirname(file), { recursive: true });
+    await this.disk.mkdir(dirname(file), { recursive: true });
     const bytes = Buffer.from(data, "base64");
     if (sealed(path)) {
-      await writeSealed(file, JSON.parse(bytes.toString()));
+      await this.disk.writeSealed(file, JSON.parse(bytes.toString()));
       return;
     }
     // Written beside it under a short name of its own, so a name near the
@@ -447,14 +462,14 @@ export class Replica {
       `.${randomBytes(6).toString("hex")}.tmp`,
     );
     try {
-      await writeFile(written, bytes);
+      await this.disk.writeFile(written, bytes);
       // A folder the file took the place of goes once it holds no files,
       // only folders they left.
-      if ((await lstat(file).catch(absent))?.isDirectory())
-        await removeFolders(file);
-      await rename(written, file);
+      if ((await this.disk.lstat(file).catch(absent))?.isDirectory())
+        await removeFolders(this.disk, file);
+      await this.disk.rename(written, file);
     } finally {
-      await rm(written, { force: true });
+      await this.disk.rm(written, { force: true });
     }
   }
 
@@ -477,11 +492,11 @@ export class Replica {
               this.note(this.missed, hostId, botId);
               return false;
             }
-            const copy = await this.copy(botId, path);
+            const copy = await this.copy(botId, path, this.limit(hostId));
             // Not there to go, unless it stays for its size: handed later.
             // A bot's own file that stays reached no one.
             if (!copy) {
-              if (!(await this.stays(botId, path)))
+              if (!(await this.stays(botId, path, hostId)))
                 throw new Error("That file isn't there to send.");
               return path.includes("/");
             }
@@ -526,11 +541,11 @@ export class Replica {
       if (made === undefined || this.manifests.get(botId)?.[deleted])
         return { sent: null };
       const file = this.file(botId, path);
-      await mkdir(dirname(file), { recursive: true });
-      if (sealed(path)) await writeSealed(file, made.data);
+      await this.disk.mkdir(dirname(file), { recursive: true });
+      if (sealed(path)) await this.disk.writeSealed(file, made.data);
       else {
-        await writeFile(`${file}.tmp`, JSON.stringify(made.data));
-        await rename(`${file}.tmp`, file);
+        await this.disk.writeFile(`${file}.tmp`, JSON.stringify(made.data));
+        await this.disk.rename(`${file}.tmp`, file);
       }
       return this.mine(botId, path, made.term);
     });
@@ -562,7 +577,7 @@ export class Replica {
       for (const [path, info] of found) {
         const entry = manifest[path];
         if (
-          info.size <= largest &&
+          info.size <= this.limit() &&
           (!entry ||
             "gone" in entry ||
             entry.size !== info.size ||
@@ -586,7 +601,7 @@ export class Replica {
   async delete(botId: string) {
     const { sent } = await this.change(botId, async () => {
       const v = this.next(botId, deleted);
-      await rm(this.file(botId), { force: true, recursive: true });
+      await this.disk.rm(this.file(botId), { force: true, recursive: true });
       this.manifests.set(botId, { [deleted]: { gone: true, v } });
       await this.saveManifest(botId);
       return { sent: this.send(botId, deleted) };
@@ -606,14 +621,18 @@ export class Replica {
   }
 
   // A file as it is here, with its version, read as a change is made so
-  // the two are of the same moment: null when it does not go, which is not
-  // its removal.
-  copy(botId: string, path: string): Promise<Copy | null> {
+  // the two are of the same moment: null when it does not go, as to a server
+  // that takes none larger than `limit`, which is not its removal.
+  copy(
+    botId: string,
+    path: string,
+    limit = this.limit(),
+  ): Promise<Copy | null> {
     return this.change(botId, async () => {
       const entry = this.manifests.get(botId)?.[path];
       if (!entry) return null;
       if ("gone" in entry) return { botId, data: null, path, v: entry.v };
-      const data = await this.encode(botId, path);
+      const data = await this.encode(botId, path, limit);
       return data === null ? null : { botId, data, path, v: entry.v };
     });
   }
@@ -627,7 +646,7 @@ export class Replica {
     const manifest = this.manifests.get(botId);
     if (manifest?.[deleted] || !newer(v, manifest?.[path]?.v)) return;
     if (path === deleted) {
-      await rm(this.file(botId), { force: true, recursive: true });
+      await this.disk.rm(this.file(botId), { force: true, recursive: true });
       this.manifests.set(botId, { [deleted]: { gone: true, v } });
       await this.saveManifest(botId);
       await this.options.onApplied(botId, path);
@@ -647,14 +666,14 @@ export class Replica {
     }
     // A file here too large to go is its only copy: it stays, and counts
     // as the version sent, which goes beside it, so neither is lost.
-    const here = await lstat(this.file(botId, path)).catch(absent);
-    if (here?.isFile() && here.size > largest) {
+    const here = await this.disk.lstat(this.file(botId, path)).catch(absent);
+    if (here?.isFile() && here.size > this.limit()) {
       if (data !== null) {
         let kept = beside(path, v[1]);
         for (let copy = 2; ; copy += 1) {
           const taken =
             this.has(botId, kept) ||
-            (await lstat(this.file(botId, kept)).catch(absent));
+            (await this.disk.lstat(this.file(botId, kept)).catch(absent));
           if (!taken) break;
           kept = beside(path, v[1], copy);
         }
@@ -679,9 +698,9 @@ export class Replica {
       data === null ||
       path.includes("/") ||
       !this.has(botId, path) ||
-      !(await lstat(this.file(botId, path)).catch(absent))?.isFile()
+      !(await this.disk.lstat(this.file(botId, path)).catch(absent))?.isFile()
         ? null
-        : ((await readOwn(this.file(botId, path)))?.toString() ?? null);
+        : ((await this.readOwn(this.file(botId, path)))?.toString() ?? null);
     const merged =
       older === null
         ? null
@@ -797,10 +816,14 @@ export class Replica {
     for (const { botId, path, v } of older)
       try {
         if (!path.includes("/") && short.has(botId)) continue;
-        const copy = await this.copy(botId, path);
+        const copy = await this.copy(botId, path, this.limit(hostId));
         // A file listed that is not there to go, unless it stays here for
         // its size, may come back as it was: it goes next pass.
-        if (copy ? !sameVersion(copy.v, v) : !(await this.stays(botId, path))) {
+        if (
+          copy
+            ? !sameVersion(copy.v, v)
+            : !(await this.stays(botId, path, hostId))
+        ) {
           short.add(botId);
           continue;
         }
@@ -857,6 +880,18 @@ export class Replica {
     }
   }
 
+  // Whether copies are on their way, or wait to be tried again, here or to a
+  // server online.
+  pending() {
+    return (
+      this.retrying !== null ||
+      this.handing.size > 0 ||
+      this.options
+        .servers()
+        .some((id) => this.behind.has(id) || this.uncaught.has(id))
+    );
+  }
+
   // Tries again what failed: handing each server a copy failed to reach
   // what it missed, and catching up with those it could not.
   retry() {
@@ -874,14 +909,14 @@ export class Replica {
       if (online.has(hostId)) await this.catchUp(hostId);
   }
 
-  // The files of the bots here too large to go to another server, their
-  // own as well as their libraries', which stay only here, by their paths
-  // on this computer.
-  async large() {
+  // The files of the bots here too large to go to a server, or to any
+  // without one, their own as well as their libraries', which stay only here,
+  // by their paths on this computer.
+  async large(hostId?: string) {
     const found: string[] = [];
     for (const botId of this.ids())
       for (const [path, info] of await this.walk(botId, [""]))
-        if (info.size > largest) found.push(this.file(botId, path));
+        if (info.size > this.limit(hostId)) found.push(this.file(botId, path));
     return found;
   }
 
@@ -895,6 +930,6 @@ export class Replica {
     this.behind.clear();
     this.missed.clear();
     this.uncaught.clear();
-    await rm(this.options.dir, { force: true, recursive: true });
+    await this.disk.rm(this.options.dir, { force: true, recursive: true });
   }
 }

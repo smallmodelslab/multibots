@@ -65,6 +65,8 @@ export const runtimeMethods = [
   "signIn",
   "signInMultidesktop",
   "signOut",
+  "turnOffCloud",
+  "turnOnCloud",
   "unlinkMultiwork",
 ] as const satisfies (keyof RuntimeMethods)[];
 

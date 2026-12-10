@@ -10,7 +10,8 @@ import { renderAvatar } from "./artwork";
 import { encodeAvatarGif } from "./gif";
 import { createAvatarController } from "./controller";
 import { Bots } from "../../runtime/bots";
-import { Replica } from "../../runtime/replica";
+import { localDisk } from "../../runtime/disk";
+import { largestFile, Replica } from "../../runtime/replica";
 
 describe("squircle engine", () => {
   test("all motions loop without a pose jump, including looking and blinking", () => {
@@ -112,6 +113,8 @@ test("a bot's chosen color and accessories survive saving and restarting", async
   const make = async () => {
     const replica = new Replica({
       dir,
+      disk: localDisk,
+      largest: () => largestFile,
       fetch: async () => null,
       hostId: "test-host",
       manifest: async () => ({}),
@@ -124,6 +127,14 @@ test("a bot's chosen color and accessories survive saving and restarting", async
     await replica.load();
     const made = new Bots({
       dir,
+      disk: localDisk,
+      largest: largestFile,
+      models: () => [],
+      reach: "",
+      shell: {} as never,
+      system: "test",
+      timeZone: () => "UTC",
+      timers: false,
       hostId: "test-host",
       hostName: "Test host",
       browser: {} as never,
@@ -133,7 +144,10 @@ test("a bot's chosen color and accessories survive saving and restarting", async
       own: {} as never,
       plugins: {} as never,
       replica,
-      servers: () => [{ id: "test-host", ready: true, running: 0 }],
+      awaited: () => null,
+      servers: () => [
+        { cloud: false, id: "test-host", pins: true, ready: true, running: 0 },
+      ],
       webhooks: { listen: () => {} } as never,
       multiwork: {} as never,
       ask: async () => null,

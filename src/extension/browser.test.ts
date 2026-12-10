@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { Browser } from "../runtime/browser";
 import { browserProtocol } from "../shared/browser";
-import { botTools } from "../runtime/tools";
+import { botTools, localShell } from "../runtime/tools";
 import { feedItems, members, serveFixtures } from "./fixtures";
 
 // A bot's browser tool against a real Chrome, with the built extension
@@ -170,6 +170,8 @@ const toolsOf = (bot: string) =>
   botTools({
     browser: { bot, name: `Bot ${bot}`, onUse: () => {}, send: browser.send },
     folder,
+    shell: localShell,
+    timeZone: "UTC",
     here: "this computer",
     messages: null,
     onCommand: () => {},

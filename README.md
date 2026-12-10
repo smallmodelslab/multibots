@@ -4,13 +4,15 @@ Bots that run on your own computers, on your ChatGPT subscription or models
 you host. An open alternative to Grok Bot: each bot has a conversation, routines that wake it on
 a schedule or when their webhook is called, a library of the files it keeps, and the computer it runs on.
 
-Nothing runs on the internet for it. Any of the user's computers running
+No service of ours runs the bots. Any of the user's computers running
 Multibots can be a server, which keeps a copy of every bot and runs them with
 its own ChatGPT sign-in or the models it connects; Settings turns server mode
 off on the rest, which then only show the bots, as the phone does. Computers
 find each other over Tailscale and talk directly, so a laptop chats with the
 bots its always-on desktops run, and they run their routines while it sleeps.
 Bots outlive any server: a run goes on from its last step on another one.
+Multibots Cloud, in private testing, is a server we host, for those who turn
+it on.
 
 ## Moving from OpenBots
 
@@ -121,6 +123,29 @@ detail:
   without a run, as what a shell left running writes. Turning server mode off hands every bot
   to the servers online first; the last server cannot be turned off, nor
   one whose bots keep files over 200 MiB until the user moves them out.
+- **Where a bot runs** is any server, or the one the user picks under Runs on
+  in its details (`runsOn`). One with a server picked is written and run there
+  while that is online, and waits while it isn't. Others prefer the user's
+  computers: Multibots Cloud writes them only while no computer is online, and
+  runs them only while none that is has a model.
+- **Multibots Cloud** ([`relay/src/cloud.ts`](relay/src/cloud.ts)) is a server
+  on the internet, one Cloudflare Durable Object for each user's, in the
+  relay's Worker. It runs the runtime's own `Bots`, `Replica` and tools, on
+  Claude with the user's Anthropic API key (`src/runtime/claude.ts`), its
+  disk the object's SQLite storage and its clock alarms, so nothing runs
+  while nothing happens and a run goes on from its last step after a
+  restart. A bot's shell there is a Linux sandbox at E2B, the user's own,
+  which starts for its first command, is kept paused between them, and has
+  the bot's folder brought up to date before each and taken back after
+  (`relay/src/shell.ts`). Files over 10 MB stay on the server or in the
+  sandbox that has them. It has no voice chats, Chrome, screen, iMessage,
+  plugins or Multiwork, and reaches the user's computers only as a server
+  does, not their shells. Settings turns it on with an invite and a key, and
+  every paired computer then keeps a WebSocket to it
+  (`src/runtime/cloudLink.ts`), signed as between computers; those that
+  can't reach each other over Tailscale talk through it. Turning it off
+  deletes all it keeps, once one computer has every bot. The phone reaches
+  it only through a computer.
 - **The agent** (`src/runtime/bots.ts`) runs in a server's runtime with the AI SDK
   on Codex's Responses endpoint (`src/runtime/codex.ts`), on GPT-6.1 Terra where
   the ChatGPT account offers it and else its best model (`src/runtime/chatgpt.ts`),
@@ -321,6 +346,13 @@ sending your data elsewhere (prompt injection). Give a bot only the apps you
 would let it act in, and make servers only of computers you would let it
 use.
 
+Multibots Cloud, when you turn it on, keeps a copy of every bot, with its
+conversation and files, and your pairing code, which lets it run commands on your
+computers as they can on each other. The Worker seals the code, your
+Anthropic key and the bots' webhook secrets with a key of its own; bots'
+conversations and files rest only on Cloudflare's encryption. Whoever controls that Worker
+can read your bots and run commands on your computers.
+
 Once you allow iMessage, every bot on that Mac can read all of your texts.
 What it reads goes to its model and stays in its context, which each of your
 servers keeps. The texts it writes wait for you to press Send, and the signed
@@ -373,8 +405,13 @@ another port, so more clients, servers or not, run beside the first on one
 computer. Each finds the first on this computer's tailnet address, and the
 rest through it.
 
-`MULTIBOTS_RELAY` points a client's webhooks at another relay, such as
-`wrangler dev`'s at `http://127.0.0.1:8787` (`bun run dev` in `relay/`).
+`MULTIBOTS_RELAY` points a client's webhooks and Multibots Cloud at another
+relay, such as `wrangler dev`'s at `http://127.0.0.1:8787` (`bun run dev` in
+`relay/`). For a cloud there, give `relay/.dev.vars` the Worker's secrets:
+`CLOUD_INVITES`, the invites it takes; `CLOUD_KEY`, 32 random bytes in hex that
+seal what it keeps; and `E2B_API_KEY` for shells. The address a cloud is
+reached at is the one it is asked at, so run `wrangler dev` with
+`--local-upstream` set to its own.
 
 `MULTIWORK_APP_URL` links to another Multiwork, such as a local one, in place
 of multiwork.app.

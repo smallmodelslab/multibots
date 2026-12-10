@@ -17,6 +17,7 @@ import {
   useAppState,
   useBotDetail,
 } from "../data";
+import { useFlag } from "../flags";
 import { Hint } from "../shell/Hint";
 import { CloseIcon, FileIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
@@ -47,7 +48,10 @@ type Tab = (typeof tabs)[number][0];
 const update = (
   bot: Bot,
   change: Partial<
-    Pick<Bot, "name" | "instructions" | "voice" | "hue" | "accessories">
+    Pick<
+      Bot,
+      "name" | "instructions" | "voice" | "hue" | "accessories" | "runsOn"
+    >
   >,
 ) => {
   patch<BotDetail | null>(botKey(bot.id), (current) =>
@@ -72,8 +76,8 @@ const useField = (saved: string, save: (value: string) => void) => {
   };
 };
 
-// One of the bot's voice settings, and what it can be.
-const VoiceSetting = ({
+// One of the bot's settings, and what it can be.
+const Choice = ({
   label,
   onChange,
   options,
@@ -81,7 +85,7 @@ const VoiceSetting = ({
 }: {
   label: string;
   onChange: (value: string) => void;
-  options: [value: string, name: string][];
+  options: [value: string, name: string, disabled?: boolean][];
   value: string;
 }) => (
   <div className="flex items-center justify-between gap-3">
@@ -96,8 +100,8 @@ const VoiceSetting = ({
         </SelectValue>
       </SelectTrigger>
       <SelectContent align="end">
-        {options.map(([each, name]) => (
-          <SelectItem key={each} value={each}>
+        {options.map(([each, name, disabled]) => (
+          <SelectItem disabled={disabled} key={each} value={each}>
             {name}
           </SelectItem>
         ))}
@@ -124,7 +128,7 @@ const VoiceSettingsSection = ({
   return (
     <Section title="Voice chat">
       {own ? (
-        <VoiceSetting
+        <Choice
           label="Voice"
           onChange={(value) =>
             set({ ownVoice: value === "default" ? null : value })
@@ -140,7 +144,7 @@ const VoiceSettingsSection = ({
           }
         />
       ) : (
-        <VoiceSetting
+        <Choice
           label="Voice"
           onChange={(value) => set({ voice: value })}
           options={voices.map((each) => [
@@ -150,13 +154,13 @@ const VoiceSettingsSection = ({
           value={voice.voice}
         />
       )}
-      <VoiceSetting
+      <Choice
         label="Speed"
         onChange={(value) => set({ speed: value as VoiceSettings["speed"] })}
         options={Object.entries(speeds)}
         value={voice.speed}
       />
-      <VoiceSetting
+      <Choice
         label="Language"
         onChange={(value) => set({ language: value === "auto" ? null : value })}
         options={[
@@ -164,6 +168,52 @@ const VoiceSettingsSection = ({
           ...languages.map((each): [string, string] => [each, each]),
         ]}
         value={voice.language ?? "auto"}
+      />
+    </Section>
+  );
+};
+
+// Where the bot runs: any of the user's servers, or the one they pick, where
+// it waits while that is offline.
+const RunsOnSection = ({ bot }: { bot: Bot }) => {
+  const state = useAppState();
+  const flag = useFlag("cloud");
+  if (!state || !(flag || state.cloud !== "off" || bot.runsOn)) return null;
+  const servers = state.hosts.filter(({ server }) => server);
+  const picked = bot.runsOn;
+  const away = picked && !servers.some(({ id }) => id === picked.id);
+  return (
+    <Section title="Server">
+      <Choice
+        label="Runs on"
+        onChange={(value) => {
+          const server = servers.find(({ id }) => id === value);
+          if (value === picked?.id) return;
+          update(bot, {
+            runsOn: server ? { id: server.id, name: server.name } : null,
+          });
+        }}
+        options={[
+          ["any", "Automatic"],
+          ...servers.map(({ id, name, self }): [string, string] => [
+            id,
+            self ? `${name} (this computer)` : name,
+          ]),
+          ...(away
+            ? [[picked.id, `${picked.name} (offline)`] as [string, string]]
+            : []),
+          // Not there to pick, though the user has it.
+          ...(state.cloud === "offline" && !picked
+            ? [
+                ["cloud", "Multibots Cloud (offline)", true] as [
+                  string,
+                  string,
+                  boolean,
+                ],
+              ]
+            : []),
+        ]}
+        value={picked?.id ?? "any"}
       />
     </Section>
   );
@@ -196,6 +246,7 @@ const DetailsTab = ({
           rows={4}
         />
       </Section>
+      <RunsOnSection bot={detail.bot} />
       <VoiceSettingsSection bot={bot} host={host} voice={detail.bot.voice} />
       {detail.routines.length ? (
         <Section title="Routines">

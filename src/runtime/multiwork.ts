@@ -11,7 +11,8 @@ import { jsonSchema, tool, type JSONSchema7, type ToolSet } from "ai";
 import type { Accessories, MultiworkState } from "@wrkrsh/multibots-runtime";
 import { logError } from "./log";
 import { readSealed, removeSealed, writeSealed } from "./seal";
-import { Webhooks, type SavedWebhook } from "./webhooks";
+import type { SavedWebhook } from "./webhook";
+import { Webhooks } from "./webhooks";
 
 // This computer's link to the user's Multiwork, whose bots are these
 // (multiwork/ARCHITECTURE.md, "Bots", is the protocol). Linked through
@@ -77,14 +78,6 @@ export type RosterSource = {
     text: string,
   ) => Promise<void>;
 };
-
-// A bot's hook for Multiwork's wakes, which sign with its secret.
-export const newHook = (): SavedWebhook => ({
-  listen: randomBytes(32).toString("base64url"),
-  registered: false,
-  secret: `whsec_${randomBytes(32).toString("base64")}`,
-  sender: "standard",
-});
 
 type Address = { name: string | null; email: string };
 type Mail = {

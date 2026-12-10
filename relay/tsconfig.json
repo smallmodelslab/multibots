@@ -1,7 +1,8 @@
 {
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
-    "lib": ["ES2024"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "noEmit": true,
@@ -11,7 +12,7 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "ES2024",
-    "types": ["@cloudflare/workers-types"],
+    "types": ["@cloudflare/workers-types", "node"],
     "verbatimModuleSyntax": true
   },
   "include": ["src"]

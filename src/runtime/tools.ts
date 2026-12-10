@@ -30,6 +30,32 @@ import type { Conversation, Imessage, Text } from "./imessage";
 // What a shell command's output keeps: its start and its end, each half
 // of this, however much it prints.
 const outputLimit = 16_000;
+export const clipped = () => {
+  const half = outputLimit / 2;
+  let head = "";
+  let tail = "";
+  let total = 0;
+  return {
+    add: (text: string) => {
+      total += text.length;
+      const room = half - head.length;
+      if (room > 0) {
+        head += text.slice(0, room);
+        text = text.slice(room);
+      }
+      tail = (tail + text).slice(-half);
+    },
+    // All it keeps, with why the command was stopped if it was.
+    end: (stopped: string | null) => {
+      const left = total - head.length - tail.length;
+      return (
+        (left > 0
+          ? `${head}\n… ${left} characters left out …\n${tail}`
+          : head + tail) + (stopped ? `\n(${stopped})` : "")
+      );
+    },
+  };
+};
 
 // The shell a bot's commands run in: the system's own, which models write
 // for, rather than whatever the user chose.
@@ -50,13 +76,14 @@ const shell = windows
 // asked first, then made to. It is done once its shell exits: what it left
 // running, as a server it started in the background, may hold its output
 // open, which is read a moment longer and then no more.
+type Ran = { exitCode: number | null; output: string };
 const runShell = (
   run: { file: string; args: string[] },
   cwd: string,
   timeoutSeconds: number,
   signal: AbortSignal | undefined,
 ) =>
-  new Promise<{ exitCode: number | null; output: string }>((done) => {
+  new Promise<Ran>((done) => {
     const child = spawn(run.file, run.args, {
       cwd,
       detached: !windows,
@@ -94,20 +121,10 @@ const runShell = (
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
 
-    const half = outputLimit / 2;
-    let head = "";
-    let tail = "";
-    let total = 0;
+    const output = clipped();
     let settled = false;
     const take = (text: string) => {
-      if (settled) return;
-      total += text.length;
-      const room = half - head.length;
-      if (room > 0) {
-        head += text.slice(0, room);
-        text = text.slice(room);
-      }
-      tail = (tail + text).slice(-half);
+      if (!settled) output.add(text);
     };
     // Each stream decoded on its own, so no character is split.
     child.stdout.setEncoding("utf8").on("data", take);
@@ -117,14 +134,7 @@ const runShell = (
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      const left = total - head.length - tail.length;
-      done({
-        exitCode,
-        output:
-          (left > 0
-            ? `${head}\n… ${left} characters left out …\n${tail}`
-            : head + tail) + (stopped ? `\n(${stopped})` : ""),
-      });
+      done({ exitCode, output: output.end(stopped) });
     };
     child.on("error", (error) => {
       take(`\n${error.message}`);
@@ -137,6 +147,33 @@ const runShell = (
       setTimeout(end, 250);
     });
   });
+
+// Runs the bots' commands: what the shell is, and one command in it from the
+// bot's folder, on this server or another of the user's computers.
+export type Shell = {
+  name: string;
+  run: (
+    command: string,
+    options: {
+      computer?: string;
+      folder: string;
+      timeoutSeconds: number;
+      signal?: AbortSignal;
+    },
+  ) => Promise<Ran>;
+};
+export const localShell: Shell = {
+  name: shell.name,
+  run: (command, { computer, folder, signal, timeoutSeconds }) =>
+    runShell(
+      computer
+        ? remoteShell(computer, command)
+        : { args: [...shell.args, command], file: shell.path },
+      folder,
+      timeoutSeconds,
+      signal,
+    ),
+};
 
 const days = z
   .array(
@@ -535,12 +572,17 @@ export const botTools = ({
   routines,
   routinesPaused,
   screen,
+  shell,
+  timeZone,
   whiteboard,
 }: {
   // This server's Chrome, for the bot (by id, and its name for the user),
   // when it is connected.
   browser: BotBrowser | null;
   folder: string;
+  shell: Shell;
+  // The user's, which a new routine's times are in.
+  timeZone: string;
   // This server's name, and the user's other computers', which Multidesktop
   // reaches.
   here: string;
@@ -589,14 +631,12 @@ export const botTools = ({
         { abortSignal },
       ) => {
         onCommand(computer ? `${computer}: ${command}` : command);
-        return runShell(
-          computer
-            ? remoteShell(computer, command)
-            : { args: [...shell.args, command], file: shell.path },
+        return shell.run(command, {
+          computer,
           folder,
+          signal: abortSignal,
           timeoutSeconds,
-          abortSignal,
-        );
+        });
       },
     }),
     ...((screen || others.length > 0) && {
@@ -681,7 +721,7 @@ ${usageText}`,
           schedule,
           replaced && "timeZone" in replaced.schedule
             ? replaced.schedule.timeZone
-            : Intl.DateTimeFormat().resolvedOptions().timeZone,
+            : timeZone,
         );
         const now = Date.now();
         const routine: Routine = {

@@ -15,12 +15,15 @@ import {
   codeLength,
   defaultPort,
   formatCode,
+  isCloud,
   normalizeCode,
   proofOf,
   readEvents,
   signRequest,
+  silentMs,
   skewMs,
   Unpaired,
+  type HostEvent,
   type HostInfo as Info,
 } from "../shared/peer";
 import {
@@ -32,7 +35,9 @@ import {
   type Host,
 } from "@wrkrsh/multibots-runtime";
 import type { Copy, Manifests } from "./replica";
-import { readSealed, writeSealed } from "./seal";
+import { linkCloud } from "./cloudLink";
+import { relay } from "./relay";
+import { readSealed, removeSealed, writeSealed } from "./seal";
 
 // Multibots on the user's other computers, found and reached over their
 // tailnet: nothing on the internet between them. Each client listens on its
@@ -44,6 +49,10 @@ import { readSealed, writeSealed } from "./seal";
 // asks the servers about the bots, and hears what changes on their events
 // streams; the servers send each other their copies of the bots
 // (src/runtime/replica.ts), and what a bot one of them writes is doing.
+//
+// The user's Multibots Cloud, once they turn it on, is one more server, over
+// the internet, with the same code; and through it computers reach each other
+// where the tailnet doesn't.
 
 type Status = {
   BackendState: string;
@@ -103,13 +112,26 @@ const readBody = (request: IncomingMessage, limit: number) =>
     request.on("error", fail);
   });
 
-type Peer = { info: Info; address: string; stop: AbortController };
-
-// Each events stream beats every 25 seconds.
-const silentMs = 60_000;
+type Peer = {
+  info: Info;
+  // Where it is asked: its own address, or at the cloud that reaches it.
+  address: string;
+  at: string;
+  stop: AbortController;
+};
 
 export class Peers {
   private readonly peers = new Map<string, Peer>();
+  // The user's computers the cloud reaches, asked through it while this one
+  // doesn't reach them itself.
+  private readonly through = new Map<string, Peer>();
+  // The user's Multibots Cloud.
+  private cloud: {
+    address: string;
+    link: ReturnType<typeof linkCloud> | null;
+    // Its host's id, while it is online.
+    id: string | null;
+  } | null = null;
   private readonly subscribers = new Set<ServerResponse>();
   private readonly connecting = new Set<string>();
   // The user's computers whose Multibots holds another code, by address.
@@ -124,19 +146,14 @@ export class Peers {
 
   constructor(
     private readonly options: {
-      // Where the pairing code is kept, sealed.
+      // Where the pairing code is kept, sealed, and the cloud's address.
       file: string;
+      cloudFile: string;
       port: number;
       self: () => Info;
-      // A command from a window elsewhere, or handed on by another server
-      // to be handled here.
-      handle: (command: Command, handedOn: boolean) => Promise<unknown>;
-      // What another server asks of this one's copies of the bots.
-      replica: {
-        manifest: () => Manifests;
-        copy: (botId: string, path: string) => Promise<Copy | null>;
-        apply: (copy: Copy) => Promise<void>;
-      };
+      // What another of the user's computers asks, or their cloud
+      // (src/runtime/route.ts).
+      answer: (path: string, body: unknown) => Promise<unknown>;
       onHosts: () => void;
       onChange: (change: Change, from: string, status?: BotStatus) => void;
       // What the bots this server writes are doing, those doing anything.
@@ -149,6 +166,132 @@ export class Peers {
     const saved = await readSealed<{ code: string }>(this.options.file);
     if (saved) this.code = saved.code;
     else await this.pair(null);
+    const cloud = await readSealed<{ address: string }>(this.options.cloudFile);
+    if (cloud) this.cloud = { address: cloud.address, id: null, link: null };
+  }
+
+  cloudState(): RuntimeState["cloud"] {
+    return !this.cloud ? "off" : this.cloud.id ? "online" : "offline";
+  }
+
+  cloudAddress() {
+    return this.cloud?.address;
+  }
+
+  // Turns the user's cloud on, or gives the one they have another key; every
+  // computer that holds the pairing code reaches it then.
+  async turnOnCloud(invite: string, key: string, timeZone: string) {
+    const answer = await fetch(`${relay}/cloud`, {
+      body: JSON.stringify({ code: this.code, invite, key, timeZone }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+      signal: AbortSignal.timeout(60_000),
+    }).catch(() => null);
+    const said = (await answer?.json().catch(() => null)) as {
+      address?: string;
+      error?: string;
+    } | null;
+    if (!said?.address)
+      throw new Error(said?.error ?? "Multibots Cloud can't be reached.");
+    await this.setCloud(said.address);
+  }
+
+  // Settles once another server has every bot, and the cloud keeps nothing.
+  async turnOffCloud() {
+    if (!this.cloud) return;
+    const { address } = this.cloud;
+    try {
+      await askAt(address, this.code, "/off", {});
+    } catch (error) {
+      // Turned off from another computer meanwhile.
+      if (this.cloud?.address === address) throw error;
+    }
+    await this.forgetCloud(address);
+  }
+
+  private async setCloud(address: string) {
+    if (this.cloud?.address === address) return;
+    this.cloud?.link?.stop();
+    this.cloud = { address, id: null, link: null };
+    await writeSealed(this.options.cloudFile, { address });
+    this.follow();
+    this.options.onHosts();
+  }
+
+  private async forgetCloud(address: string) {
+    if (this.cloud?.address !== address) return;
+    this.cloud.link?.stop();
+    this.unlinked();
+    this.cloud = null;
+    await removeSealed(this.options.cloudFile);
+    this.options.onHosts();
+  }
+
+  // Reaches the cloud, until it is turned off or the code changes.
+  private follow() {
+    const { cloud, code } = this;
+    if (!cloud || !this.timer) return;
+    const { address } = cloud;
+    cloud.link?.stop();
+    const current = () => this.cloud === cloud && this.code === code;
+    cloud.link = linkCloud(address, code, {
+      answer: (path, body) => this.options.answer(path, body),
+      onEvent: (event, from) => {
+        if (!current()) return;
+        if (!("host" in event)) {
+          // One this computer reaches itself says so itself.
+          if (!this.peers.has(from) || from === cloud.id)
+            this.heard(from, event);
+          return;
+        }
+        const known = from === cloud.id ? this.peers : this.through;
+        const peer = known.get(from);
+        if (peer) peer.info = event.host;
+        else if (from !== cloud.id)
+          known.set(from, {
+            address,
+            at: `/to/${from}`,
+            info: event.host,
+            stop: new AbortController(),
+          });
+        this.options.onHosts();
+        if (!peer) this.options.onChange({ botId: null }, from);
+      },
+      onGone: (hostId) => {
+        this.through.get(hostId)?.stop.abort();
+        if (this.through.delete(hostId)) this.options.onHosts();
+      },
+      onOff: () => void this.forgetCloud(address),
+      onOffline: () => {
+        if (!current()) return;
+        this.unlinked();
+        this.options.onHosts();
+      },
+      onOnline: (info) => {
+        if (!current()) return;
+        cloud.id = info.id;
+        this.peers.set(info.id, {
+          address,
+          at: "",
+          info,
+          stop: new AbortController(),
+        });
+        this.options.onHosts();
+        this.options.onChange({ botId: null }, info.id);
+      },
+      self: this.options.self,
+      statuses: this.options.statuses,
+    });
+  }
+
+  // The cloud is out of reach, and what is reached through it with it.
+  private unlinked() {
+    for (const peer of this.through.values()) peer.stop.abort();
+    this.through.clear();
+    if (!this.cloud?.id) return;
+    this.peers.get(this.cloud.id)?.stop.abort();
+    this.peers.delete(this.cloud.id);
+    this.cloud.id = null;
   }
 
   pairing(): RuntimeState["pairing"] {
@@ -166,41 +309,61 @@ export class Peers {
       typed === null ? codeFrom(randomBytes(codeLength)) : normalizeCode(typed);
     if (code.length !== codeLength)
       throw new Error("A pairing code has 20 letters and digits.");
+    // The cloud takes the new code too, unless another computer gave it one
+    // already; one that can't be told would be out of reach for good.
+    if (this.cloud && code !== this.code)
+      await askAt(this.cloud.address, this.code, "/code", { code }).catch(
+        (error: unknown) => {
+          if (error instanceof Unpaired) return;
+          throw new Error(
+            "Multibots Cloud can't be reached to take the new code. Try again once it is online, or turn it off.",
+          );
+        },
+      );
     await writeSealed(this.options.file, { code });
     this.code = code;
     for (const peer of this.peers.values()) peer.stop.abort();
+    this.unlinked();
     this.peers.clear();
     for (const response of this.subscribers) response.end();
     this.subscribers.clear();
     this.unpaired.clear();
     this.options.onHosts();
+    this.follow();
     if (this.timer) void this.discover();
   }
 
   // Settles once the computers online are first found.
   async start() {
     this.timer = setInterval(() => void this.discover(), 30_000);
+    this.follow();
     await this.discover();
   }
 
   close() {
     if (this.timer) clearInterval(this.timer);
+    this.cloud?.link?.stop();
     for (const peer of this.peers.values()) peer.stop.abort();
     for (const response of this.subscribers) response.end();
     this.server?.close();
   }
 
   hosts(): Host[] {
-    return [...this.peers.values()].map(({ info }) => ({
+    return this.reached().map(({ info }) => ({
       ...info,
       online: true,
       self: false,
     }));
   }
 
+  // The others online, each as it is asked.
+  private reached() {
+    return [...new Map([...this.through, ...this.peers]).values()];
+  }
+
   // The other servers online.
   servers() {
-    return [...this.peers.values()]
+    return this.reached()
       .filter(({ info }) => info.server)
       .map(({ info }) => info);
   }
@@ -237,9 +400,9 @@ export class Peers {
         this.unpaired.delete(address);
     await Promise.all([
       ...candidates.map((peer) => this.connect(peer.address, peer.name)),
-      ...[...this.peers.values()].map(({ address }) =>
-        this.reachThrough(address),
-      ),
+      ...[...this.peers.values()]
+        .filter(({ address }) => !isCloud(address))
+        .map(({ address }) => this.reachThrough(address)),
     ]);
   }
 
@@ -339,7 +502,9 @@ export class Peers {
         // The user's other computers this one reaches, for a phone, or
         // another client on this computer, that knows only this one.
         json(200, {
-          result: [...this.peers.values()].map((peer) => peer.address),
+          result: [...this.peers.values()]
+            .map((peer) => peer.address)
+            .filter((each) => !isCloud(each)),
         });
       } else if (
         request.method === "POST" &&
@@ -350,36 +515,14 @@ export class Peers {
         void this.connect(`${from}:${Number(port)}`);
         json(200, null);
       } else if (
-        request.method === "POST" &&
-        (request.url === "/openbots/call" || request.url === "/openbots/here")
-      ) {
-        const command = JSON.parse(body) as Command;
-        json(200, {
-          result: await this.options.handle(
-            command,
-            request.url === "/openbots/here",
-          ),
-        });
-      } else if (
-        request.method === "GET" &&
+        request.method === "POST" ||
         request.url === "/openbots/manifest"
       ) {
-        json(200, { result: this.options.replica.manifest() });
-      } else if (
-        request.method === "POST" &&
-        request.url === "/openbots/copy"
-      ) {
-        const { botId, path } = JSON.parse(body) as {
-          botId: string;
-          path: string;
-        };
-        json(200, { result: await this.options.replica.copy(botId, path) });
-      } else if (
-        request.method === "POST" &&
-        request.url === "/openbots/replicate"
-      ) {
-        await this.options.replica.apply(JSON.parse(body) as Copy);
-        json(200, { result: null });
+        const result = await this.options.answer(
+          (request.url ?? "").replace(/^\/openbots/, ""),
+          body ? JSON.parse(body) : undefined,
+        );
+        json(200, { result: result ?? null });
       } else {
         response.writeHead(404).end();
       }
@@ -418,15 +561,16 @@ export class Peers {
         stop.abort();
         return;
       }
-      const peer = { address, info, stop };
+      const peer = { address, at: "", info, stop };
       this.peers.set(info.id, peer);
+      this.adopt(info);
       this.options.onHosts();
       // What changed while it was away is read anew.
       this.options.onChange({ botId: null }, info.id);
       void ask(address, code, "/hello", {
         body: JSON.stringify({ port: this.options.port }),
       }).catch(() => {});
-      void this.follow(info.id, peer, events.body);
+      void this.listenTo(info.id, peer, events.body);
       await this.reachThrough(address);
     } catch (error) {
       stop.abort();
@@ -441,7 +585,7 @@ export class Peers {
   }
 
   // A peer's events, until it goes away or the code changes.
-  private async follow(
+  private async listenTo(
     hostId: string,
     peer: Peer,
     body: ReadableStream<Uint8Array>,
@@ -454,17 +598,9 @@ export class Peers {
       (event) => {
         if ("host" in event) {
           peer.info = event.host;
+          this.adopt(event.host);
           this.options.onHosts();
-        } else {
-          this.options.onChange(
-            {
-              botId: event.botId,
-              ...(event.whiteboard && { whiteboard: true }),
-            },
-            hostId,
-            event.status,
-          );
-        }
+        } else this.heard(hostId, event);
       },
       () => {
         clearTimeout(silence);
@@ -480,7 +616,22 @@ export class Peers {
     this.options.onHosts();
   }
 
-  private send(event: unknown) {
+  // A bot changed on another computer.
+  private heard(from: string, event: Exclude<HostEvent, { host: Info }>) {
+    this.options.onChange(
+      { botId: event.botId, ...(event.whiteboard && { whiteboard: true }) },
+      from,
+      event.status,
+    );
+  }
+
+  // The user's cloud, turned on from another computer.
+  private adopt({ cloudAddress }: Info) {
+    if (cloudAddress && !this.cloud) void this.setCloud(cloudAddress);
+  }
+
+  private send(event: HostEvent) {
+    this.cloud?.link?.send(event);
     for (const response of this.subscribers)
       response.write(`data: ${JSON.stringify(event)}\n\n`);
   }
@@ -500,9 +651,19 @@ export class Peers {
   }
 
   private peer(hostId: string) {
-    const peer = this.peers.get(hostId);
+    const peer = this.peers.get(hostId) ?? this.through.get(hostId);
     if (!peer) throw new Error("That computer is offline.");
     return peer;
+  }
+
+  private ask<T>(
+    hostId: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ) {
+    const { address, at } = this.peer(hostId);
+    return askAt<T>(address, this.code, `${at}${path}`, body, signal);
   }
 
   // A request to a server ends once it has taken this long, or the server
@@ -516,18 +677,17 @@ export class Peers {
 
   // Asks a server, which hands it to the one writing the bot.
   call(hostId: string, command: Command) {
-    return askAt(this.peer(hostId).address, this.code, "/call", command);
+    return this.ask(hostId, "/call", command);
   }
 
   // Hands a command to the server writing its bot, to be handled there.
   handOn(hostId: string, command: Command) {
-    return askAt(this.peer(hostId).address, this.code, "/here", command);
+    return this.ask(hostId, "/here", command);
   }
 
   manifest(hostId: string) {
-    return askAt<Manifests>(
-      this.peer(hostId).address,
-      this.code,
+    return this.ask<Manifests>(
+      hostId,
       "/manifest",
       undefined,
       this.deadline(hostId, 60_000),
@@ -535,9 +695,8 @@ export class Peers {
   }
 
   copy(hostId: string, botId: string, path: string) {
-    return askAt<Copy | null>(
-      this.peer(hostId).address,
-      this.code,
+    return this.ask<Copy | null>(
+      hostId,
       "/copy",
       { botId, path },
       this.deadline(hostId, 300_000),
@@ -545,9 +704,8 @@ export class Peers {
   }
 
   async replicate(hostId: string, copy: Copy, signal: AbortSignal) {
-    await askAt(
-      this.peer(hostId).address,
-      this.code,
+    await this.ask(
+      hostId,
       "/replicate",
       copy,
       AbortSignal.any([signal, this.deadline(hostId, 300_000)]),

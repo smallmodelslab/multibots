@@ -1,12 +1,5 @@
 import { Plus } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import {
   defaultContextWindow,
@@ -34,6 +27,7 @@ import {
   SelectValue,
 } from "../ui/select";
 import { Spinner } from "../ui/spinner";
+import { SettingField } from "./SettingField";
 
 // The models the user hosts behind an OpenAI-style API, for chat or a
 // voice chat's transcription or speech. Adding one opens its use, address,
@@ -83,23 +77,6 @@ const useServedModels = (address: string, key: string) => {
   }, [address, asked, key]);
   return listed.asked === asked ? listed.models : [];
 };
-
-const Field = ({
-  children,
-  id,
-  label,
-}: {
-  children: ReactNode;
-  id: string;
-  label: string;
-}) => (
-  <div className="setting-row">
-    <label className="setting-label" htmlFor={id}>
-      {label}
-    </label>
-    <div className="setting-detail">{children}</div>
-  </div>
-);
 
 const ConnectForm = ({ onClose }: { onClose: () => void }) => {
   const ids = {
@@ -168,7 +145,7 @@ const ConnectForm = ({ onClose }: { onClose: () => void }) => {
       }}
       onSubmit={submit}
     >
-      <Field id={ids.use} label="Use for">
+      <SettingField id={ids.use} label="Use for">
         <Select
           disabled={busy}
           onValueChange={(next) => next && setKind(next)}
@@ -187,8 +164,8 @@ const ConnectForm = ({ onClose }: { onClose: () => void }) => {
             ))}
           </SelectContent>
         </Select>
-      </Field>
-      <Field id={ids.address} label="Address">
+      </SettingField>
+      <SettingField id={ids.address} label="Address">
         <Input
           autoFocus
           disabled={busy}
@@ -201,8 +178,8 @@ const ConnectForm = ({ onClose }: { onClose: () => void }) => {
           spellCheck={false}
           value={address}
         />
-      </Field>
-      <Field id={ids.model} label="Model">
+      </SettingField>
+      <SettingField id={ids.model} label="Model">
         <Autocomplete
           items={models}
           onValueChange={(next) => {
@@ -226,8 +203,8 @@ const ConnectForm = ({ onClose }: { onClose: () => void }) => {
             )}
           </AutocompleteContent>
         </Autocomplete>
-      </Field>
-      <Field id={ids.key} label="Key">
+      </SettingField>
+      <SettingField id={ids.key} label="Key">
         <Input
           autoComplete="off"
           disabled={busy}
@@ -240,9 +217,9 @@ const ConnectForm = ({ onClose }: { onClose: () => void }) => {
           type="password"
           value={key}
         />
-      </Field>
+      </SettingField>
       {kind === "bots" ? (
-        <Field id={ids.window} label="Context window">
+        <SettingField id={ids.window} label="Context window">
           <Input
             autoComplete="off"
             disabled={busy}
@@ -260,7 +237,7 @@ const ConnectForm = ({ onClose }: { onClose: () => void }) => {
             spellCheck={false}
             value={contextWindow}
           />
-        </Field>
+        </SettingField>
       ) : null}
       {problem ? (
         <p className="m-0 pb-2 text-destructive" id={problemId} role="alert">

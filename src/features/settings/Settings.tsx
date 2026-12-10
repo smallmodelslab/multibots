@@ -1,8 +1,10 @@
 import type { AppState } from "../../shared/bridge";
+import { useFlag } from "../flags";
 import { AnalyticsSetting } from "./AnalyticsSetting";
 import { ChannelSetting } from "./ChannelSetting";
 import { ChatgptSetting } from "./ChatgptSetting";
 import { ChromeSetting } from "./ChromeSetting";
+import { CloudSetting } from "./CloudSetting";
 import { FlagSettings } from "./FlagSettings";
 import { ModelOrders } from "./ModelOrder";
 import { ImessageSetting } from "./ImessageSetting";
@@ -21,7 +23,7 @@ const tailscaleNotes = {
 
 // The user's computers running Multibots, found over Tailscale and reached
 // with the pairing code they share, the servers among them; and, last,
-// whether this computer is a server, which then shows what its bots and
+// whether this computer is a server, and the user's Multibots Cloud; a server shows what its bots and
 // voice chats run on: its ChatGPT sign-in and the models the user hosts,
 // either or both, and the order each capability tries them in; and the
 // Multidesktop through which its bots use its screen and the user's other
@@ -31,6 +33,7 @@ const tailscaleNotes = {
 // tells us how Multibots is used.
 export const Settings = ({ state }: { state: AppState }) => {
   const self = state.hosts[0]!;
+  const cloud = useFlag("cloud") || state.cloud !== "off";
   return (
     <div className="pane settings-pane">
       <div className="settings-scroll">
@@ -60,6 +63,14 @@ export const Settings = ({ state }: { state: AppState }) => {
           <SettingsSection title="Server">
             <ServerSetting server={self.server} />
           </SettingsSection>
+          {cloud ? (
+            <SettingsSection
+              note="Runs your bots while your computers sleep. It keeps a copy of every bot and your pairing code."
+              title="Cloud"
+            >
+              <CloudSetting cloud={state.cloud} />
+            </SettingsSection>
+          ) : null}
           {self.server ? (
             <>
               <SettingsSection title="ChatGPT">

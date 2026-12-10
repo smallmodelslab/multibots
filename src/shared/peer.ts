@@ -36,6 +36,12 @@ export const normalizeCode = (typed: string) =>
 
 export const formatCode = (code: string) => code.match(/.{1,5}/g)?.join("-");
 
+// Multibots Cloud's address names its cloud in a path, and is reached over
+// HTTPS; one on this computer, as while it is worked on, over HTTP.
+export const isCloud = (address: string) => address.includes("/");
+export const urlOf = (address: string) =>
+  `${isCloud(address) && !/^(localhost|127\.0\.0\.1):/.test(address) ? "https" : "http"}://${address}`;
+
 const mac = (code: string, text: string) =>
   bytesToHex(hmac(sha256, utf8ToBytes(code), utf8ToBytes(text)));
 
@@ -114,7 +120,7 @@ export const ask = async <A extends Answer = Response>(
   });
   const send =
     options.fetch ?? (fetch as unknown as NonNullable<typeof options.fetch>);
-  const answer = await send(`http://${address}/openbots${path}`, {
+  const answer = await send(`${urlOf(address)}/openbots${path}`, {
     body: options.body,
     headers: {
       "content-type": "application/json",
@@ -130,8 +136,13 @@ export const ask = async <A extends Answer = Response>(
   return answer;
 };
 
-// What a computer says of itself.
-export type HostInfo = Omit<Host, "self" | "online">;
+// What a computer says of itself, with the largest file it takes when that is
+// not every computer's, and the address of the user's Multibots Cloud, which
+// their other computers then reach too.
+export type HostInfo = Omit<Host, "self" | "online"> & {
+  largest?: number;
+  cloudAddress?: string;
+};
 
 // What a computer's events stream says: a bot changed, or only its
 // whiteboard, or which there are, with what the server writing it is doing
@@ -180,3 +191,28 @@ export const askAt = async <T = unknown>(
   if (read.error !== undefined) throw new Error(read.error);
   return read.result as T;
 };
+
+// Multibots Cloud can't reach a computer, so each keeps a WebSocket open to it
+// ("/link", signed as any request is). The cloud sends down it its events,
+// those of the user's other computers it reaches (`from`), and one of those
+// having gone; and asks the computer what it would ask at a path. The computer
+// sends its own events and its answers, and asks the cloud over HTTPS, as it
+// does another computer; another computer it reaches only through the cloud,
+// at "/to/<host id>" there.
+export type FromCloud =
+  | { event: HostEvent; from: string }
+  | { gone: string }
+  | { ask: number; path: string; body?: unknown };
+export type ToCloud =
+  | { event: HostEvent }
+  | { answer: number; result?: unknown; error?: string };
+
+// What a computer sends to say it is there, which the cloud answers without
+// waking.
+export const beat = { ask: "ping", answer: "pong" } as const;
+export const beatMs = 25_000;
+// Silence this long means the other end went away without closing, as when its
+// computer slept.
+export const silentMs = 60_000;
+// What the cloud answers with once it was turned off.
+export const goneStatus = 410;

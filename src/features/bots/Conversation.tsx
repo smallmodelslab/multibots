@@ -206,10 +206,12 @@ const Bubble = ({
 const VoiceControls = ({
   bot,
   chat,
+  cloud,
   voice,
 }: {
   bot: Bot;
   chat: VoiceChat | null;
+  cloud: boolean;
   // What its computer's voice chats run on, when its bots can answer.
   voice: NonNullable<Host["voice"]>["kind"] | null;
 }) =>
@@ -237,7 +239,13 @@ const VoiceControls = ({
       </Hint>
     </>
   ) : (
-    <Hint label="Start voice chat">
+    <Hint
+      label={
+        cloud
+          ? "Voice chats run on your computers: pick one under Runs on in its details"
+          : "Start voice chat"
+      }
+    >
       <button
         aria-label="Start voice chat"
         className="icon-button"
@@ -443,13 +451,17 @@ export const Conversation = ({
     stamp: message.at - (messages[index - 1]?.at ?? 0) > stretchGapMs,
   }));
   // Another server with a model runs what the bot is sent, though not in
-  // a voice chat, which stays with its server.
-  const hosts = useAppState()?.hosts ?? [];
+  // a voice chat, which stays with its server, nor for a bot the user keeps
+  // on one.
+  const state = useAppState();
   const offline =
     host &&
     !host.model &&
     (bot.call ||
-      !hosts.some((each) => each.online && each.server && each.model));
+      bot.runsOn?.id === host.id ||
+      // Without one, it waits for Multibots Cloud, which says so.
+      (state?.cloud !== "offline" &&
+        !state?.hosts.some((each) => each.server && each.model)));
 
   return (
     <section
@@ -605,6 +617,7 @@ export const Conversation = ({
           <VoiceControls
             bot={bot}
             chat={chat}
+            cloud={host?.cloud ?? false}
             voice={(host?.model && host.voice?.kind) || null}
           />
         }

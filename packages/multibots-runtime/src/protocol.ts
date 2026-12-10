@@ -9,7 +9,7 @@ import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 // The protocol this package speaks. A runtime answers GUIs of any protocol
 // from its `minimum` to its own; a GUI of a newer one has the runtime
 // update, and one of an older one than the runtime's `minimum` is too old.
-export const protocol = 5;
+export const protocol = 6;
 
 // When a routine wakes its bot: a time, once or every week on chosen days,
 // or every so many minutes within hours of chosen days; or whenever its
@@ -78,9 +78,10 @@ export type GrokRecipe = {
 // has no screen for them.
 export type Screen = "ready" | "blocked" | null;
 
-// A Multibots client: this computer, or another of the user's on their
-// tailnet. A server keeps a copy of every bot and runs them; a computer with
-// server mode off only shows them, as the phone does.
+// A Multibots client: this computer, another of the user's on their tailnet,
+// or Multibots Cloud, a server of theirs that Multibots hosts. A server keeps
+// a copy of every bot and runs them; a computer with server mode off only
+// shows them, as the phone does.
 export type Host = {
   id: string;
   name: string;
@@ -101,7 +102,18 @@ export type Host = {
   screen: Screen;
   // The protocol its runtime speaks; left out by one of before 5.
   protocol?: number;
+  // It is Multibots Cloud.
+  cloud?: boolean;
 };
+
+// The server a bot runs on when the user picked one, by its host's id and its
+// name, shown while it is offline.
+export type RunsOn = { id: string; name: string };
+
+// Whether a server knows which server the user has a bot run on: one that
+// doesn't runs it anywhere.
+export const knowsRunsOn = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
+  spoken >= 6;
 
 // What a bot is doing, as the server writing it says: what it works on
 // while it runs, and the voice chat it is in, by its call's id.
@@ -205,6 +217,9 @@ export type Bot = {
   createdAt: number;
   // Pinned to the top of every client's sidebar, and when.
   pinnedAt: number | null;
+  // The server it runs on, waiting while that is offline; null, or left out,
+  // for any.
+  runsOn?: RunsOn | null;
   voice: VoiceSettings;
   // The voice chat it is in, by its call's id.
   call: string | null;
@@ -281,6 +296,7 @@ export type Commands = {
       accessories?: Accessories;
       instructions?: string;
       pinned?: boolean;
+      runsOn?: RunsOn | null;
       voice?: VoiceSettings;
     };
     result: null;
@@ -520,6 +536,9 @@ export type RuntimeState = {
   ownModels: OwnModelsState;
   plugins: PluginsState;
   pairing: PairingState;
+  // Multibots Cloud, turned on for the user's computers: `online` while this
+  // one reaches it.
+  cloud: "off" | "offline" | "online";
   tailscale: "running" | "stopped" | "missing";
   multidesktop: MultidesktopState;
   chrome: ChromeState;
@@ -553,6 +572,12 @@ export type Runtime = {
   signOut: () => void;
   // Takes another computer's pairing code, or makes a new one (null).
   pair: (code: string | null) => void;
+  // Turns Multibots Cloud on for the user's computers, with an invite and the
+  // Anthropic API key its bots run on; or with the invite it has, gives it
+  // another key.
+  turnOnCloud: (invite: string, key: string) => void;
+  // Turns it off for all of them, once one of them has every bot.
+  turnOffCloud: () => void;
   // The models a server serves, with the context window it says each has,
   // for the model and context window fields to suggest.
   servedModels: (

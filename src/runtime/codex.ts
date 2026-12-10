@@ -3,10 +3,13 @@ import {
   wrapLanguageModel,
   type JSONSchema7,
   type LanguageModelMiddleware,
+  type ModelMessage,
   type ToolSet,
 } from "ai";
 
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
+
+import { streamed } from "./streamed";
 
 // The user's ChatGPT subscription as a bot's model: Codex's sign-in
 // (OpenAI's device-code flow) and its Responses endpoint, which takes the
@@ -208,13 +211,6 @@ export const listModels = async (
     }));
 };
 
-type Generated = Awaited<
-  ReturnType<NonNullable<LanguageModelMiddleware["wrapGenerate"]>>
->;
-type Streamed = Parameters<
-  NonNullable<LanguageModelMiddleware["wrapGenerate"]>
->[0]["doStream"];
-
 // Codex's errors arrive in its stream as { type: "error", error } or a
 // failed response, which the provider passes on only as raw chunks.
 const codexError = (raw: unknown) => {
@@ -247,10 +243,6 @@ const runnable = (schema: unknown): unknown =>
             .map(([key, value]) => [key, runnable(value)]),
         )
       : schema;
-
-// An answer that sends nothing for this long has stalled, as Codex judges
-// its own streams, and fails, so the next model in the user's order is tried.
-const idleMs = 300_000;
 
 // Codex only streams ("Stream must be set to true"): a call for one whole
 // answer streams it and puts it together. Its raw chunks are read for its
@@ -304,118 +296,13 @@ const codexStream: LanguageModelMiddleware = {
       ),
     };
   },
-  // The request is called off once nothing has come for idleMs, from when
-  // it is sent: the provider waits for the answer's first event before it
-  // hands the stream over.
-  wrapGenerate: async ({ model, params }) => {
-    const quiet = new AbortController();
-    const stalled = new Error(
-      `ChatGPT sent nothing for ${idleMs / 60_000} minutes.`,
-    );
-    let idle: NodeJS.Timeout | undefined;
-    const heard = () => {
-      clearTimeout(idle);
-      idle = setTimeout(() => quiet.abort(stalled), idleMs);
-    };
-    heard();
-    try {
-      return await answer(
-        await model.doStream({
-          ...params,
-          abortSignal: params.abortSignal
-            ? AbortSignal.any([params.abortSignal, quiet.signal])
-            : quiet.signal,
-        }),
-        heard,
-      );
-    } catch (error) {
-      throw quiet.signal.aborted && !params.abortSignal?.aborted
-        ? stalled
-        : error;
-    } finally {
-      clearTimeout(idle);
-    }
-  },
-};
-
-// One whole answer, put together from Codex's stream, `heard` told of each
-// part as it comes.
-const answer = async (
-  { stream, request, response }: Awaited<ReturnType<Streamed>>,
-  heard: () => void,
-): Promise<Generated> => {
-  const content: Generated["content"] = [];
-  const open = new Map<string, { providerMetadata?: unknown; text: string }>();
-  const reader = stream.getReader();
-  let warnings: Generated["warnings"] = [];
-  let result: Pick<
-    Generated,
-    "finishReason" | "providerMetadata" | "usage"
-  > | null = null;
-  for (;;) {
-    const { done, value: part } = await reader.read();
-    heard();
-    if (done) break;
-    switch (part.type) {
-      case "text-start":
-      case "reasoning-start": {
-        const started = {
-          providerMetadata: part.providerMetadata,
-          text: "",
-          type: part.type === "text-start" ? "text" : "reasoning",
-        } as const;
-        content.push(started);
-        open.set(`${started.type}:${part.id}`, started);
-        break;
-      }
-      case "text-delta":
-      case "reasoning-delta": {
-        const kind = part.type === "text-delta" ? "text" : "reasoning";
-        const target = open.get(`${kind}:${part.id}`);
-        if (target) target.text += part.delta;
-        break;
-      }
-      case "text-end":
-      case "reasoning-end": {
-        const kind = part.type === "text-end" ? "text" : "reasoning";
-        const target = open.get(`${kind}:${part.id}`);
-        // The end carries what the provider needs back (the encrypted
-        // reasoning).
-        if (target && part.providerMetadata)
-          target.providerMetadata = part.providerMetadata;
-        open.delete(`${kind}:${part.id}`);
-        break;
-      }
-      case "tool-call":
-      case "tool-result":
-      case "tool-approval-request":
-      case "file":
-      case "reasoning-file":
-      case "source":
-      case "custom":
-        content.push(part);
-        break;
-      case "stream-start":
-        warnings = part.warnings;
-        break;
-      case "finish":
-        result = {
-          finishReason: part.finishReason,
-          providerMetadata: part.providerMetadata,
-          usage: part.usage,
-        };
-        break;
-      case "raw": {
-        const error = codexError(part.rawValue);
-        if (error) throw error;
-        break;
-      }
-      case "error":
-        throw part.error;
-    }
-  }
-  if (!result) throw new Error("ChatGPT ended its answer early.");
-  return { ...result, content, request, response, warnings };
+  wrapGenerate: ({ model, params }) =>
+    streamed(
+      "ChatGPT",
+      (abortSignal) => model.doStream({ ...params, abortSignal }),
+      params.abortSignal,
+      codexError,
+    ),
 };
 
 // A bot's model: what the bot is told it runs on, how many tokens it
@@ -426,6 +313,9 @@ export type CallableModel = {
   model: ReturnType<typeof wrapLanguageModel>;
   providerOptions: ProviderOptions;
   tools: ToolSet;
+  // What of its messages is kept between runs, for whatever model reads them
+  // next; all of it without one.
+  keep?: (messages: ModelMessage[]) => ModelMessage[];
 };
 
 // A model of the account's, for a bot: one prompt cache per bot.

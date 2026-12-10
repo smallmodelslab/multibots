@@ -1,0 +1,175 @@
+import {
+  knowsDrafts,
+  knowsRunsOn,
+  type Command,
+} from "@wrkrsh/multibots-runtime";
+import type { HostInfo } from "../shared/peer";
+import type { Bots } from "./bots";
+import type { Computer } from "./computer";
+import type { Imessage } from "./imessage";
+import type { Copy, Manifests, Replica } from "./replica";
+
+// What a server answers to a command handed to it for a bot it no longer
+// writes, or as it stops: the server that handed it asks again.
+export const moved = "That bot just moved to another server. Try again.";
+
+// What a window asks that changes no bot.
+export const reads = new Set<Command["type"]>([
+  "bot.get",
+  "file.read",
+  "voice.hear",
+  "voice.listen",
+  "whiteboard.file",
+  "whiteboard.get",
+  "whiteboard.image",
+]);
+
+const tooOld = (server: HostInfo) =>
+  new Error(`Update Multibots on ${server.name} first.`);
+
+// What a window asks, here or elsewhere: a screen is its computer's own, and
+// so is sending from its Messages; a bot's command goes to the server writing
+// the bot, and anything else to a server, this one when it is one. The user's
+// computers go before their Multibots Cloud.
+export const router =
+  (options: {
+    hostId: string;
+    // This server's bots while it serves.
+    bots: () => Bots | null;
+    replica: Replica;
+    peers: {
+      servers: () => HostInfo[];
+      call: (hostId: string, command: Command) => Promise<unknown>;
+      handOn: (hostId: string, command: Command) => Promise<unknown>;
+    };
+    computer: () => Pick<Computer, "stopView" | "view"> | null;
+    imessage: () => Pick<Imessage, "send"> | null;
+  }) =>
+  async (command: Command, handedOn = false): Promise<unknown> => {
+    const { hostId, peers, replica } = options;
+    // A server of before drafts, or of before which server a bot runs on,
+    // would take what the user decides of either, and do nothing.
+    const takes = (server: HostInfo) =>
+      command.type !== "draft.decide" || knowsDrafts(server);
+    const old =
+      command.type === "bot.update" && command.runsOn
+        ? peers.servers().find((server) => !knowsRunsOn(server))
+        : undefined;
+    if (old) throw tooOld(old);
+
+    if (command.type === "screen.view" || command.type === "screen.close") {
+      if (command.hostId !== hostId) return peers.call(command.hostId, command);
+      const computer = options.computer();
+      if (!computer) throw new Error("This computer's screen isn't shown.");
+      if (command.type === "screen.view") return computer.view(command.sdp);
+      computer.stopView(command.session);
+      return null;
+    }
+    // A draft is sent by the Mac it was written on, once its copy of the
+    // conversation says the user sent it.
+    if (command.type === "draft.send") {
+      const { botId, hostId: mac, messageId } = command;
+      if (mac !== hostId) return peers.call(mac, command);
+      await replica.settled(botId);
+      const bots = options.bots();
+      const imessage = options.imessage();
+      if (!bots || !imessage) throw new Error("This computer isn't a server.");
+      return imessage.send(messageId, bots.approved(botId, messageId));
+    }
+    const here = options.bots();
+    if (!here) {
+      if (handedOn) throw new Error(moved);
+      const online = peers
+        .servers()
+        .sort((a, b) => Number(a.cloud ?? false) - Number(b.cloud ?? false));
+      if (!online.length)
+        throw new Error("None of your Multibots servers is online.");
+      const server = online.find(takes);
+      if (!server) throw tooOld(online[0]!);
+      return peers.call(server.id, command);
+    }
+    if (!("botId" in command)) return here.handle(command);
+    const { botId } = command;
+    const read = reads.has(command.type);
+    // Once what the bot's last writer sent here is taken in: handled here
+    // when this server writes the bot, else to go to the one that does. A
+    // command handed here is handled here, or refused when this server no
+    // longer writes the bot, except what only reads.
+    const act = async (): Promise<{ result: unknown } | { to: string }> => {
+      await replica.settled(botId);
+      const writer = here.writer(botId);
+      if (writer !== hostId && !(handedOn && read)) {
+        if (handedOn) throw new Error(moved);
+        return { to: writer };
+      }
+      return { result: await here.handle(command) };
+    };
+    // What changes the bot waits its turn here, and goes on to another
+    // server only once its turn ends, so no two servers wait on each other.
+    for (let tries = 1; ; tries += 1) {
+      const done = read ? await act() : await here.exclusive(botId, act);
+      if ("result" in done) return done.result;
+      const writer = peers.servers().find(({ id }) => id === done.to);
+      if (writer && !takes(writer)) throw tooOld(writer);
+      if (writer?.largest && command.type === "bot.send") {
+        const bytes = command.uploads.reduce(
+          (sum, { data }) => sum + data.length * 0.75,
+          0,
+        );
+        if (bytes > writer.largest)
+          throw new Error(
+            `${writer.name} takes at most ${writer.largest / (1024 * 1024)} MB of files with a message.`,
+          );
+      }
+      try {
+        return await peers.handOn(done.to, command);
+      } catch (error) {
+        if (
+          tries === 5 ||
+          !(error instanceof Error) ||
+          !error.message.includes(moved)
+        )
+          throw error;
+        await new Promise((wait) => setTimeout(wait, 200 * tries));
+      }
+    }
+  };
+
+// What another server asks of this one at a path: a command from a window
+// elsewhere, or handed on by another server to be handled here; or its copies
+// of the bots.
+export const answerer =
+  (options: {
+    handle: (command: Command, handedOn: boolean) => Promise<unknown>;
+    replica: {
+      manifest: () => Manifests;
+      copy: (
+        botId: string,
+        path: string,
+        largest?: number,
+      ) => Promise<Copy | null>;
+      apply: (copy: Copy) => Promise<void>;
+    };
+  }) =>
+  async (path: string, body: unknown): Promise<unknown> => {
+    const { handle, replica } = options;
+    switch (path) {
+      case "/call":
+      case "/here":
+        return handle(body as Command, path === "/here");
+      case "/manifest":
+        return replica.manifest();
+      case "/copy": {
+        const { botId, largest, path } = body as {
+          botId: string;
+          path: string;
+          largest?: number;
+        };
+        return replica.copy(botId, path, largest);
+      }
+      case "/replicate":
+        return replica.apply(body as Copy);
+      default:
+        throw new Error(`Multibots has no ${path}.`);
+    }
+  };

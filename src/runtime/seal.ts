@@ -1,14 +1,11 @@
 import { execFile } from "node:child_process";
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-} from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { dataFolder } from "@wrkrsh/multibots-runtime/connect";
+
+import { magic, openWith, sealWith } from "./sealed";
 
 // What must stay on this computer, such as a sign-in or a server's key, is
 // sealed with a key the system keychain keeps: the login keychain on macOS,
@@ -18,11 +15,9 @@ import { dataFolder } from "@wrkrsh/multibots-runtime/connect";
 // its sign-in; one whose keyring is locked or failing is refused instead,
 // and nothing sealed with a key is ever written again without it.
 
-// A sealed file: these bytes, a nonce, the tag and the text, sealed with
-// AES-256-GCM. A file that starts with `{` is unsealed JSON; any other was
-// sealed by the Multibots app before the runtime, with Electron's
-// safeStorage, which only that app opens (`handedOver`).
-const magic = Buffer.from("MBS1");
+// A file that starts with `{` is unsealed JSON; any other that isn't sealed
+// as ./sealed.ts does was sealed by the Multibots app before the runtime, with
+// Electron's safeStorage, which only that app opens (`handedOver`).
 
 // A program's output, or why it failed: its exit code, what it said, and
 // whether it is missing.
@@ -251,12 +246,7 @@ const sealingKey = () =>
 
 const seal = async (file: string, text: string) => {
   const key = await sealingKey();
-  if (key) {
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, nonce);
-    const body = Buffer.concat([cipher.update(text), cipher.final()]);
-    return Buffer.concat([magic, nonce, cipher.getAuthTag(), body]);
-  }
+  if (key) return sealWith(key, text);
   const saved = await readFile(file).catch(() => null);
   if (saved?.subarray(0, magic.length).equals(magic))
     throw new Error(`${file} was sealed with a keyring, so it stays sealed.`);
@@ -277,19 +267,7 @@ export const unseal = async <T>(saved: Buffer) => {
     );
   const key = await sealingKey();
   if (!key) throw new Error("This computer's keychain is gone.");
-  const at = magic.length;
-  const decipher = createDecipheriv(
-    "aes-256-gcm",
-    key,
-    saved.subarray(at, at + 12),
-  );
-  decipher.setAuthTag(saved.subarray(at + 12, at + 28));
-  return JSON.parse(
-    Buffer.concat([
-      decipher.update(saved.subarray(at + 28)),
-      decipher.final(),
-    ]).toString(),
-  ) as T;
+  return JSON.parse(openWith(key, saved)) as T;
 };
 
 export const readSealed = async <T>(file: string): Promise<T | null> => {

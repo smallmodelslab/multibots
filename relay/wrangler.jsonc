@@ -1,15 +1,28 @@
 // hooks.wrkrsh.com, where webhook routines' requests wait for their
-// computers (src/index.ts).
+// computers (src/index.ts), and Multibots Cloud (src/cloud.ts). Secrets:
+// CLOUD_INVITES, CLOUD_KEY and E2B_API_KEY (src/env.ts).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "openbots-relay",
   "account_id": "c02dd35017671c5683abf687a5dd3c33",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
+  // The runtime's code is written for Node.
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "ANTHROPIC_URL": "https://api.anthropic.com/v1" },
   "durable_objects": {
-    "bindings": [{ "name": "HOOKS", "class_name": "Hook" }],
+    "bindings": [
+      { "name": "HOOKS", "class_name": "Hook" },
+      { "name": "CLOUDS", "class_name": "Cloud" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hook"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Hook"] },
+    { "tag": "v2", "new_sqlite_classes": ["Cloud"] },
+  ],
+  // Hashing and packing a bot's files takes more than the usual 30 seconds
+  // when a computer first hands over every bot.
+  "limits": { "cpu_ms": 300000 },
   "ratelimits": [
     {
       "name": "COMPUTERS",
