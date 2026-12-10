@@ -21,8 +21,9 @@ import {
 
 // The runtime's release for this computer's platform, as the release
 // workflow makes it: `build` compiles `multibots` with Bun into
-// dist-runtime/release, with the Chrome extension beside it, for the
-// workflow to sign; `pack` archives that folder as the release's
+// dist-runtime/release, with the Chrome extension beside it, and on a Mac
+// the app its bots read and send texts through, for the workflow to sign;
+// `pack` archives that folder as the release's
 // `multibots-runtime-<version>-<target>.tar.gz` beside its checksum.
 // MULTIBOTS_VERSION stamps the version (0.0.0 without),
 // MULTIBOTS_RUNTIME_OUT puts both in another folder, and
@@ -48,6 +49,27 @@ const bunTarget = {
 if (!bunTarget)
   throw new Error(`Multibots' runtime has no release for ${target}.`);
 
+// Multibots Messages (src/messages-app), signed only for this computer until
+// the workflow signs it.
+const messagesApp = async () => {
+  const source = join(root, "src/messages-app");
+  const app = join(release, "Multibots Messages.app");
+  const contents = join(app, "Contents");
+  const plist = join(contents, "Info.plist");
+  await mkdir(join(contents, "MacOS"), { recursive: true });
+  await mkdir(join(contents, "Resources"));
+  await cp(join(source, "Info.plist"), plist);
+  await cp(
+    join(root, "build/icon.icns"),
+    join(contents, "Resources/icon.icns"),
+  );
+  for (const key of ["CFBundleShortVersionString", "CFBundleVersion"])
+    await $`plutil -replace ${key} -string ${version.split("-")[0]!} ${plist}`;
+  const arch = target.startsWith("aarch64") ? "arm64" : "x86_64";
+  await $`xcrun swiftc -O -swift-version 5 -target ${arch}-apple-macos12.0 -o ${join(contents, "MacOS/Multibots Messages")} ${join(source, "main.swift")}`;
+  await $`codesign --force --options runtime --entitlements ${join(source, "entitlements.plist")} --sign - ${app}`;
+};
+
 const build = async () => {
   await rm(out, { force: true, recursive: true });
   await mkdir(release, { recursive: true });
@@ -60,6 +82,7 @@ const build = async () => {
   await cp(join(root, "out/extension"), join(release, "extension"), {
     recursive: true,
   });
+  if (target.endsWith("apple-darwin")) await messagesApp();
   // An Intel build runs on Apple silicon only through Rosetta.
   if (
     target !== hostTarget &&

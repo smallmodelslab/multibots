@@ -44,6 +44,7 @@ export type RuntimeMethods = Omit<
   | "localPath"
 >;
 export const runtimeMethods = [
+  "allowImessage",
   "allowScreen",
   "cancelConnectModel",
   "connectModel",

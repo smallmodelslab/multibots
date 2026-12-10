@@ -11,10 +11,13 @@ import "./bots.css";
 export const BotAvatar = ({
   bot,
   size = 18,
+  waiting = false,
   working = false,
 }: {
   bot: Identity;
   size?: number;
+  // Something it asked of the user waits for them.
+  waiting?: boolean;
   working?: boolean;
 }) => {
   const dot = Math.min(11, Math.max(6, Math.round(size * 0.28)));
@@ -31,10 +34,11 @@ export const BotAvatar = ({
         controller={avatarOf(bot)}
         size="100%"
       />
-      {working ? (
+      {waiting || working ? (
         <AvatarBadge
           className={cn(
-            "-right-px -bottom-px animate-pulse bg-[var(--green)] ring-[1.5px] ring-[var(--surface,var(--background-0))]",
+            "-right-px -bottom-px ring-[1.5px] ring-[var(--surface,var(--background-0))]",
+            waiting ? "bg-[var(--amber)]" : "animate-pulse bg-[var(--green)]",
           )}
           style={{ height: dot, width: dot }}
         />

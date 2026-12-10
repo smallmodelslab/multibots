@@ -99,6 +99,14 @@ const remove = async (bot: Bot) => {
   );
 };
 
+const waitingText = ({ drafts }: Bot) =>
+  drafts === 1
+    ? "A text waits for you to send it"
+    : `${drafts} texts wait for you to send them`;
+// What the mark on its avatar says, for who can't see it.
+const Waiting = ({ bot }: { bot: Bot }) =>
+  bot.drafts ? <span className="sr-only">{waitingText(bot)}.</span> : null;
+
 // When a bot last did something, which orders the list, newest first.
 const activity = (bot: Bot) => bot.last?.at ?? bot.createdAt;
 
@@ -143,7 +151,11 @@ export const Sidebar = ({
 
   useEffect(() => {
     for (const bot of bots ?? [])
-      settle(bot, bot.working ? "working" : "resting", bot.working);
+      settle(
+        bot,
+        bot.working ? "working" : bot.drafts ? "asking" : "resting",
+        bot.working,
+      );
   }, [bots]);
 
   const query = search?.trim().toLowerCase() ?? "";
@@ -174,6 +186,7 @@ export const Sidebar = ({
           <HoverCardLine kind="text">{bot.instructions}</HoverCardLine>
         ) : null}
         {bot.working ? <HoverCardLine>{bot.working}</HoverCardLine> : null}
+        {bot.drafts ? <HoverCardLine>{waitingText(bot)}</HoverCardLine> : null}
         {host && !host.self ? (
           <HoverCardLine>On {host.name}</HoverCardLine>
         ) : null}
@@ -249,8 +262,10 @@ export const Sidebar = ({
                   <BotAvatar
                     bot={bot}
                     size={56}
+                    waiting={Boolean(bot.drafts)}
                     working={Boolean(bot.working)}
                   />
+                  <Waiting bot={bot} />
                   <span className="sidebar-pin-name">
                     {unread(bot) && !isActive(bot) ? (
                       <span aria-label="Unread" className="chat-row-unread" />
@@ -291,11 +306,15 @@ export const Sidebar = ({
                   <ChatRow
                     active={isActive(bot)}
                     avatar={
-                      <BotAvatar
-                        bot={bot}
-                        size={avatarSize}
-                        working={Boolean(bot.working)}
-                      />
+                      <>
+                        <BotAvatar
+                          bot={bot}
+                          size={avatarSize}
+                          waiting={Boolean(bot.drafts)}
+                          working={Boolean(bot.working)}
+                        />
+                        <Waiting bot={bot} />
+                      </>
                     }
                     card={card(bot)}
                     cards={cards}

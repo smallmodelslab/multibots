@@ -14,7 +14,9 @@ export const previewOf = (text: string) =>
 export const botPreview = (bot: Bot) =>
   previewOf(
     bot.last
-      ? bot.last.text ||
+      ? (bot.last.draft &&
+          `iMessage to ${bot.last.draft.to}: ${bot.last.draft.text}`) ||
+          bot.last.text ||
           bot.last.forwarded?.text ||
           (bot.last.attachments ?? []).map((file) => file.name).join(", ")
       : bot.instructions,

@@ -171,6 +171,7 @@ const toolsOf = (bot: string) =>
     browser: { bot, name: `Bot ${bot}`, onUse: () => {}, send: browser.send },
     folder,
     here: "this computer",
+    messages: null,
     onCommand: () => {},
     onRecap: async () => {},
     onRoutines: async () => {},

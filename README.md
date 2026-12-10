@@ -63,7 +63,10 @@ detail:
    on your other computers (until it is allowed, they cannot connect);
    the microphone, when you start a voice chat; and, for bots to see and use
    the screen, Screen Recording and Accessibility for Multidesktop Bridge,
-   which Settings installs and the Computer tab asks for.
+   which Settings installs and the Computer tab asks for. For bots to read
+   and write your iMessages, Allow under Messages in Settings opens Full Disk
+   Access, where you turn on Multibots Messages; macOS then asks whether it may
+   use Messages.
 
 ## How it works
 
@@ -205,6 +208,24 @@ detail:
   computers watches the server's screen live there, over WebRTC, its offer
   handed to the desktop by that server's Multibots. A bot on this computer
   uses the screen the user sees, so nothing streams.
+- **iMessage** (`src/runtime/imessage.ts`) lets bots on a Mac search and read
+  the user's texts and write ones for them to send, once the user allows it
+  under Messages in Settings. A text a bot writes is a draft in its
+  conversation, with the text, who it goes to and Send and Don't send; the run
+  ends without waiting for it, the bot's avatar shows a mark until it is
+  decided, and the bot's next run is told what came of it. Nothing leaves
+  before Send. The draft names the Mac that wrote it, and only that Mac sends
+  it, whichever server writes the bot by then; it keeps each text it sends in
+  `imessage.json`, claimed first, so pressed twice, or stopped in the middle,
+  one goes once. One it cannot tell went says so, for the user to look in
+  Messages. A Mac that was away for 10 minutes after Send no longer sends it.
+  What macOS asks for, Full Disk Access to read Messages and leave to use
+  Messages to send, goes to an app of its own in the runtime's release,
+  Multibots Messages ([`src/messages-app`](src/messages-app/main.swift)), and
+  not to the runtime, whose bots' shells would have it too. The runtime copies
+  it beside its releases, where an update renews it in place so its entry in
+  System Settings stays. Only a bot running on that Mac has the tools, and only
+  what it asks for is read.
 - **ChatGPT** (`src/runtime/chatgpt.ts`) signs in with Codex's device code. The
   tokens stay on this computer, sealed with a key the runtime keeps in the
   system keychain (Windows' DPAPI), or on Linux without a keyring in a file
@@ -298,6 +319,16 @@ sending your data elsewhere (prompt injection). Give a bot only the apps you
 would let it act in, and make servers only of computers you would let it
 use.
 
+Once you allow iMessage, every bot on that Mac can read all of your texts.
+What it reads goes to its model and stays in its context, which each of your
+servers keeps. The texts it writes wait for you to press Send, and the signed
+Multibots Messages app answers only the signed runtime, so a bot's shell can't
+read or send by running it. That stops a bot's mistakes, not one
+steered into working around it: a bot acts as you, so it could
+press Send itself through the screen or the runtime's local socket. To stop
+bots reading and sending, turn Multibots Messages off in System Settings,
+Privacy & Security, under Full Disk Access and Automation.
+
 Your bots answer only your computers and phone that hold your pairing code;
 other users of a computer, and other devices on your tailnet, cannot reach
 them, and the data folder is yours alone to read. Anything that runs as you
@@ -349,6 +380,11 @@ of multiwork.app.
 `MULTIBOTS_MULTIDESKTOP` points at a Multidesktop build of one's own, such as
 a `cargo build` directory after `./bundle-macos.sh` on macOS, which Multibots
 then runs in place of the installed one or the service.
+
+`MULTIBOTS_MESSAGES` names a program that answers in place of Multibots
+Messages: one request as JSON on its input, one line of JSON on its output.
+Develop against a stub that reads a database you made; the real app reads your
+own texts and sends real ones.
 
 On macOS the app needs Local Network access to reach other clients; until it
 is allowed, requests to and from it hang.

@@ -129,6 +129,7 @@ test("a bot's chosen color and accessories survive saving and restarting", async
       browser: {} as never,
       chatgpt: {} as never,
       computer: {} as never,
+      imessage: {} as never,
       own: {} as never,
       plugins: {} as never,
       replica,

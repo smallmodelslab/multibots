@@ -9,7 +9,7 @@ import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 // The protocol this package speaks. A runtime answers GUIs of any protocol
 // from its `minimum` to its own; a GUI of a newer one has the runtime
 // update, and one of an older one than the runtime's `minimum` is too old.
-export const protocol = 4;
+export const protocol = 5;
 
 // When a routine wakes its bot: a time, once or every week on chosen days,
 // or every so many minutes within hours of chosen days; or whenever its
@@ -128,7 +128,44 @@ export type Message = {
   reactions?: string[];
   // The user changed what it says since sending it.
   edited?: boolean;
+  // A text the bot wrote for the user to send, shown as a card with Send and
+  // Don't send (`draft.decide`). `text` says the same in plain words, for a
+  // GUI that doesn't know it.
+  draft?: Draft;
 };
+
+// A text to send from the user's Messages, which leaves only once they press
+// Send. It is `waiting` for them, then `notSent`, or `sending` until the Mac
+// that sends it says how it went: `sent`; `failed`, not sent, for `error`,
+// which they may send again; or `unsure`, as when that Mac stopped while
+// sending it, which is never sent again.
+export type Draft = {
+  kind: "imessage";
+  // Who it goes to, as the user's Contacts name them, else their number or
+  // address; a group by its name, or everyone in it.
+  to: string;
+  // Their number or email address; null for a group.
+  address: string | null;
+  // The conversation it goes to, by its id in Messages; null for someone the
+  // user has none with yet.
+  chat: string | null;
+  text: string;
+  // The Mac that sends it, by its host's id.
+  hostId: string;
+  state: "waiting" | "notSent" | "sending" | DraftOutcome["state"];
+  // When it came to this state.
+  at: number;
+  error?: string;
+};
+export type DraftOutcome = {
+  state: "sent" | "failed" | "unsure";
+  at: number;
+  error?: string;
+};
+
+// Whether the user has yet to send a draft or not.
+export const undecided = (draft: Draft | undefined) =>
+  draft?.state === "waiting" || draft?.state === "failed";
 
 export type Quote = { messageId: string; role: Message["role"]; text: string };
 export type Forwarded = { author: string; text: string };
@@ -167,6 +204,9 @@ export type Bot = {
   // What it is doing while it runs.
   working: string | null;
   last: Message | null;
+  // How many of its drafts wait for the user to send them or not; left out
+  // by a server of before them.
+  drafts?: number;
 };
 
 export type Routine = {
@@ -263,6 +303,19 @@ export type Commands = {
   "message.delete": {
     args: { botId: string; messageId: string };
     result: null;
+  };
+  // The user sends a message's draft, or doesn't. It settles once that is
+  // kept; how the sending went shows in the draft.
+  "draft.decide": {
+    args: { botId: string; messageId: string; send: boolean };
+    result: null;
+  };
+  // The server writing a bot asks the Mac of a draft the user sent to send
+  // it: it does so once however often it is asked, only a draft its own copy
+  // of the conversation has as `sending`.
+  "draft.send": {
+    args: { hostId: string; botId: string; messageId: string };
+    result: DraftOutcome;
   };
   // A voice chat: on ChatGPT, the bot's host places the call for the
   // window's WebRTC offer and answers with the call's. On the user's own
@@ -388,6 +441,18 @@ export type MultidesktopState = {
   signingIn: boolean;
 };
 
+// Whether this computer's bots read the user's Messages and write texts for
+// them to send: it can't be had here (`none`), as on a computer that isn't a
+// Mac or isn't a server; the user hasn't allowed it (`off`); macOS has yet to
+// be told to let Multibots Messages read them (`needsDisk`, its Full Disk
+// Access) or send from Messages (`needsMessages`); or they do (`ready`).
+export type ImessageState =
+  | "none"
+  | "off"
+  | "needsDisk"
+  | "needsMessages"
+  | "ready";
+
 // This computer's Chrome, in which its bots use tabs of their own through
 // the Multibots extension: whether it was set up, and whether the extension
 // is connected.
@@ -451,6 +516,7 @@ export type RuntimeState = {
   tailscale: "running" | "stopped" | "missing";
   multidesktop: MultidesktopState;
   chrome: ChromeState;
+  imessage: ImessageState;
   multiwork: MultiworkState;
   // Why the runtime hasn't started, while it waits; null once it has. The
   // Multibots app from before the runtime still holds what it sealed
@@ -514,6 +580,9 @@ export type Runtime = {
   // Asks the system to let bots see and use this computer's screen.
   allowScreen: () => void;
   installMultidesktop: () => void;
+  // Lets bots read the user's Messages and write texts for them to send, or
+  // shows what macOS still needs told: opens the setting, or has it ask.
+  allowImessage: () => void;
   // Sets this computer's Chrome up for the extension: the folder Chrome
   // loads it from, for the GUI to show.
   setUpChrome: () => string;

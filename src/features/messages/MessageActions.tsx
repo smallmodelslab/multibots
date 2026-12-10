@@ -39,7 +39,7 @@ import "./messages.css";
 const report = (error: unknown) => toastError(messageOf(error));
 
 export const textOf = (message: Message) =>
-  message.text || message.forwarded?.text || "";
+  message.draft?.text || message.text || message.forwarded?.text || "";
 
 // Adds or takes back the user's reaction, shown at once.
 const react = (bot: Bot, messageId: string, emoji: string) => {

@@ -52,6 +52,7 @@ import {
 } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { BotAvatar } from "./BotAvatar";
+import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
 import {
@@ -152,6 +153,8 @@ const Bubble = ({
         <ForwardedBlock forwarded={message.forwarded} />
       ) : null}
     </div>
+  ) : message.draft ? (
+    <DraftCard bot={bot} draft={message.draft} message={message} />
   ) : (
     <div
       className={cn(

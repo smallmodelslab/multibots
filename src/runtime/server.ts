@@ -57,6 +57,7 @@ import { Chatgpt } from "./chatgpt";
 import { Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localGrokBots } from "./grokBot";
+import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
 import { logError } from "./log";
 import { OwnModels } from "./ownModels";
@@ -85,6 +86,11 @@ const extensionFolder = (again: string[]) =>
   again.length > 1
     ? resolve(here, "../../out/extension")
     : join(dirname(process.execPath), "extension");
+// The folder with the app that reads and sends the user's texts, likewise.
+const messagesFolder = (again: string[]) =>
+  again.length > 1
+    ? resolve(here, "../../dist-runtime/release")
+    : dirname(process.execPath);
 
 const appData = () =>
   process.platform === "darwin"
@@ -362,6 +368,7 @@ export const serve = async (again: string[]) => {
       version: null,
     },
     chrome: { connected: false, setUp: false },
+    imessage: "none",
     multiwork: { error: null, linked: null, linking: null, unlinking: false },
     waiting: { appOpen: open, held: heldNow() },
     analytics: false,
@@ -630,9 +637,10 @@ export const serve = async (again: string[]) => {
     again,
     () => void pushState(),
   );
-  // A server's: its screen, and its copies of the bots, which it runs once
+  // A server's: its screen, the user's Messages on it, and its copies of the bots, which it runs once
   // it has caught up with the other servers and serves.
   let computer: Computer | null = null;
+  let imessage: Imessage | null = null;
   let bots: Bots | null = null;
   let serving = false;
   const self = (): HostInfo => {
@@ -704,7 +712,8 @@ export const serve = async (again: string[]) => {
     );
     return done;
   };
-  // What a window asks, here or elsewhere: a screen is its computer's own;
+  // What a window asks, here or elsewhere: a screen is its computer's own,
+  // and so is sending from its Messages;
   // a bot's command goes to the server writing the bot, and anything else
   // to a server, this one when it is one.
   const routeNow = async (
@@ -717,6 +726,15 @@ export const serve = async (again: string[]) => {
       if (command.type === "screen.view") return computer.view(command.sdp);
       computer.stopView(command.session);
       return null;
+    }
+    // A draft is sent by the Mac it was written on, once its copy of the
+    // conversation says the user sent it.
+    if (command.type === "draft.send") {
+      const { botId, hostId: mac, messageId } = command;
+      if (mac !== hostId) return peers.call(mac, command);
+      await replica.settled(botId);
+      if (!bots || !imessage) throw new Error("This computer isn't a server.");
+      return imessage.send(messageId, bots.approved(botId, messageId));
     }
     const here = serving ? bots : null;
     if (!here) {
@@ -848,11 +866,17 @@ export const serve = async (again: string[]) => {
   // what it writes. The first server makes a bot to start with, pinned.
   const startServer = async (resumed = false) => {
     computer = new Computer(home, name, hostChanged, openUrl);
+    imessage = new Imessage(
+      home,
+      messagesFolder(again),
+      () => void pushState(),
+    );
     await replica.load();
     const made = new Bots({
       browser,
       chatgpt,
       computer,
+      imessage,
       dir: botsDir,
       hostId,
       hostName: name,
@@ -902,6 +926,7 @@ export const serve = async (again: string[]) => {
       await rm(legacy, { force: true });
     }
     await computer.start();
+    await imessage.start();
     // Not when it serves again after turning server mode off was refused.
     if (!resumed && !replica.ids().length) {
       const first = (await made.handle({
@@ -943,6 +968,8 @@ export const serve = async (again: string[]) => {
     serving = false;
     computer?.close();
     computer = null;
+    imessage?.close();
+    imessage = null;
     hostChanged();
     // What the bots' shells left running wrote since the last scan goes
     // too: handed, then looked for again, until a look finds nothing new,
@@ -1029,6 +1056,7 @@ export const serve = async (again: string[]) => {
       version: null,
     },
     chrome: browser.state(),
+    imessage: imessage?.state() ?? "none",
     multiwork: multiwork.state(),
     waiting: null,
     pairing: peers.pairing(),
@@ -1101,6 +1129,8 @@ export const serve = async (again: string[]) => {
       tracked("allow-screen", () => computer?.allow()) as never,
     installMultidesktop: () =>
       tracked("install-multidesktop", () => computer?.install()) as never,
+    allowImessage: () =>
+      tracked("allow-imessage", () => imessage?.allow()) as never,
     setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()) as never,
     signInMultidesktop: () =>
       tracked("sign-in-multidesktop", () => computer?.signIn()) as never,
@@ -1145,6 +1175,7 @@ export const serve = async (again: string[]) => {
     multiwork.close();
     const settled = bots?.close();
     computer?.close();
+    imessage?.close();
     void browser.close();
     await Promise.race([settled, delay(10_000)]);
     replica.holdCopies();

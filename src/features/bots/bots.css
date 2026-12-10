@@ -503,3 +503,37 @@
 .voice-hang-up {
   color: var(--red);
 }
+
+/* A text the bot wrote for the user to send: who it is to, over what it
+   says, and the two answers until they give one. */
+.draft-card {
+  min-width: 220px;
+}
+
+.draft-to {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.draft-text {
+  white-space: pre-wrap;
+}
+
+.draft-card.is-not-sent .draft-text {
+  color: var(--text-muted);
+}
+
+.draft-error {
+  color: var(--red);
+  font-size: 12.5px;
+  margin-top: 6px;
+}
+
+.draft-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin: 8px -4px 0 0;
+}
