@@ -24,8 +24,8 @@ import { Webhooks, type SavedWebhook } from "./webhooks";
 // itself, and its reply is the mail Multiwork shows in the conversation the
 // wake was about, on a server linked to the account the wake came from. The
 // link stays on this computer, sealed (multiwork.json). A Multiwork app
-// links its runtime to the account it is signed in as, and only that
-// account replaces the link.
+// links its runtime to the account it is signed in as, by its WorkOS user
+// id, and only that account replaces the link; the email is for showing.
 
 const appUrl = () =>
   (process.env.MULTIWORK_APP_URL ?? "https://multiwork.app").replace(
@@ -86,10 +86,6 @@ export const newHook = (): SavedWebhook => ({
   sender: "standard",
 });
 
-// Accounts are email addresses, whatever their case.
-export const sameAccount = (a: string | null, b: string | null) =>
-  Boolean(a && b && a.toLowerCase() === b.toLowerCase());
-
 type Address = { name: string | null; email: string };
 type Mail = {
   accountId: string;
@@ -121,7 +117,8 @@ export type Envelope = {
   id: string;
   botId: string;
   createdAt: number;
-  user: { name: string | null; email: string };
+  // `id` is the WorkOS user id, the account the wake came from.
+  user: { id: string; name: string | null; email: string };
 } & (
   | { kind: "ask"; ask: { text: string }; mail: Mail }
   | { kind: "mail_watch"; routine: Routine; mail: Mail }
@@ -198,10 +195,20 @@ type Saved = {
   // The Multiwork linked, and the key it gave.
   url: string;
   key: string;
-  // The account the key acts as.
+  // The account the key acts as: its WorkOS user id, and its email as
+  // Multiwork last named it.
+  user: string;
   email: string;
   // Whether Multiwork has taken this computer's bots since it was linked.
   published: boolean;
+};
+
+// An account as Multiwork names it, or null.
+const accountOf = (value: unknown) => {
+  const { id, email } = (value ?? {}) as { id?: unknown; email?: unknown };
+  return typeof id === "string" && id && typeof email === "string"
+    ? { id, email }
+    : null;
 };
 
 type CatalogTool = {
@@ -287,15 +294,22 @@ export class Multiwork {
     });
   }
 
+  // A link kept before links were bound to a user id is no link.
   async load() {
-    this.saved = await readSealed<Saved>(this.file);
+    const saved = await readSealed<Saved>(this.file);
+    this.saved =
+      typeof saved?.user === "string" && typeof saved.email === "string"
+        ? saved
+        : null;
   }
 
   state(): MultiworkState {
     const saved = this.saved;
     return {
       error: this.error ?? this.publishError,
-      linked: saved?.published ? { email: saved.email, url: saved.url } : null,
+      linked: saved?.published
+        ? { email: saved.email, url: saved.url, userId: saved.user }
+        : null,
       linking: this.linking
         ? "browser"
         : saved && !saved.published
@@ -305,9 +319,10 @@ export class Multiwork {
     };
   }
 
-  // Whether this computer answers for the account a wake came from.
+  // Whether this computer answers for the account a wake came from, by
+  // its WorkOS user id.
   answers(account: string) {
-    return sameAccount(this.saved?.email ?? null, account);
+    return this.saved?.user === account;
   }
 
   // Once the runtime knows whether it serves: publishes from then on.
@@ -358,41 +373,49 @@ export class Multiwork {
 
   // Signs in to Multiwork's MCP as a bot runtime, as the user allows it in
   // their browser, and keeps the key it gives: at the Multiwork an app
-  // names, only as the account it is signed in as; at the runtime's own
-  // Multiwork, as whoever allows it, when Multibots' own app asks. Linking
-  // again replaces the link before, whose bots move to this one as it
-  // publishes them.
-  async link(target?: { url: string; account: string } | null) {
+  // names, only as the account it is signed in as (its WorkOS user id; the
+  // email is for messages); at the runtime's own Multiwork, as whoever
+  // allows it, when Multibots' own app asks. Linking again replaces the
+  // link before: its bots move to this one as it publishes them, and a
+  // link to another account or Multiwork takes them off the old one.
+  async link(target?: { url: string; userId: string; email: string } | null) {
     if (
       target != null &&
       (typeof target !== "object" ||
         typeof target.url !== "string" ||
-        typeof target.account !== "string" ||
-        !target.account.trim())
+        typeof target.userId !== "string" ||
+        !target.userId ||
+        typeof target.email !== "string")
     )
       throw new Error(
         "Update Multiwork to link this computer: it must name the account it's signed in as.",
       );
-    const account = target?.account.trim() ?? null;
     if (this.unlinking)
       throw new Error("Wait for your bots to come off Multiwork first.");
     this.linking?.cancel();
     const attempt = (this.attempt += 1);
     this.error = null;
-    let cancel = () => {};
+    // Cancelling also aborts what is in flight, so a superseded link
+    // makes no connection it would leave behind.
+    const stop = new AbortController();
     const cancelled = new Promise<never>((_, fail) => {
-      cancel = () => fail(new Cancelled());
+      stop.signal.addEventListener("abort", () => fail(new Cancelled()));
     });
     cancelled.catch(() => undefined);
-    this.linking = { attempt, cancel };
+    this.linking = { attempt, cancel: () => stop.abort() };
     this.options.onChange();
     const callback: Server = createServer();
+    // The browser's tab, answered once the link is kept or refused.
+    const tab: { reply?: (linked: boolean, text: string) => void } = {};
     try {
       const url = target ? originOf(target.url) : appUrl();
       const resource = `${url}/mcp`;
       const json = async (to: string, init?: RequestInit) => {
         const response = await Promise.race([
-          fetch(to, { ...init, signal: AbortSignal.timeout(30_000) }),
+          fetch(to, {
+            ...init,
+            signal: AbortSignal.any([AbortSignal.timeout(30_000), stop.signal]),
+          }),
           cancelled,
         ]);
         const body = (await response.json().catch(() => null)) as Record<
@@ -440,35 +463,40 @@ export class Multiwork {
           const at = new URL(request.url ?? "/", redirect);
           if (
             at.pathname !== "/multiwork" ||
-            at.searchParams.get("state") !== state
+            at.searchParams.get("state") !== state ||
+            tab.reply
           ) {
             response.writeHead(404).end();
             return;
           }
-          const given = at.searchParams.get("code");
-          const refused = at.searchParams.get("error");
-          const html = (text: string) =>
+          tab.reply = (linked, text) => {
+            tab.reply = () => {};
             response
               .writeHead(200, { "content-type": "text/html; charset=utf-8" })
-              .end(text);
+              .end(
+                page(
+                  linked
+                    ? "Multibots is linked to Multiwork"
+                    : "Multibots isn't linked",
+                  text,
+                ),
+              );
+          };
+          const given = at.searchParams.get("code");
           if (given) {
-            html(
-              page(
-                "Multibots is linked to Multiwork",
-                "You can close this tab.",
-              ),
-            );
             done(given);
             return;
           }
-          const why =
-            refused === "access_denied"
-              ? "Linking was turned down in the browser."
-              : refused === "account_mismatch"
-                ? `Your browser is signed in to Multiwork as another account. Sign in there as ${account}, then link again.`
-                : `Multiwork didn't link this computer${refused ? ` (${refused})` : ""}.`;
-          html(page("Multibots isn't linked", why));
-          fail(new Error(why));
+          const refused = at.searchParams.get("error");
+          fail(
+            new Error(
+              refused === "access_denied"
+                ? "Linking was turned down in the browser."
+                : refused === "account_mismatch"
+                  ? `Your browser is signed in to Multiwork as another account. Sign in there as ${target?.email}, then link again.`
+                  : `Multiwork didn't link this computer${refused ? ` (${refused})` : ""}.`,
+            ),
+          );
         });
       });
       code.catch(() => undefined);
@@ -487,7 +515,7 @@ export class Multiwork {
         scope: "bots",
         state,
         // Multiwork refuses the link as another account than this.
-        ...(account ? { account } : {}),
+        ...(target ? { user: target.userId } : {}),
       }))
         authorize.searchParams.set(name, value);
       this.options.openUrl(authorize.toString());
@@ -502,42 +530,76 @@ export class Multiwork {
           );
         }),
       ]).finally(() => clearTimeout(expire));
-      const { access_token: key, account: linked } = await json(
-        String(server.token_endpoint),
-        {
-          body: new URLSearchParams({
-            client_id: String(clientId),
-            code: given,
-            code_verifier: verifier,
-            grant_type: "authorization_code",
-            redirect_uri: redirect,
-            resource,
-          }),
-          method: "POST",
-        },
-      );
+      const answer = await json(String(server.token_endpoint), {
+        body: new URLSearchParams({
+          client_id: String(clientId),
+          code: given,
+          code_verifier: verifier,
+          grant_type: "authorization_code",
+          redirect_uri: redirect,
+          resource,
+        }),
+        method: "POST",
+      });
+      const key = answer.access_token;
+      const account = accountOf(answer.account);
       if (typeof key !== "string") throw new Error("Multiwork gave no key.");
-      if (typeof linked !== "string")
+      if (!account)
         throw new Error("Multiwork didn't say which account it linked.");
       // Nothing is replaced, nor published, for another account.
-      if (account && !sameAccount(linked, account))
+      if (target && account.id !== target.userId)
         throw new Error(
-          `Multiwork linked ${linked}, not ${account}. Sign in to Multiwork as ${account} in your browser, then link again.`,
+          `Multiwork linked ${account.email}, not ${target.email}. Sign in to Multiwork as ${target.email} in your browser, then link again.`,
         );
       if (attempt !== this.attempt) return;
-      this.saved = { email: linked, key, published: false, url };
+      const before = this.saved;
+      this.saved = {
+        email: account.email,
+        key,
+        published: false,
+        url,
+        user: account.id,
+      };
       this.publishError = null;
       this.catalog = null;
       await this.write();
+      tab.reply?.(true, "You can close this tab.");
+      if (before && (before.user !== account.id || before.url !== url))
+        void this.withdraw(before);
       this.publish();
     } catch (error) {
-      if (error instanceof Cancelled || attempt !== this.attempt) return;
+      const stopped = stop.signal.aborted || attempt !== this.attempt;
+      tab.reply?.(
+        false,
+        stopped ? "Go back to Multibots to try again." : failure(error),
+      );
+      if (stopped) return;
       this.error = failure(error);
       throw error;
     } finally {
+      tab.reply?.(false, "Go back to Multibots to try again.");
       callback.close();
       if (this.linking?.attempt === attempt) this.linking = null;
       this.options.onChange();
+    }
+  }
+
+  // The bots of a link this computer moved off, taken off its Multiwork
+  // account; what fails is only logged, as the bots show offline there.
+  private async withdraw(link: Saved) {
+    try {
+      await this.tool(
+        link,
+        "withdraw_roster",
+        {},
+        null,
+        AbortSignal.timeout(15_000),
+      );
+    } catch (error) {
+      if (!(error instanceof Dropped))
+        logError("multiwork", "The old link's bots stayed on Multiwork.", {
+          error,
+        });
     }
   }
 
@@ -564,7 +626,13 @@ export class Multiwork {
     let failed: unknown = null;
     try {
       await this.publishing;
-      await this.tool("withdraw_roster", {}, null, AbortSignal.timeout(15_000));
+      await this.tool(
+        saved,
+        "withdraw_roster",
+        {},
+        null,
+        AbortSignal.timeout(15_000),
+      );
     } catch (error) {
       // Dropped: Multiwork had unlinked it already.
       if (!(error instanceof Dropped)) failed = error;
@@ -590,16 +658,15 @@ export class Multiwork {
     this.hooks.close();
   }
 
-  // A JSON-RPC request to Multiwork's MCP with the key, as a bot when
+  // A JSON-RPC request to Multiwork's MCP with a link's key, as a bot when
   // named.
   private async rpc(
+    saved: Saved,
     method: string,
     params: unknown,
     botId: string | null,
     signal?: AbortSignal,
   ) {
-    const saved = this.saved;
-    if (!saved) throw new Error("This computer isn't linked to Multiwork.");
     const response = await fetch(`${saved.url}/mcp`, {
       body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
       headers: {
@@ -634,12 +701,14 @@ export class Multiwork {
 
   // A catalog tool's answer, as its text; what it refused throws.
   private async tool(
+    saved: Saved,
     name: string,
     args: unknown,
     botId: string | null,
     signal?: AbortSignal,
   ) {
     const result = (await this.rpc(
+      saved,
       "tools/call",
       { arguments: args, name },
       botId,
@@ -687,7 +756,8 @@ export class Multiwork {
       : [];
     if (this.saved !== saved || this.unlinking) return;
     this.hooks.listen(new Map(bots.map((bot) => [bot.id, bot.hook])));
-    await this.tool(
+    const published = await this.tool(
+      saved,
       "publish_roster",
       {
         bots: bots.map(({ accessories, hook, hue, id, name, working }) => ({
@@ -702,8 +772,21 @@ export class Multiwork {
       null,
     );
     if (this.saved !== saved) return;
-    const changed = !saved.published || this.publishError;
+    // The account's email as Multiwork names it now, which may have
+    // changed since the link; the account is the same by its id.
+    let account: { id: string; email: string } | null = null;
+    try {
+      account = accountOf(
+        (JSON.parse(published) as { account?: unknown }).account,
+      );
+    } catch {
+      // Not JSON: the email stays as it was.
+    }
+    const email = account?.id === saved.user ? account.email : saved.email;
+    const changed =
+      !saved.published || email !== saved.email || this.publishError;
     saved.published = true;
+    saved.email = email;
     this.publishError = null;
     if (!changed) return;
     await this.write();
@@ -742,7 +825,7 @@ export class Multiwork {
       });
       return;
     }
-    if (!sameAccount(wake.user?.email ?? null, saved.email)) {
+    if (wake.user?.id !== saved.user) {
       logError(
         "multiwork",
         "A wake from another Multiwork account than this computer's was dropped.",
@@ -750,7 +833,7 @@ export class Multiwork {
       );
       return;
     }
-    await source.wake(botId, id, saved.email, wakeText(wake));
+    await source.wake(botId, id, saved.user, wakeText(wake));
   }
 
   // Multiwork's tools for a bot's run, as the bot, while this computer is
@@ -771,6 +854,7 @@ export class Multiwork {
         Date.now() - this.catalog.at > catalogMs
       ) {
         const { tools } = (await this.rpc(
+          saved,
           "tools/list",
           {},
           botId,
@@ -784,8 +868,15 @@ export class Multiwork {
         if (wake && each.name === "send_mail_to_user") continue;
         tools[`multiwork_${each.name}`] = tool({
           description: each.description ?? each.name,
-          execute: (args: unknown, { abortSignal }) =>
-            this.tool(each.name, args, botId, abortSignal),
+          // Bound to the link the run began under: a run never reaches
+          // the account of a link made since.
+          execute: (args: unknown, { abortSignal }) => {
+            if (this.saved !== saved)
+              throw new Error(
+                "This computer's link to Multiwork changed during this run.",
+              );
+            return this.tool(saved, each.name, args, botId, abortSignal);
+          },
           inputSchema: jsonSchema(each.inputSchema),
         });
       }
@@ -807,8 +898,9 @@ export class Multiwork {
   // wake however often it is asked. False when this computer isn't linked
   // to the wake's account, for a server that is to send it.
   async answer(botId: string, wake: string, account: string, text: string) {
-    if (!this.answers(account)) return false;
-    await this.tool("send_mail_to_user", { text, wake }, botId);
+    const saved = this.saved;
+    if (saved?.user !== account) return false;
+    await this.tool(saved, "send_mail_to_user", { text, wake }, botId);
     return true;
   }
 }

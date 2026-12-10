@@ -422,10 +422,11 @@ export type ChannelName = "stable" | "nightly";
 // What the runtime tells every GUI about this computer and the user's.
 // This computer's link to the user's Multiwork, whose bots are these:
 // Multiwork wakes a bot by mail it sees, and the bot answers by mail there.
-// `email` is the Multiwork account the link acts as.
+// `userId` is the Multiwork account the link acts as, by its WorkOS user
+// id; `email` is its email as Multiwork last named it.
 export type MultiworkState = {
   // The account linked, once Multiwork took this computer's bots.
-  linked: { url: string; email: string } | null;
+  linked: { url: string; email: string; userId: string } | null;
   // A link waiting for the user to allow it in their browser, then for
   // Multiwork to take this computer's bots the first time.
   linking: "browser" | "publishing" | null;
@@ -510,12 +511,12 @@ export type Runtime = {
   signInMultidesktop: () => void;
   // Links this computer to the user's Multiwork, opening its sign-in in
   // the browser (`open`), and settles once they allow it: a Multiwork app
-  // names its origin and the account it is signed in as, and the link is
-  // made, replacing the one before, only as that account; Multibots' own
-  // app names none, for the runtime's own Multiwork as whoever allows it.
-  // Or unlinks it, a link being made included, which takes its bots off
-  // Multiwork.
-  linkMultiwork: (to?: { url: string; account: string }) => void;
+  // names its origin and the account it is signed in as (its WorkOS user
+  // id, and its email for messages), and the link is made, replacing the
+  // one before, only as that account; Multibots' own app names none, for
+  // the runtime's own Multiwork as whoever allows it. Or unlinks it, a link
+  // being made included, which takes its bots off Multiwork.
+  linkMultiwork: (to?: { url: string; userId: string; email: string }) => void;
   unlinkMultiwork: () => void;
   // The bots of Grok Bot's app on this computer, to bring over.
   grokBots: () => GrokRecipe[];
