@@ -554,6 +554,28 @@ export const serve = async (again: string[]) => {
   });
   if (!(await listen(server, path))) return null;
   if (process.platform === "win32") await writeToken();
+
+  // Moves to a newer release once nothing is under way, also while it waits
+  // to start: stops, and `run`, which started this one, starts the release
+  // the command leads to.
+  let idle = () => admitting && !answering.size;
+  void follow(
+    () => idle(),
+    () => {
+      void (async () => {
+        // Waiting, there is only what GUIs asked to let end, such as a file
+        // being handed over, which may be what starts it.
+        while (waiting && answering.size) {
+          admitting = false;
+          await Promise.allSettled(answering);
+        }
+        if (!waiting) await ready;
+        await shutDown();
+        process.exit(moving);
+      })();
+    },
+    now,
+  );
   await begun;
   if (looking) clearInterval(looking);
 
@@ -1109,22 +1131,10 @@ export const serve = async (again: string[]) => {
   };
   process.on("SIGTERM", () => void stop(0));
   process.on("SIGINT", () => void stop(0));
+  idle = () =>
+    admitting && !answering.size && !routing.size && (bots?.idle() ?? true);
   started();
   // GUIs told it was waiting learn it has started.
   void pushState();
-
-  // Moves to a newer release once nothing is under way: stops, and `run`,
-  // which started this one, starts the release the command leads to.
-  void follow(
-    () =>
-      admitting && !answering.size && !routing.size && (bots?.idle() ?? true),
-    () => {
-      void (async () => {
-        await shutDown();
-        process.exit(moving);
-      })();
-    },
-    now,
-  );
   return { stop };
 };
