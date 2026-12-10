@@ -39,6 +39,8 @@ export const formatCode = (code: string) => code.match(/.{1,5}/g)?.join("-");
 // Multibots Cloud's address names its cloud in a path, and is reached over
 // HTTPS; one on this computer, as while it is worked on, over HTTP.
 export const isCloud = (address: string) => address.includes("/");
+// The host's id of the cloud at an address.
+export const cloudId = (address: string) => address.split("/").at(-1)!;
 export const urlOf = (address: string) =>
   `${isCloud(address) && !/^(localhost|127\.0\.0\.1):/.test(address) ? "https" : "http"}://${address}`;
 

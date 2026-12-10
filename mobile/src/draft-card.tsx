@@ -68,7 +68,7 @@ export const DraftCard = ({
   fill: string;
   messageId: string;
 }) => {
-  const { hosts } = useComputers();
+  const { cloud, hosts } = useComputers();
   const { bot } = useBot(id);
   const [deciding, setDeciding] = useState(false);
   // The card says what the user chose only once a server has it.
@@ -91,7 +91,7 @@ export const DraftCard = ({
   const { decline, send } = draftHolds(
     draft,
     { server: bot?.server ?? "" },
-    hosts,
+    cloud ? [...hosts, cloud] : hosts,
   );
   return (
     <View

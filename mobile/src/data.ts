@@ -6,6 +6,7 @@ import { AppState } from "react-native";
 import {
   ask,
   askAt,
+  cloudId,
   codeLength,
   defaultPort,
   formatCode,
@@ -76,13 +77,15 @@ const connecting = new Set<string>();
 const unpaired = new Set<string>();
 
 // What the screens show of the computers: those it reaches, the addresses
-// of those it cannot, and the phone's pairing code.
+// of those it cannot, the user's Multibots Cloud, which only their computers
+// reach, and the phone's pairing code.
 type Computers = {
+  cloud: Pick<Host, "id" | "name" | "online" | "protocol" | "server"> | null;
   code: string;
   hosts: Host[];
   offline: { address: string; unpaired: boolean }[];
 };
-let computers: Computers = { code: "", hosts: [], offline: [] };
+let computers: Computers = { cloud: null, code: "", hosts: [], offline: [] };
 const listeners = new Set<() => void>();
 // The servers it reaches, by id: the bots are read anew whenever they
 // change, such as when the first comes, or one newer than those.
@@ -95,7 +98,19 @@ const serversOf = (hosts: HostInfo[]) =>
 const publish = () => {
   const reached = [...connections.values()];
   const before = serversOf(computers.hosts);
+  const cloudAddress = reached.find(({ info }) => info.cloudAddress)?.info
+    .cloudAddress;
   computers = {
+    cloud: cloudAddress
+      ? {
+          id: cloudId(cloudAddress),
+          name: "Multibots Cloud",
+          online: true,
+          // It began with 6.
+          protocol: 6,
+          server: true,
+        }
+      : null,
     code: formatCode(code) ?? "",
     hosts: reached.map(({ info }) => ({ ...info, online: true, self: false })),
     offline: addresses
