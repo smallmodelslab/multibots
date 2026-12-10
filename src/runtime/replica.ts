@@ -230,6 +230,15 @@ export class Replica {
         () => null,
       );
       if (saved) {
+        // A bot's own file that is lost isn't listed, so a server that has
+        // it hands it back; its library's count as removed, by a scan.
+        for (const [path, entry] of Object.entries(saved))
+          if (
+            !("gone" in entry) &&
+            !path.includes("/") &&
+            !(await this.disk.lstat(this.file(botId, path)).catch(absent))
+          )
+            delete saved[path];
         this.manifests.set(botId, saved);
         continue;
       }
