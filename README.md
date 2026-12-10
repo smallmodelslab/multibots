@@ -200,7 +200,13 @@ detail:
   takes it in the same write as the bot's inbox, once, to run alone. The bot
   reaches Multiwork's tools as itself, and what it answers is kept with the
   wake and sent as mail into that conversation, again until Multiwork has
-  it, by a server linked to that account, not to its chat here.
+  it, by a server linked to that account, not to its chat here. A text the
+  bot writes for the user to send while it answers one keeps that account and
+  that mail: the runtime shows it there, who it is to and what it says, and
+  tells what became of it, in a call Multiwork's catalog leaves out so no bot
+  is given it (`publish_drafts`). A run that wrote one and ends with no reply
+  is answered for in the runtime's words. Texts written in a chat here or by a
+  routine here never leave the user's computers.
 - **The whiteboard** each bot shares with the user is Multiwork's, on the
   shared [`packages/whiteboard`](packages/whiteboard): Excalidraw's
   elements in `whiteboard.json`, its images' files in `whiteboard/`. Windows

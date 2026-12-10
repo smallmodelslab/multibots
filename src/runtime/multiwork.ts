@@ -8,7 +8,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { jsonSchema, tool, type JSONSchema7, type ToolSet } from "ai";
 
-import type { Accessories, MultiworkState } from "@wrkrsh/multibots-runtime";
+import type {
+  Accessories,
+  Draft,
+  MultiworkState,
+} from "@wrkrsh/multibots-runtime";
 import { logError } from "./log";
 import { readSealed, removeSealed, writeSealed } from "./seal";
 import type { SavedWebhook } from "./webhook";
@@ -62,14 +66,26 @@ export type RosterBot = {
   hue: number;
   accessories?: Accessories;
   working: string | null;
+  // How many texts in its mail there wait for the user to send them or not.
+  drafts: number;
   hook: SavedWebhook;
 };
+
+// A text a bot wrote, by its message's id, as its email in Multiwork shows
+// it.
+export type MailDraft = Omit<Draft, "chat" | "multiwork"> & { id: string };
+
+// How much an email there shows of who a text is to, as a group of many, and
+// of why it wasn't sent.
+const maxShown = 1000;
+const shown = (text: string) =>
+  text.length > maxShown ? `${text.slice(0, maxShown - 1)}…` : text;
 
 // The bots this server writes, each with its hook, made the first time;
 // and how a wake reaches one of them: in its inbox, from the account it
 // came from, by an id the wake gives, settling once every server has it.
 export type RosterSource = {
-  roster: () => Promise<RosterBot[]>;
+  roster: (account: string) => Promise<RosterBot[]>;
   hook: (botId: string) => SavedWebhook | null;
   wake: (
     botId: string,
@@ -745,7 +761,7 @@ export class Multiwork {
     const saved = this.saved;
     if (!saved) return;
     const bots = this.source
-      ? (await this.source.roster()).slice(0, maxBots)
+      ? (await this.source.roster(saved.user)).slice(0, maxBots)
       : [];
     if (this.saved !== saved || this.unlinking) return;
     this.hooks.listen(new Map(bots.map((bot) => [bot.id, bot.hook])));
@@ -753,14 +769,17 @@ export class Multiwork {
       saved,
       "publish_roster",
       {
-        bots: bots.map(({ accessories, hook, hue, id, name, working }) => ({
-          ...(accessories ? { accessories } : {}),
-          hook: { secret: hook.secret, url: this.hooks.view(hook).url },
-          hue: ((Math.round(hue) % 360) + 360) % 360,
-          id,
-          name: name.trim().slice(0, 80) || "Bot",
-          working: working?.slice(0, 200) ?? null,
-        })),
+        bots: bots.map(
+          ({ accessories, drafts, hook, hue, id, name, working }) => ({
+            ...(accessories ? { accessories } : {}),
+            drafts,
+            hook: { secret: hook.secret, url: this.hooks.view(hook).url },
+            hue: ((Math.round(hue) % 360) + 360) % 360,
+            id,
+            name: name.trim().slice(0, 80) || "Bot",
+            working: working?.slice(0, 200) ?? null,
+          }),
+        ),
       },
       null,
     );
@@ -888,12 +907,51 @@ export class Multiwork {
 
   // The reply of a run that answered a wake, as the bot's mail to the user
   // in Multiwork, sent again until it is: Multiwork sends one mail for a
-  // wake however often it is asked. False when this computer isn't linked
-  // to the wake's account, for a server that is to send it.
+  // wake however often it is asked. The mail's id.
   async answer(botId: string, wake: string, account: string, text: string) {
-    const saved = this.saved;
-    if (saved?.user !== account) return false;
-    await this.tool(saved, "send_mail_to_user", { text, wake }, botId);
-    return true;
+    const answer = await this.tool(
+      this.linkedTo(account),
+      "send_mail_to_user",
+      { text, wake },
+      botId,
+    );
+    const { mailId } = JSON.parse(answer) as { mailId?: unknown };
+    if (typeof mailId !== "string")
+      throw new Error("Multiwork didn't say which mail it sent.");
+    return mailId;
+  }
+
+  // The texts a bot wrote for the user to send, as they are now, under its
+  // mail in Multiwork (`answer`). The call isn't in Multiwork's catalog, so no
+  // bot is given it. Settles once Multiwork took them; one that doesn't know
+  // the call throws.
+  async showDrafts(
+    botId: string,
+    mail: string,
+    account: string,
+    drafts: MailDraft[],
+  ) {
+    const answer = await this.tool(
+      this.linkedTo(account),
+      "publish_drafts",
+      {
+        drafts: drafts.map(({ error, to, ...draft }) => ({
+          ...draft,
+          ...(error === undefined ? {} : { error: shown(error) }),
+          to: shown(to),
+        })),
+        mail,
+      },
+      botId,
+    );
+    const { took } = JSON.parse(answer) as { took?: string[] };
+    if (!drafts.every(({ id }) => took?.includes(id)))
+      throw new Error("Multiwork didn't take the texts a bot wrote.");
+  }
+
+  private linkedTo(account: string) {
+    if (this.saved?.user !== account)
+      throw new Error("This computer isn't linked to that Multiwork account.");
+    return this.saved;
   }
 }

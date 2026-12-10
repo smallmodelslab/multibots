@@ -226,8 +226,11 @@ export class Cloud extends DurableObject<Env> {
         },
       ],
       multiwork: {
-        answer: async () => false,
+        answer: () => Promise.reject(new Error("There is no Multiwork here.")),
+        answers: () => false,
         forBot: async () => ({ about: "", tools: {} }),
+        showDrafts: () =>
+          Promise.reject(new Error("There is no Multiwork here.")),
       },
       onChange: (botId, extra) => {
         this.tell({ botId, ...extra });

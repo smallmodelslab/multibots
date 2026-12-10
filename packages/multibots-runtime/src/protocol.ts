@@ -167,9 +167,20 @@ export type Draft = {
   // The Mac that sends it, by its host's id.
   hostId: string;
   state: "waiting" | "notSent" | "sending" | DraftOutcome["state"];
-  // When it came to this state.
+  // When it came to this state, later than the one before.
   at: number;
   error?: string;
+  // Where Multiwork shows it, for one written while answering Multiwork.
+  multiwork?: DraftMail;
+};
+// The account that asked and the wake that did, whose one email there the
+// draft is under; that email's id, once it is sent; and the `at` of what
+// Multiwork last took of the draft.
+export type DraftMail = {
+  account: string;
+  wake: string;
+  mail?: string;
+  told?: number;
 };
 export type DraftOutcome = {
   state: "sent" | "failed" | "unsure";
@@ -178,7 +189,7 @@ export type DraftOutcome = {
 };
 
 // Whether the user has yet to send a draft or not.
-export const undecided = (draft: Draft | undefined) =>
+export const undecided = (draft: Pick<Draft, "state"> | undefined) =>
   draft?.state === "waiting" || draft?.state === "failed";
 
 // Whether a computer's runtime knows drafts: one that doesn't drops what the

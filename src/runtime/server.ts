@@ -893,7 +893,7 @@ export const serve = async (again: string[]) => {
     made.start();
     multiwork.serve({
       hook: (botId) => made.hook(botId),
-      roster: () => made.roster(),
+      roster: (account) => made.roster(account),
       wake: (botId, wakeId, account, text) =>
         made.wakeFromMultiwork(botId, wakeId, account, text),
     });

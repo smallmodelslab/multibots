@@ -50,6 +50,7 @@ import {
   type Command,
   type Commands,
   type Draft,
+  type DraftMail,
   type DraftOutcome,
   type Message,
   type ResultOf,
@@ -71,7 +72,7 @@ import {
 } from "./fallback";
 import { fromRecipe } from "./grokBot";
 import type { Imessage } from "./imessage";
-import type { Multiwork, RosterBot } from "./multiwork";
+import type { MailDraft, Multiwork, RosterBot } from "./multiwork";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { deleted, type Replica } from "./replica";
@@ -365,7 +366,10 @@ const alone = (id: string) =>
   id.startsWith(importSetup) || id.startsWith(multiworkWake);
 // Multiwork keeps a wake 30 days, so one sent again is no older.
 const keepWakesMs = 30 * 24 * 3_600_000;
-// How long an answer Multiwork didn't take waits to be sent again.
+// The answer of a bot that wrote texts for the user to send and whose run
+// ended with no reply.
+const wroteTexts = "Here’s what I wrote for you to send.";
+// How long what Multiwork didn't take waits to be sent again.
 const mailRetryMs = 60_000;
 
 // The routines a webhook wakes, by id.
@@ -385,6 +389,9 @@ const lateMs = 60_000;
 // webhook's requests, whose times come from the relay's clock.
 const dueOf = (routineId: string) => `${routineId} due`;
 
+// How many texts an email in Multiwork carries.
+const maxMailDrafts = 20;
+
 // How often what is due is looked at.
 const tickMs = 15_000;
 
@@ -403,7 +410,7 @@ const unreached =
 // holding the fewest, which runs it.
 export class Bots {
   private readonly bots = new Map<string, Record>();
-  // The bots whose answers to wakes are being sent to Multiwork, and when
+  // The bots whose mail is being sent to Multiwork, and, by wake or email, when
   // those that failed are tried again.
   private readonly mailing = new Set<string>();
   private readonly mailRetry = new Map<string, number>();
@@ -485,7 +492,10 @@ export class Bots {
         "change" | "delete" | "listen" | "make" | "view"
       >;
       // The user's Multiwork, when this computer is linked to it.
-      multiwork: Pick<Multiwork, "answer" | "forBot">;
+      multiwork: Pick<
+        Multiwork,
+        "answer" | "answers" | "forBot" | "showDrafts"
+      >;
       // Asks the servers as a window does.
       ask: (command: Command) => Promise<unknown>;
       onChange: (
@@ -704,8 +714,9 @@ export class Bots {
 
   // The bots this server writes, as Multiwork shows them, each with its
   // hook, made and kept with the bot the first time, so every server that
-  // writes it after publishes the same.
-  async roster(): Promise<RosterBot[]> {
+  // writes it after publishes the same. Only the texts in their mail to
+  // that account are counted.
+  async roster(account: string): Promise<RosterBot[]> {
     const roster: RosterBot[] = [];
     for (const [botId, bot] of [...this.bots]) {
       if (!this.mine(botId)) continue;
@@ -722,6 +733,12 @@ export class Bots {
         ...(bot.saved.accessories
           ? { accessories: bot.saved.accessories }
           : {}),
+        drafts: bot.messages.filter(
+          ({ draft }) =>
+            undecided(draft) &&
+            draft?.multiwork?.mail &&
+            draft.multiwork.account === account,
+        ).length,
         hook: bot.multiwork,
         hue: bot.saved.hue,
         id: botId,
@@ -763,43 +780,131 @@ export class Bots {
     });
   }
 
-  // The answers to wakes Multiwork doesn't have yet, sent by the server
-  // writing the bot once it is linked to the account each came from, and
-  // tried again a minute after one fails. Multiwork mails one answer for a
-  // wake however often it is sent.
-  private sendMail() {
-    const now = Date.now();
-    for (const [botId, bot] of this.bots) {
-      if (
-        this.mailing.has(botId) ||
-        (this.mailRetry.get(botId) ?? 0) > now ||
-        !this.mine(botId) ||
-        !Object.values(bot.wakes).some(({ mail }) => mail !== null)
+  // A bot's mail Multiwork doesn't have yet: its answers to wakes, and
+  // the emails whose texts changed since Multiwork last took them. Only for
+  // the account this computer is linked to, as each wake, and each text
+  // written while answering one, keeps the account it came from; and not yet
+  // again for one that failed less than a minute ago.
+  private unsentMail(botId: string, bot: Record) {
+    const due = (key: string, account: string) =>
+      this.options.multiwork.answers(account) &&
+      (this.mailRetry.get(key) ?? 0) <= Date.now();
+    const recent = Date.now() - keepWakesMs;
+    const answers = new Map<string, string>();
+    const texts = new Map<string, MailDraft[]>();
+    if (!this.mine(botId)) return { answers, texts };
+    for (const [wakeId, { account, mail }] of Object.entries(bot.wakes))
+      if (mail !== null && due(wakeId, account)) answers.set(wakeId, mail);
+    for (const { draft, id } of bot.messages) {
+      if (!draft?.multiwork) continue;
+      const {
+        chat: _,
+        multiwork: { account, mail, told, wake },
+        ...text
+      } = draft;
+      if (mail) {
+        if (
+          told !== draft.at &&
+          draft.at > recent &&
+          !this.unkept.has(id) &&
+          due(mail, account)
+        )
+          texts.set(mail, [...(texts.get(mail) ?? []), { ...text, id }]);
+      } else if (
+        // Its run ended with no reply, which the text goes to the user in.
+        bot.wakes[wake]?.mail === null &&
+        due(wake, account) &&
+        ![...(bot.reading ?? []), ...bot.inbox.map(({ id }) => id)].includes(
+          `${multiworkWake}${wake}`,
+        )
       )
-        continue;
+        answers.set(wake, wroteTexts);
+    }
+    return { answers, texts };
+  }
+
+  // Sends it, from the server writing the bot. Multiwork mails one answer
+  // for a wake however often it is sent, and an email's texts follow it.
+  private sendMail() {
+    for (const [botId, bot] of this.bots) {
+      if (this.closed || this.mailing.has(botId)) continue;
+      const { answers, texts } = this.unsentMail(botId, bot);
+      if (!answers.size && !texts.size) continue;
       this.mailing.add(botId);
-      void this.mail(botId, bot)
-        .catch((error: unknown) => {
-          this.mailRetry.set(botId, Date.now() + mailRetryMs);
-          this.options.onError(botId, error);
-        })
-        .finally(() => this.mailing.delete(botId));
+      void this.mail(botId, bot, answers, texts).finally(() => {
+        this.mailing.delete(botId);
+        // What changed meanwhile, and the texts under an answer just sent.
+        this.sendMail();
+      });
     }
   }
 
-  private async mail(botId: string, bot: Record) {
-    for (const [wakeId, { account, mail }] of Object.entries(bot.wakes)) {
-      if (mail === null) continue;
-      if (!(await this.options.multiwork.answer(botId, wakeId, account, mail)))
-        continue;
-      await this.exclusive(botId, async () => {
-        const wake = bot.wakes[wakeId];
-        if (wake?.mail !== mail || !this.mine(botId)) return;
-        wake.mail = null;
-        await this.save(botId, bot);
+  // Each apart, so one Multiwork doesn't take holds up no other.
+  private async mail(
+    botId: string,
+    bot: Record,
+    answers: Map<string, string>,
+    texts: Map<string, MailDraft[]>,
+  ) {
+    const { multiwork } = this.options;
+    const attempt = async (key: string, send: () => Promise<void>) => {
+      try {
+        await send();
+        this.mailRetry.delete(key);
+      } catch (error) {
+        this.mailRetry.set(key, Date.now() + mailRetryMs);
+        this.options.onError(botId, error);
+      }
+    };
+    for (const [wakeId, text] of answers)
+      await attempt(wakeId, async () => {
+        const { account } = bot.wakes[wakeId]!;
+        const mail = await multiwork.answer(botId, wakeId, account, text);
+        await this.exclusive(botId, async () => {
+          if (!this.mine(botId)) return;
+          // Its texts keep the email they are in, past the wake.
+          await this.noteDrafts(botId, bot, (draft) =>
+            draft.multiwork?.wake === wakeId ? { mail } : null,
+          );
+          const wake = bot.wakes[wakeId];
+          if (wake?.mail !== text) return;
+          wake.mail = null;
+          await this.save(botId, bot);
+        });
       });
-    }
-    this.mailRetry.delete(botId);
+    for (const [mail, drafts] of texts)
+      await attempt(mail, async () => {
+        const account = bot.messages.find(({ id }) => id === drafts[0]!.id)!
+          .draft!.multiwork!.account;
+        await multiwork.showDrafts(botId, mail, account, drafts);
+        const told = new Map(drafts.map(({ at, id }) => [id, at]));
+        await this.exclusive(botId, async () => {
+          if (!this.mine(botId)) return;
+          await this.noteDrafts(botId, bot, (_, id) =>
+            told.has(id) ? { told: told.get(id)! } : null,
+          );
+        });
+      });
+  }
+
+  // Keeps what Multiwork has of the bot's texts.
+  private async noteDrafts(
+    botId: string,
+    bot: Record,
+    noted: (draft: Draft, id: string) => Partial<DraftMail> | null,
+  ) {
+    let changed = false;
+    bot.messages = bot.messages.map((message) => {
+      const { draft, id } = message;
+      const note = draft?.multiwork && noted(draft, id);
+      if (!note) return message;
+      changed = true;
+      return {
+        ...message,
+        draft: { ...draft, multiwork: { ...draft.multiwork!, ...note } },
+      };
+    });
+    if (changed) await this.saveConversation(botId, bot);
   }
 
   // The drafts the user sent, each asked of its Mac, again until it says how
@@ -846,14 +951,17 @@ export class Bots {
         return;
       const { error: _, ...rest } = now;
       await this.putDraft(botId, messageId, { ...rest, ...outcome });
+      this.sendMail();
     });
   }
 
   // Keeps what became of a draft, or leaves it as it was when that can't be
-  // saved. One the user sent goes out only once that is kept (`unkept`).
-  private async putDraft(botId: string, messageId: string, draft: Draft) {
+  // saved. One the user sent goes out only once that is kept (`unkept`). Two
+  // computers' clocks may differ, and what came after is still told by `at`.
+  private async putDraft(botId: string, messageId: string, changed: Draft) {
     const bot = this.bot(botId);
     const { draft: before } = this.message(bot, messageId);
+    const draft = { ...changed, at: Math.max(changed.at, before!.at + 1) };
     const put = (from: Draft, to: Draft) => {
       bot.messages = bot.messages.map((message) =>
         message.id === messageId && message.draft === from
@@ -890,22 +998,40 @@ export class Bots {
     bot: Record,
     to: string,
     text: string,
+    wakeId: string | null,
     fenced: () => boolean,
   ) {
     const recipient = await this.options.imessage.recipient(to);
-    const told = `It waits for the user to send it to ${recipient.to}, in your conversation with them in Multibots.`;
+    const told = (where: string) =>
+      `It waits for the user to send it to ${recipient.to}, ${where}in your conversation with them in Multibots.`;
+    const underReply = "under your reply in Multiwork and ";
     if (fenced()) throw new Error("This run is over.");
+    const alike = bot.messages.find(
+      ({ draft }) =>
+        undecided(draft) &&
+        draft!.hostId === this.options.hostId &&
+        draft!.text === text &&
+        draft!.chat === recipient.chat &&
+        draft!.address === recipient.address,
+    )?.draft;
+    // It stays where it was first written.
+    if (alike)
+      return told(
+        !alike.multiwork
+          ? ""
+          : alike.multiwork.wake === wakeId
+            ? underReply
+            : "under an earlier reply of yours in Multiwork and ",
+      );
+    const wake = wakeId === null ? undefined : bot.wakes[wakeId];
     if (
-      bot.messages.some(
-        ({ draft }) =>
-          undecided(draft) &&
-          draft!.hostId === this.options.hostId &&
-          draft!.text === text &&
-          draft!.chat === recipient.chat &&
-          draft!.address === recipient.address,
-      )
+      wake &&
+      bot.messages.filter(({ draft }) => draft?.multiwork?.wake === wakeId)
+        .length >= maxMailDrafts
     )
-      return told;
+      throw new Error(
+        `A reply in Multiwork carries at most ${maxMailDrafts} texts. Say which are left.`,
+      );
     const at = Date.now();
     await this.show(
       botId,
@@ -917,12 +1043,15 @@ export class Bots {
           at,
           hostId: this.options.hostId,
           kind: "imessage",
+          ...(wake
+            ? { multiwork: { account: wake.account, wake: wakeId! } }
+            : {}),
           state: "waiting",
           text,
         },
       ),
     );
-    return told;
+    return told(wake ? underReply : "");
   }
 
   // The server that writes a bot now: the one holding it, else the one the
@@ -1472,6 +1601,7 @@ export class Bots {
           state: send ? "sending" : "notSent",
         });
         if (send) this.sendDrafts();
+        this.sendMail();
         return null;
       }
       case "draft.send":
@@ -2495,7 +2625,8 @@ export class Bots {
                 ? {
                     draft:
                       imessage.state() === "ready"
-                        ? (to, text) => this.draft(botId, bot, to, text, fenced)
+                        ? (to, text) =>
+                            this.draft(botId, bot, to, text, wakeId, fenced)
                         : null,
                     read: imessage,
                   }
@@ -2595,7 +2726,7 @@ export class Bots {
             : null,
           fenced,
         );
-        if (answered && text) this.sendMail();
+        this.sendMail();
         this.options.analytics.capture("bot replied", { succeeded: true });
       } catch (error) {
         // It failed in the open, answering what it read, or would have, as
@@ -2624,6 +2755,7 @@ export class Bots {
             },
             fenced,
           );
+          this.sendMail();
         }
       } finally {
         this.preparing.delete(bot);
