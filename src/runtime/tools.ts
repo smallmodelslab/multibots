@@ -537,7 +537,7 @@ const messagesTools = ({ draft, read }: BotMessages, here: string) => ({
   ...(draft && {
     send_imessage: tool({
       description:
-        "Write a text for the user to send from their own number. It is not sent: it waits in your conversation with the user, where they press Send or don't. You aren't told when they do; your next run says what came of it. Write it as the user would, saying only what goes to that person.",
+        "Write a text for the user to send from their own number, over iMessage. It is not sent: it waits in your conversation with the user, where they press Send or don't. You aren't told when they do; your next run says what came of it. Write it as the user would, saying only what goes to that person.",
       inputSchema: z.object({
         to: z
           .string()

@@ -245,7 +245,9 @@ detail:
   conversation, with the text, who it goes to and Send and Don't send; the run
   ends without waiting for it, the bot's avatar shows a mark until it is
   decided, and the bot's next run is told what came of it. Nothing leaves
-  before Send. The draft names the Mac that wrote it, and only that Mac sends
+  before Send, and it goes over iMessage alone: someone whose newest text was
+  over SMS is texted at their address, and a group over SMS can't be. The
+  draft names the Mac that wrote it, and only that Mac sends
   it, whichever server writes the bot by then; it keeps each text it sends in
   `imessage.json`, claimed first, so pressed twice, or stopped in the middle,
   one goes once. One it cannot tell went says so, for the user to look in

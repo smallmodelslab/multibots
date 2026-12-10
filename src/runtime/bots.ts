@@ -416,8 +416,6 @@ export class Bots {
   private readonly mailRetry = new Map<string, number>();
   // The drafts whose Macs are being asked to send them, by their ids.
   private readonly sending = new Set<string>();
-  // Those whose change is still being saved, by their ids.
-  private readonly unkept = new Set<string>();
   // What the bots other servers write are doing, as those servers say.
   // By bot, by the server saying it, as a server that held a bot before
   // may still say so after the one holding it now.
@@ -803,12 +801,7 @@ export class Bots {
         ...text
       } = draft;
       if (mail) {
-        if (
-          told !== draft.at &&
-          draft.at > recent &&
-          !this.unkept.has(id) &&
-          due(mail, account)
-        )
+        if (told !== draft.at && draft.at > recent && due(mail, account))
           texts.set(mail, [...(texts.get(mail) ?? []), { ...text, id }]);
       } else if (
         // Its run ended with no reply, which the text goes to the user in.
@@ -914,12 +907,7 @@ export class Bots {
     for (const [botId, bot] of this.bots) {
       if (this.closed || !this.mine(botId)) continue;
       for (const { draft, id } of bot.messages) {
-        if (
-          draft?.state !== "sending" ||
-          this.sending.has(id) ||
-          this.unkept.has(id)
-        )
-          continue;
+        if (draft?.state !== "sending" || this.sending.has(id)) continue;
         this.sending.add(id);
         const sent = this.sendDraft(botId, id, draft)
           .catch((error: unknown) => this.options.onError(botId, error))
@@ -956,35 +944,23 @@ export class Bots {
   }
 
   // Keeps what became of a draft, or leaves it as it was when that can't be
-  // saved. One the user sent goes out only once that is kept (`unkept`). Two
-  // computers' clocks may differ, and what came after is still told by `at`.
+  // saved: until it is, no one is told it. Two computers' clocks may differ,
+  // and what came after is still told by `at`.
   private async putDraft(botId: string, messageId: string, changed: Draft) {
     const bot = this.bot(botId);
     const { draft: before } = this.message(bot, messageId);
     const draft = { ...changed, at: Math.max(changed.at, before!.at + 1) };
-    const put = (from: Draft, to: Draft) => {
-      bot.messages = bot.messages.map((message) =>
-        message.id === messageId && message.draft === from
-          ? withDraft(message, to)
-          : message,
-      );
-    };
-    this.unkept.add(messageId);
-    put(before!, draft);
-    try {
-      await this.saveConversation(botId, bot);
-    } catch (error) {
-      put(draft, before!);
-      throw error;
-    } finally {
-      this.unkept.delete(messageId);
-    }
+    await this.saveConversation(botId, bot, (message) =>
+      message.id === messageId && furtherDraft(draft, message.draft)
+        ? withDraft(message, draft)
+        : message,
+    );
   }
 
   // A draft the user sent, as this server's copy of the conversation has it.
   approved(botId: string, messageId: string) {
     const { draft } = this.message(this.bot(botId), messageId);
-    if (draft?.state !== "sending" || this.unkept.has(messageId))
+    if (draft?.state !== "sending")
       throw new Error("The user hasn't sent that here yet.");
     if (draft.hostId !== this.options.hostId)
       throw new Error("Another Mac sends that.");
@@ -1887,15 +1863,26 @@ export class Bots {
     return message;
   }
 
+  // Saves the conversation as it is when its turn comes, so no save undoes
+  // one before it; with a change to its messages, which the bot has only once
+  // that is saved.
   private async saveConversation(
     botId: string,
-    { deleted, messages, recap }: Record,
+    bot: Record,
+    change?: (message: Message) => Message,
   ) {
-    await this.write(botId, files.conversation, {
-      deleted,
-      messages,
-      recap,
-    } satisfies Conversation);
+    const changed = () => (change ? bot.messages.map(change) : bot.messages);
+    await this.options.replica.write(botId, files.conversation, () => ({
+      data: {
+        deleted: bot.deleted,
+        messages: changed(),
+        recap: bot.recap,
+      } satisfies Conversation,
+      // With what came meanwhile.
+      kept: () => {
+        bot.messages = changed();
+      },
+    }));
     this.options.onChange(botId);
   }
 

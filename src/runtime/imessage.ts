@@ -37,6 +37,8 @@ const released = (folder: string) => join(folder, messagesApp);
 const programOf = (app: string) =>
   join(app, "Contents", "MacOS", "Multibots Messages");
 
+const notImessage =
+  "That group isn't on iMessage, and Multibots sends only over iMessage.";
 const allowFirst =
   "Multibots isn't allowed to send from Messages. Allow it in Settings on that Mac.";
 // How long after the user pressed Send a Mac that was away still sends it.
@@ -114,12 +116,19 @@ export type Recipient = Pick<Draft, "address" | "chat" | "to">;
 const digits = (address: string) => address.replace(/\D/g, "");
 const isPhone = (address: string) => /^\+?[\d\s().-]{3,}$/.test(address.trim());
 const isEmail = (address: string) => /^\S+@\S+\.\S+$/.test(address.trim());
-// A number written with its country's code and one without are the same.
+const hasCountry = (phone: string) => /^\s*(\+|00)/.test(phone);
+// A number written with its country's code and one without are the same; two
+// written with theirs only when they are the same whole.
 const samePhone = (a: string, b: string) => {
   const [short, long] = [digits(a), digits(b)]
     .map((number) => number.replace(/^0+/, ""))
     .sort((x, y) => x.length - y.length) as [string, string];
-  return short === long || (short.length >= 8 && long.endsWith(short));
+  return (
+    short === long ||
+    (!(hasCountry(a) && hasCountry(b)) &&
+      short.length >= 8 &&
+      long.endsWith(short))
+  );
 };
 const sameAddress = (a: string, b: string) =>
   isPhone(a) && isPhone(b)
@@ -201,6 +210,16 @@ const textsSql = `
     AND ${written}
     AND (?3 IS NULL OR holds(said(message.text, message.attributedBody), ?3))
   ORDER BY message.date DESC LIMIT ?4`;
+
+// What the newest message of a conversation, by its id, went over: iMessage,
+// SMS or RCS.
+const serviceSql = `
+  SELECT message.service AS service
+  FROM chat
+    JOIN chat_message_join ON chat_message_join.chat_id = chat.ROWID
+    JOIN message ON message.ROWID = chat_message_join.message_id
+  WHERE chat.guid = ?1
+  ORDER BY chat_message_join.message_date DESC LIMIT 1`;
 
 // The texts of the user's own that came after a message, between two times,
 // that say what was sent to who it was sent to.
@@ -590,8 +609,19 @@ export class Imessage {
     }));
   }
 
+  // Whether a conversation goes over iMessage, as its newest message did.
+  private async overImessage(chat: string) {
+    const [newest] = await this.query<{ service: string | null }>(
+      "messages",
+      serviceSql,
+      [chat],
+    );
+    return newest?.service === "iMessage";
+  }
+
   // Who a conversation's id, a number or an email address is, as the user is
-  // told it: the conversation they have with them, when there is one.
+  // told it: the conversation they have with them, when there is one. A group
+  // over SMS is no one a text can go to.
   async recipient(to: string): Promise<Recipient> {
     const all = await this.all();
     const found =
@@ -600,6 +630,8 @@ export class Imessage {
         ({ group, people }) =>
           !group && people.some(({ address }) => sameAddress(address, to)),
       );
+    if (found?.group && !(await this.overImessage(found.id)))
+      throw new Error(notImessage);
     if (found)
       return {
         address: found.group ? null : (found.people[0]?.address ?? null),
@@ -654,14 +686,21 @@ export class Imessage {
         "The Mac that sends it was away when you pressed Send.",
       );
     if (this.current !== "ready") return end("failed", allowFirst);
-    const newest = await this.query<{ row: number }>(
-      "messages",
-      "SELECT ifnull(max(ROWID), 0) AS row FROM message",
-    ).catch(() => null);
-    if (!newest) {
+    const found = await Promise.all([
+      this.query<{ row: number }>(
+        "messages",
+        "SELECT ifnull(max(ROWID), 0) AS row FROM message",
+      ),
+      draft.chat !== null && this.overImessage(draft.chat),
+    ]).catch(() => null);
+    if (!found) {
       void this.poll();
       return end("failed", allowFirst);
     }
+    const [newest, imessage] = found;
+    // Someone last texted over SMS is texted at their address, over iMessage.
+    const chat = imessage ? draft.chat : null;
+    if (!chat && !draft.address) return end("failed", notImessage);
     const claim: Claim = {
       after: newest[0]!.row,
       at: Date.now(),
@@ -669,7 +708,7 @@ export class Imessage {
     };
     this.saved.texts[id] = { ...claim, approvedAt };
     await this.save();
-    const failure = await this.hand(draft);
+    const failure = await this.hand({ ...draft, chat });
     if (failure?.code === notAllowed) {
       void this.poll();
       return end("failed", allowFirst);

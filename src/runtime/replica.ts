@@ -534,12 +534,15 @@ export class Replica {
 
   // Writes one of a bot's files, as JSON, this server being its writer:
   // the data `value` gives when the change is made, in its term, or nothing
-  // when it gives nothing or the bot was deleted meanwhile. Settles with
+  // when it gives nothing or the bot was deleted meanwhile. `kept` is called
+  // once it is written here, before any other change of the bot. Settles with
   // whether it wrote, and whether every other server online has it.
   async write(
     botId: string,
     path: string,
-    value: () => { data: unknown; term?: number } | undefined,
+    value: () =>
+      | { data: unknown; term?: number; kept?: () => void }
+      | undefined,
   ) {
     const { sent } = await this.change(botId, async () => {
       const made = value();
@@ -552,7 +555,9 @@ export class Replica {
         await this.disk.writeFile(`${file}.tmp`, JSON.stringify(made.data));
         await this.disk.rename(`${file}.tmp`, file);
       }
-      return this.mine(botId, path, made.term);
+      const written = await this.mine(botId, path, made.term);
+      made.kept?.();
+      return written;
     });
     return sent === null
       ? { reached: false, wrote: false }
