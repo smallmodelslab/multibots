@@ -23,7 +23,9 @@ import { Webhooks, type SavedWebhook } from "./webhooks";
 // bot's inbox and runs on its own: the bot reaches Multiwork's tools as
 // itself, and its reply is the mail Multiwork shows in the conversation the
 // wake was about, on a server linked to the account the wake came from. The
-// link stays on this computer, sealed (multiwork.json).
+// link stays on this computer, sealed (multiwork.json). A Multiwork app
+// links its runtime to the account it is signed in as, and only that
+// account replaces the link.
 
 const appUrl = () =>
   (process.env.MULTIWORK_APP_URL ?? "https://multiwork.app").replace(
@@ -196,8 +198,8 @@ type Saved = {
   // The Multiwork linked, and the key it gave.
   url: string;
   key: string;
-  // The account, as publish_roster names it.
-  email: string | null;
+  // The account the key acts as.
+  email: string;
   // Whether Multiwork has taken this computer's bots since it was linked.
   published: boolean;
 };
@@ -244,8 +246,10 @@ export const signedWake = (
 class Dropped extends Error {}
 class Cancelled extends Error {}
 
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (each) => `&#${each.charCodeAt(0)};`);
 const page = (title: string, text: string) =>
-  `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font:16px system-ui;margin:20vh auto;max-width:28em;text-align:center"><h1 style="font-size:20px">${title}</h1><p>${text}</p>`;
+  `<!doctype html><meta charset="utf-8"><title>${escapeHtml(title)}</title><body style="font:16px system-ui;margin:20vh auto;max-width:28em;text-align:center"><h1 style="font-size:20px">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>`;
 
 export class Multiwork {
   private saved: Saved | null = null;
@@ -352,11 +356,24 @@ export class Multiwork {
     return done;
   }
 
-  // Signs in to Multiwork's MCP at `origin` (the runtime's own Multiwork
-  // when absent) as a bot runtime, as the user allows it in their browser,
-  // and keeps the key it gives. Linking again replaces the link before,
-  // whose bots move to this one as it publishes them.
-  async link(origin?: string) {
+  // Signs in to Multiwork's MCP as a bot runtime, as the user allows it in
+  // their browser, and keeps the key it gives: at the Multiwork an app
+  // names, only as the account it is signed in as; at the runtime's own
+  // Multiwork, as whoever allows it, when Multibots' own app asks. Linking
+  // again replaces the link before, whose bots move to this one as it
+  // publishes them.
+  async link(target?: { url: string; account: string } | null) {
+    if (
+      target != null &&
+      (typeof target !== "object" ||
+        typeof target.url !== "string" ||
+        typeof target.account !== "string" ||
+        !target.account.trim())
+    )
+      throw new Error(
+        "Update Multiwork to link this computer: it must name the account it's signed in as.",
+      );
+    const account = target?.account.trim() ?? null;
     if (this.unlinking)
       throw new Error("Wait for your bots to come off Multiwork first.");
     this.linking?.cancel();
@@ -371,7 +388,7 @@ export class Multiwork {
     this.options.onChange();
     const callback: Server = createServer();
     try {
-      const url = origin === undefined ? appUrl() : originOf(origin);
+      const url = target ? originOf(target.url) : appUrl();
       const resource = `${url}/mcp`;
       const json = async (to: string, init?: RequestInit) => {
         const response = await Promise.race([
@@ -430,28 +447,28 @@ export class Multiwork {
           }
           const given = at.searchParams.get("code");
           const refused = at.searchParams.get("error");
-          response
-            .writeHead(200, { "content-type": "text/html; charset=utf-8" })
-            .end(
-              given
-                ? page(
-                    "Multibots is linked to Multiwork",
-                    "You can close this tab.",
-                  )
-                : page(
-                    "Multibots isn't linked",
-                    "Go back to Multibots to try again.",
-                  ),
-            );
-          if (given) done(given);
-          else
-            fail(
-              new Error(
-                refused === "access_denied"
-                  ? "Linking was turned down in the browser."
-                  : `Multiwork didn't link this computer${refused ? ` (${refused})` : ""}.`,
+          const html = (text: string) =>
+            response
+              .writeHead(200, { "content-type": "text/html; charset=utf-8" })
+              .end(text);
+          if (given) {
+            html(
+              page(
+                "Multibots is linked to Multiwork",
+                "You can close this tab.",
               ),
             );
+            done(given);
+            return;
+          }
+          const why =
+            refused === "access_denied"
+              ? "Linking was turned down in the browser."
+              : refused === "account_mismatch"
+                ? `Your browser is signed in to Multiwork as another account. Sign in there as ${account}, then link again.`
+                : `Multiwork didn't link this computer${refused ? ` (${refused})` : ""}.`;
+          html(page("Multibots isn't linked", why));
+          fail(new Error(why));
         });
       });
       code.catch(() => undefined);
@@ -469,6 +486,8 @@ export class Multiwork {
         // an app that only uses Multiwork; its consent page says so.
         scope: "bots",
         state,
+        // Multiwork refuses the link as another account than this.
+        ...(account ? { account } : {}),
       }))
         authorize.searchParams.set(name, value);
       this.options.openUrl(authorize.toString());
@@ -483,20 +502,30 @@ export class Multiwork {
           );
         }),
       ]).finally(() => clearTimeout(expire));
-      const { access_token: key } = await json(String(server.token_endpoint), {
-        body: new URLSearchParams({
-          client_id: String(clientId),
-          code: given,
-          code_verifier: verifier,
-          grant_type: "authorization_code",
-          redirect_uri: redirect,
-          resource,
-        }),
-        method: "POST",
-      });
+      const { access_token: key, account: linked } = await json(
+        String(server.token_endpoint),
+        {
+          body: new URLSearchParams({
+            client_id: String(clientId),
+            code: given,
+            code_verifier: verifier,
+            grant_type: "authorization_code",
+            redirect_uri: redirect,
+            resource,
+          }),
+          method: "POST",
+        },
+      );
       if (typeof key !== "string") throw new Error("Multiwork gave no key.");
+      if (typeof linked !== "string")
+        throw new Error("Multiwork didn't say which account it linked.");
+      // Nothing is replaced, nor published, for another account.
+      if (account && !sameAccount(linked, account))
+        throw new Error(
+          `Multiwork linked ${linked}, not ${account}. Sign in to Multiwork as ${account} in your browser, then link again.`,
+        );
       if (attempt !== this.attempt) return;
-      this.saved = { email: null, key, published: false, url };
+      this.saved = { email: linked, key, published: false, url };
       this.publishError = null;
       this.catalog = null;
       await this.write();
@@ -658,7 +687,7 @@ export class Multiwork {
       : [];
     if (this.saved !== saved || this.unlinking) return;
     this.hooks.listen(new Map(bots.map((bot) => [bot.id, bot.hook])));
-    const published = await this.tool(
+    await this.tool(
       "publish_roster",
       {
         bots: bots.map(({ accessories, hook, hue, id, name, working }) => ({
@@ -673,20 +702,8 @@ export class Multiwork {
       null,
     );
     if (this.saved !== saved) return;
-    // The account the roster went to, which settings show as linked and
-    // wakes must come from.
-    let email: unknown = null;
-    try {
-      email = (JSON.parse(published) as { account?: { email?: unknown } })
-        .account?.email;
-    } catch {
-      // Not JSON: no account to show.
-    }
-    const account = typeof email === "string" ? email : saved.email;
-    const changed =
-      !saved.published || account !== saved.email || this.publishError;
+    const changed = !saved.published || this.publishError;
     saved.published = true;
-    saved.email = account;
     this.publishError = null;
     if (!changed) return;
     await this.write();
@@ -725,8 +742,6 @@ export class Multiwork {
       });
       return;
     }
-    if (!saved.email)
-      throw new Error("Multiwork hasn't said which account this is yet.");
     if (!sameAccount(wake.user?.email ?? null, saved.email)) {
       logError(
         "multiwork",

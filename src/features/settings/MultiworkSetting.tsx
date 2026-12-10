@@ -63,8 +63,7 @@ export const MultiworkSetting = ({
         ) : shown ? (
           <span className="text-destructive">{shown}</span>
         ) : multiwork.linked ? (
-          (multiwork.linked.email ??
-          `Linked to ${new URL(multiwork.linked.url).host}`)
+          multiwork.linked.email
         ) : (
           "Your bots answer what you ask them under an email, and the mail they watch, in Multiwork."
         )

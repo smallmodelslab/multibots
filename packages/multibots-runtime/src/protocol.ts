@@ -9,7 +9,7 @@ import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 // The protocol this package speaks. A runtime answers GUIs of any protocol
 // from its `minimum` to its own; a GUI of a newer one has the runtime
 // update, and one of an older one than the runtime's `minimum` is too old.
-export const protocol = 2;
+export const protocol = 3;
 
 // When a routine wakes its bot: a time, once or every week on chosen days,
 // or every so many minutes within hours of chosen days; or whenever its
@@ -422,10 +422,10 @@ export type ChannelName = "stable" | "nightly";
 // What the runtime tells every GUI about this computer and the user's.
 // This computer's link to the user's Multiwork, whose bots are these:
 // Multiwork wakes a bot by mail it sees, and the bot answers by mail there.
-// `email` is the Multiwork account, once Multiwork has named it.
+// `email` is the Multiwork account the link acts as.
 export type MultiworkState = {
   // The account linked, once Multiwork took this computer's bots.
-  linked: { url: string; email: string | null } | null;
+  linked: { url: string; email: string } | null;
   // A link waiting for the user to allow it in their browser, then for
   // Multiwork to take this computer's bots the first time.
   linking: "browser" | "publishing" | null;
@@ -508,11 +508,14 @@ export type Runtime = {
   // Signs m11 in to Multidesktop's cloud, so bots reach the user's other
   // computers.
   signInMultidesktop: () => void;
-  // Links this computer to the user's Multiwork at `url` (an origin; the
-  // runtime's own when absent), opening its sign-in in the browser
-  // (`open`), and settles once they allow it; or unlinks it, a link being
-  // made included, which takes its bots off Multiwork.
-  linkMultiwork: (url?: string) => void;
+  // Links this computer to the user's Multiwork, opening its sign-in in
+  // the browser (`open`), and settles once they allow it: a Multiwork app
+  // names its origin and the account it is signed in as, and the link is
+  // made, replacing the one before, only as that account; Multibots' own
+  // app names none, for the runtime's own Multiwork as whoever allows it.
+  // Or unlinks it, a link being made included, which takes its bots off
+  // Multiwork.
+  linkMultiwork: (to?: { url: string; account: string }) => void;
   unlinkMultiwork: () => void;
   // The bots of Grok Bot's app on this computer, to bring over.
   grokBots: () => GrokRecipe[];
