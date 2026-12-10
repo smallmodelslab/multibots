@@ -5,6 +5,7 @@ import {
   protocol,
   type BotStatus,
   type Command,
+  type RunsOn,
 } from "@wrkrsh/multibots-runtime";
 import { Bots, mergeConversations } from "../../src/runtime/bots";
 import { checkKey, claudeModel } from "../../src/runtime/claude";
@@ -90,6 +91,12 @@ export class Cloud extends DurableObject<Env> {
   >();
   private asks = 0;
   private scheduling = false;
+  // It is being turned off: no server any more, it takes no copies, so no
+  // computer lets its own go for those here.
+  private leaving = false;
+  // What turns it on or off, or changes what it was turned on with, one at a
+  // time.
+  private turn: Promise<unknown> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -142,7 +149,7 @@ export class Cloud extends DurableObject<Env> {
       protocol,
       running: bots.running(),
       screen: null,
-      server: true,
+      server: !this.leaving,
       voice: null,
     });
     const peers = {
@@ -291,8 +298,18 @@ export class Cloud extends DurableObject<Env> {
     };
   }
 
+  private inTurn<T>(work: () => Promise<T>) {
+    const done = this.turn.then(work);
+    this.turn = done.catch(() => {});
+    return done;
+  }
+
   // Turns this cloud on, or gives the one the user has another key.
-  async turnOn(place: Place, setup: Setup): Promise<{ error?: string }> {
+  turnOn(place: Place, setup: Setup) {
+    return this.inTurn(() => this.claim(place, setup));
+  }
+
+  private async claim(place: Place, setup: Setup): Promise<{ error?: string }> {
     const before = this.server?.setup;
     if (before && before.code !== setup.code)
       return {
@@ -376,24 +393,37 @@ export class Cloud extends DurableObject<Env> {
     // For another computer, which the one asking doesn't reach itself.
     const [, hostId, rest] = /^\/to\/([^/]+)(\/.+)$/.exec(path) ?? [];
     if (hostId && rest) return this.ask(hostId, rest, body);
-    if (path === "/code") {
-      server.setup.code = (body as { code: string }).code;
-      await this.save(server.setup);
-      // Each computer comes back once it has the new code.
-      for (const [hostId, { socket }] of [...this.links]) {
-        this.drop(hostId);
-        socket.close(1000, "The pairing code changed.");
-      }
-      return null;
-    }
-    if (path === "/off") return this.turnOff();
+    if (path === "/code" || path === "/key")
+      return this.inTurn(async () => {
+        const { setup } = this.server ?? {};
+        if (!setup) throw new Error("Multibots Cloud was turned off.");
+        if (path === "/key") {
+          const { key } = body as { key: string };
+          await checkKey(key, this.env.ANTHROPIC_URL);
+          setup.key = key;
+          await this.save(setup);
+          return null;
+        }
+        setup.code = (body as { code: string }).code;
+        await this.save(setup);
+        // Each computer comes back once it has the new code.
+        for (const [hostId, { socket }] of [...this.links]) {
+          this.drop(hostId);
+          socket.close(1000, "The pairing code changed.");
+        }
+        return null;
+      });
+    if (path === "/off") return this.inTurn(() => this.turnOff());
+    if (this.leaving && path === "/replicate")
+      throw new Error("Multibots Cloud is being turned off.");
     return server.answer(path, body);
   }
 
   // Forgets everything once one of the user's servers has every bot, none set
-  // to run here any more.
+  // to run here any more. When that fails, it goes on as it was.
   private async turnOff() {
-    const { bots, place, replica, setup } = this.server!;
+    if (!this.server) return null;
+    const { bots, place, replica, setup } = this.server;
     const servers = () =>
       [...this.links.values()].flatMap(({ info }) =>
         info.server ? [info.id] : [],
@@ -402,31 +432,55 @@ export class Cloud extends DurableObject<Env> {
       throw new Error(
         "Turn on server mode on one of your computers first, so it keeps your bots.",
       );
-    for (const botId of replica.ids()) {
-      const got = await bots.handle({ botId, type: "bot.get" });
-      if (
-        (got as { bot: { runsOn?: { id: string } } } | null)?.bot.runsOn?.id ===
-        place.id
-      )
-        await this.server!.answer("/call", {
-          botId,
-          runsOn: null,
-          type: "bot.update",
-        } satisfies Command);
-    }
-    await bots.close();
-    let kept = false;
-    for (let pass = 0; pass < 3 && !kept; pass += 1)
-      for (const id of servers())
-        if ((await replica.hand(id).catch(() => null))?.size === 0) kept = true;
-    if (!kept) {
-      await this.open(place, setup);
+    const runOn = (botId: string, runsOn: RunsOn | null) =>
+      this.server!.answer("/call", {
+        botId,
+        runsOn,
+        type: "bot.update",
+      } satisfies Command);
+    const hand = async () => {
+      for (let pass = 0; pass < 3; pass += 1)
+        for (const id of servers())
+          if ((await replica.hand(id).catch(() => null))?.size === 0) return;
       throw new Error(
         "None of your computers took every bot. Try again in a moment.",
       );
+    };
+    const pinned: [string, RunsOn][] = [];
+    try {
+      for (const botId of replica.ids()) {
+        const got = (await bots.handle({ botId, type: "bot.get" })) as {
+          bot: { runsOn?: RunsOn | null };
+        } | null;
+        const runsOn = got?.bot.runsOn;
+        if (runsOn?.id !== place.id) continue;
+        await runOn(botId, null);
+        pinned.push([botId, runsOn]);
+      }
+      await bots.close();
+      this.leaving = true;
+      this.tell({ host: this.server.self() });
+      await hand();
+      await endSandbox(this.ctx, this.env).catch((error: unknown) => {
+        console.error("A sandbox wasn't deleted.", messageOf(error));
+        throw new Error(
+          "The cloud's Linux machine couldn't be deleted. Try again in a moment.",
+        );
+      });
+      // One that took them still has them.
+      await hand();
+    } catch (error) {
+      this.leaving = false;
+      // What the computers did meanwhile is taken first.
+      await this.ctx.storage.put("unsettled", true);
+      await this.open(place, setup);
+      this.tell({ host: this.server.self() });
+      for (const [botId, runsOn] of pinned)
+        await runOn(botId, runsOn).catch(() => {});
+      throw error;
     }
-    await endSandbox(this.ctx, this.env);
     this.server = null;
+    this.leaving = false;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     for (const { socket } of this.links.values())
@@ -574,6 +628,7 @@ export class Cloud extends DurableObject<Env> {
   // Listens to these webhooks here, as the computers do over the relay: each
   // is told to call this cloud.
   private listen(id: string, webhooks: Map<string, SavedWebhook>) {
+    this.webhooks = webhooks;
     for (const [routineId, saved] of webhooks) {
       const as = JSON.stringify([saved.listen, saved.sender, saved.secret]);
       if (this.listening.get(routineId) === as) continue;
@@ -588,6 +643,8 @@ export class Cloud extends DurableObject<Env> {
             () => this.server?.bots.registered(routineId, saved),
             (error: unknown) => {
               this.listening.delete(routineId);
+              this.listenAgainAt ??= Date.now() + 60_000;
+              this.later();
               console.error("A webhook wasn't registered.", messageOf(error));
             },
           ),
@@ -597,6 +654,9 @@ export class Cloud extends DurableObject<Env> {
       if (!webhooks.has(routineId)) this.listening.delete(routineId);
   }
   private readonly listening = new Map<string, string>();
+  private webhooks = new Map<string, SavedWebhook>();
+  // When those that couldn't be registered are tried again.
+  private listenAgainAt: number | null = null;
 
   // A request to a webhook this cloud listens to, settling once it is kept;
   // false once the cloud was turned off.
@@ -617,6 +677,10 @@ export class Cloud extends DurableObject<Env> {
     if (!server) return;
     this.sweep();
     server.bots.tick();
+    if (this.listenAgainAt !== null && this.listenAgainAt <= Date.now()) {
+      this.listenAgainAt = null;
+      this.listen(server.place.id, this.webhooks);
+    }
     await this.schedule();
   }
 
@@ -642,7 +706,11 @@ export class Cloud extends DurableObject<Env> {
         ? storage.put("unsettled", true)
         : storage.delete("unsettled"));
     const due = server.bots.next(now);
-    const next = Math.min(due ?? Infinity, pending ? now + 15_000 : Infinity);
+    const next = Math.min(
+      due ?? Infinity,
+      pending ? now + 15_000 : Infinity,
+      this.listenAgainAt ?? Infinity,
+    );
     const set = await storage.getAlarm();
     if (next === Infinity) {
       if (set !== null) await storage.deleteAlarm();

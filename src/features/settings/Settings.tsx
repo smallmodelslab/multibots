@@ -68,7 +68,7 @@ export const Settings = ({ state }: { state: AppState }) => {
               note="Runs your bots while your computers sleep. It keeps a copy of every bot and your pairing code."
               title="Cloud"
             >
-              <CloudSetting cloud={state.cloud} />
+              <CloudSetting state={state} />
             </SettingsSection>
           ) : null}
           {self.server ? (

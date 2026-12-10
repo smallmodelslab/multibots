@@ -243,13 +243,15 @@ const VoiceControls = ({
       label={
         cloud
           ? "Voice chats run on your computers: pick one under Runs on in its details"
-          : "Start voice chat"
+          : voice
+            ? "Start voice chat"
+            : "Voice chats need a ChatGPT sign-in, or transcription and speech models, on its server: add them there in Settings"
       }
     >
       <button
+        aria-disabled={!voice || undefined}
         aria-label="Start voice chat"
         className="icon-button"
-        disabled={!voice}
         onClick={() => voice && void startVoiceChat(bot, voice)}
         type="button"
       >

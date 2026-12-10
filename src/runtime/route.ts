@@ -24,6 +24,21 @@ export const reads = new Set<Command["type"]>([
   "whiteboard.image",
 ]);
 
+// A server with little memory takes only so much with a message, files
+// included.
+const checkSize = (server: HostInfo, command: Command) => {
+  if (!server.largest || command.type !== "bot.send") return;
+  const bytes = command.uploads.reduce(
+    (sum, { data }) => sum + data.length * 0.75,
+    0,
+  );
+  if (bytes > server.largest) throw tooMuch(server.name, server.largest);
+};
+export const tooMuch = (name: string, largest: number) =>
+  new Error(
+    `${name} takes at most ${largest / (1024 * 1024)} MB of files with a message.`,
+  );
+
 const tooOld = (server: HostInfo) =>
   new Error(`Update Multibots on ${server.name} first.`);
 
@@ -86,6 +101,7 @@ export const router =
         throw new Error("None of your Multibots servers is online.");
       const server = online.find(takes);
       if (!server) throw tooOld(online[0]!);
+      checkSize(server, command);
       return peers.call(server.id, command);
     }
     if (!("botId" in command)) return here.handle(command);
@@ -111,16 +127,7 @@ export const router =
       if ("result" in done) return done.result;
       const writer = peers.servers().find(({ id }) => id === done.to);
       if (writer && !takes(writer)) throw tooOld(writer);
-      if (writer?.largest && command.type === "bot.send") {
-        const bytes = command.uploads.reduce(
-          (sum, { data }) => sum + data.length * 0.75,
-          0,
-        );
-        if (bytes > writer.largest)
-          throw new Error(
-            `${writer.name} takes at most ${writer.largest / (1024 * 1024)} MB of files with a message.`,
-          );
-      }
+      if (writer) checkSize(writer, command);
       try {
         return await peers.handOn(done.to, command);
       } catch (error) {

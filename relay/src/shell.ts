@@ -74,8 +74,18 @@ export const sandboxShell = (
         .map((file) => [file.path, file]),
     );
 
-  // The machine, awake, and for at least this long after.
-  const machine = async (timeoutMs: number) => {
+  // The machine, awake, and for at least this long after: one command finds
+  // or makes it at a time, so they share one.
+  let waking: Promise<unknown> = Promise.resolve();
+  const machine = (timeoutMs: number) => {
+    const awake = waking.then(
+      () => wake(timeoutMs),
+      () => wake(timeoutMs),
+    );
+    waking = awake;
+    return awake;
+  };
+  const wake = async (timeoutMs: number) => {
     const apiKey = env.E2B_API_KEY;
     if (!apiKey) throw new Error("Multibots Cloud has no shell yet.");
     const id = await ctx.storage.get<string>("sandbox");
@@ -142,11 +152,20 @@ export const sandboxShell = (
       return !known || known.at !== at || known.size !== size;
     });
     const removed = [...before.keys()].filter((path) => !files.has(path));
+    const folders = removed.flatMap((path) =>
+      path.includes("/") ? [path.slice(0, path.lastIndexOf("/"))] : [],
+    );
     await box.commands.run(
       [
         `mkdir -p ${quote(folder)}`,
         ...(removed.length
           ? [`cd ${quote(folder)} && rm -f -- ${removed.map(quote).join(" ")}`]
+          : []),
+        // A folder left empty goes, as a file may take its place.
+        ...(folders.length
+          ? [
+              `{ rmdir -p --ignore-fail-on-non-empty -- ${[...new Set(folders)].map(quote).join(" ")} 2>/dev/null || true; }`,
+            ]
           : []),
       ].join(" && "),
       { user },
@@ -175,6 +194,13 @@ export const sandboxShell = (
   const pull = async (box: Sandbox, folder: string) => {
     const before = agreed(folder);
     const now = await there(box, folder);
+    // Removals first, so a file or folder that took another's place finds it
+    // gone.
+    for (const path of before.keys())
+      if (!now.has(path)) {
+        await disk.rm(`${folder}/${path}`, { force: true });
+        forget(folder, path);
+      }
     const changed = [...now].filter(
       ([path, { seen, size }]) =>
         before.get(path)?.seen !== seen && size <= largest,
@@ -205,11 +231,6 @@ export const sandboxShell = (
         agree(folder, { at: mtimeMs, path, seen, size });
       }
     }
-    for (const path of before.keys())
-      if (!now.has(path)) {
-        await disk.rm(`${folder}/${path}`, { force: true });
-        forget(folder, path);
-      }
   };
 
   // One folder's files cross one way at a time, though commands may run

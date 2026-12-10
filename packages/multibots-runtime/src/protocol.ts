@@ -573,9 +573,9 @@ export type Runtime = {
   // Takes another computer's pairing code, or makes a new one (null).
   pair: (code: string | null) => void;
   // Turns Multibots Cloud on for the user's computers, with an invite and the
-  // Anthropic API key its bots run on; or with the invite it has, gives it
-  // another key.
+  // Anthropic API key its bots run on, or gives it another key.
   turnOnCloud: (invite: string, key: string) => void;
+  changeCloudKey: (key: string) => void;
   // Turns it off for all of them, once one of them has every bot.
   turnOffCloud: () => void;
   // The models a server serves, with the context window it says each has,

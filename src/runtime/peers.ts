@@ -178,8 +178,8 @@ export class Peers {
     return this.cloud?.address;
   }
 
-  // Turns the user's cloud on, or gives the one they have another key; every
-  // computer that holds the pairing code reaches it then.
+  // Turns the user's cloud on; every computer that holds the pairing code
+  // reaches it then.
   async turnOnCloud(invite: string, key: string, timeZone: string) {
     const answer = await fetch(`${relay}/cloud`, {
       body: JSON.stringify({ code: this.code, invite, key, timeZone }),
@@ -194,6 +194,12 @@ export class Peers {
     if (!said?.address)
       throw new Error(said?.error ?? "Multibots Cloud can't be reached.");
     await this.setCloud(said.address);
+  }
+
+  // Gives the cloud another key for its bots to run on.
+  async changeCloudKey(key: string) {
+    if (!this.cloud) throw new Error("Multibots Cloud is off.");
+    await askAt(this.cloud.address, this.code, "/key", { key });
   }
 
   // Settles once another server has every bot, and the cloud keeps nothing.
@@ -212,10 +218,13 @@ export class Peers {
   private async setCloud(address: string) {
     if (this.cloud?.address === address) return;
     this.cloud?.link?.stop();
+    this.unlinked();
     this.cloud = { address, id: null, link: null };
     await writeSealed(this.options.cloudFile, { address });
     this.follow();
     this.options.onHosts();
+    // The others reached already hear of it too.
+    this.hostChanged();
   }
 
   private async forgetCloud(address: string) {

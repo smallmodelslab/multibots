@@ -47,6 +47,7 @@ export const runtimeMethods = [
   "allowImessage",
   "allowScreen",
   "cancelConnectModel",
+  "changeCloudKey",
   "connectModel",
   "connectPlugin",
   "disconnectModel",

@@ -1100,6 +1100,8 @@ export const serve = async (again: string[]) => {
       tracked("turn-on-cloud", () =>
         peers.turnOnCloud(invite, key, localZone()),
       ) as never,
+    changeCloudKey: (key) =>
+      tracked("change-cloud-key", () => peers.changeCloudKey(key)) as never,
     turnOffCloud: () =>
       tracked("turn-off-cloud", () => peers.turnOffCloud()) as never,
     servedModels: (address, key) => own.served(address, key) as never,

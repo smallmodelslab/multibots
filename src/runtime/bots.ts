@@ -75,6 +75,7 @@ import type { Multiwork, RosterBot } from "./multiwork";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { deleted, type Replica } from "./replica";
+import { tooMuch } from "./route";
 import { botTools, type Shell } from "./tools";
 import { startOwnVoiceCall, type VoiceCall } from "./voice";
 import { newHook, type SavedWebhook } from "./webhook";
@@ -1696,15 +1697,24 @@ export class Bots {
   private async keep(botId: string, uploads: Upload[]) {
     if (uploads.length > uploadLimits.count)
       throw new Error(`A message carries at most ${uploadLimits.count} files.`);
+    const { hostName, largest } = this.options;
+    // One that takes less than one file may be takes no more in all.
+    if (
+      largest < uploadLimits.bytes &&
+      uploads.reduce(
+        (sum, { data }) => sum + Buffer.byteLength(data, "base64"),
+        0,
+      ) > largest
+    )
+      throw tooMuch(hostName, largest);
     const dir = this.folder(botId, "files", "attachments");
     await this.options.disk.mkdir(dir, { recursive: true });
     const kept: Attachment[] = [];
     for (const upload of uploads) {
       const data = Buffer.from(upload.data, "base64");
-      const limit = Math.min(uploadLimits.bytes, this.options.largest);
-      if (data.length > limit)
+      if (data.length > uploadLimits.bytes)
         throw new Error(
-          `${upload.name} is larger than ${limit / (1024 * 1024)} MB.`,
+          `${upload.name} is larger than ${uploadLimits.bytes / (1024 * 1024)} MB.`,
         );
       const original = basename(upload.name.replaceAll("\\", "/")) || "file";
       const extension = extname(original);

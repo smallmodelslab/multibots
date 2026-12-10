@@ -3,7 +3,7 @@ import { magic, openWith, sealWith } from "../../src/runtime/sealed";
 
 // A cloud's copies of the bots in its Durable Object's SQLite, as a disk
 // (src/runtime/disk.ts): each file in pieces, as a value there holds at most
-// 2 MB. A folder is there while a file in it is.
+// 2 MB. A folder is there while a file in it is, and nothing is in a file.
 
 const piece = 1_900_000;
 
@@ -39,6 +39,19 @@ export const storedDisk = (
         ...under(path),
       )
       .toArray().length > 0;
+  // Nothing is made where a folder is, or in a file.
+  const free = (path: string) => {
+    if (holds(path)) throw failed("EISDIR", path);
+    inFolders(path);
+  };
+  const inFolders = (path: string) => {
+    for (
+      let at = path.lastIndexOf("/");
+      at > 0;
+      at = path.lastIndexOf("/", at - 1)
+    )
+      if (stat(path.slice(0, at))) throw failed("ENOTDIR", path);
+  };
   const remove = (path: string) => {
     sql.exec("DELETE FROM files WHERE path = ?", path);
     sql.exec("DELETE FROM pieces WHERE path = ?", path);
@@ -63,6 +76,7 @@ export const storedDisk = (
     const bytes = typeof data === "string" ? Buffer.from(data) : data;
     const before = stat(path);
     if (options && (before || holds(path))) throw failed("EEXIST", path);
+    free(path);
     storage.transactionSync(() => {
       remove(path);
       // Never the time it had, which a look for changes goes by: time stands
@@ -116,7 +130,10 @@ export const storedDisk = (
         size: file?.size ?? 0,
       };
     },
-    mkdir: async () => {},
+    mkdir: async (path) => {
+      if (stat(path)) throw failed("EEXIST", path);
+      inFolders(path);
+    },
     readFile,
     readSealed: async <T>(path: string) =>
       stat(path) ? unseal<T>(await readFile(path)) : null,
@@ -124,6 +141,9 @@ export const storedDisk = (
       if (!stat(from)) {
         // A folder takes its files along.
         if (!holds(from)) throw failed("ENOENT", from);
+        if (stat(to)) throw failed("ENOTDIR", to);
+        if (holds(to)) throw failed("ENOTEMPTY", to);
+        inFolders(to);
         storage.transactionSync(() => {
           for (const table of ["files", "pieces"])
             sql.exec(
@@ -135,6 +155,8 @@ export const storedDisk = (
         });
         return;
       }
+      if (from === to) return;
+      free(to);
       storage.transactionSync(() => {
         remove(to);
         for (const table of ["files", "pieces"])
@@ -152,7 +174,10 @@ export const storedDisk = (
             );
       });
     },
-    rmdir: async () => {},
+    rmdir: async (path) => {
+      if (stat(path)) throw failed("ENOTDIR", path);
+      if (holds(path)) throw failed("ENOTEMPTY", path);
+    },
     unseal,
     writeFile,
     writeSealed: (path, value) =>
