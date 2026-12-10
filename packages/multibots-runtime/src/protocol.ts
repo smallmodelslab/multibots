@@ -9,7 +9,7 @@ import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 // The protocol this package speaks. A runtime answers GUIs of any protocol
 // from its `minimum` to its own; a GUI of a newer one has the runtime
 // update, and one of an older one than the runtime's `minimum` is too old.
-export const protocol = 3;
+export const protocol = 4;
 
 // When a routine wakes its bot: a time, once or every week on chosen days,
 // or every so many minutes within hours of chosen days; or whenever its
@@ -452,6 +452,11 @@ export type RuntimeState = {
   multidesktop: MultidesktopState;
   chrome: ChromeState;
   multiwork: MultiworkState;
+  // What the Multibots app sealed before the runtime and has yet to hand
+  // over, in words ("your ChatGPT sign-in"): the runtime goes without it
+  // until the latest Multibots app opens once, or the user sets it up
+  // again.
+  heldByApp: string[];
   // Whether this computer tells us which features are used and what fails.
   analytics: boolean;
 };
@@ -538,7 +543,8 @@ export type Runtime = {
   registerRenderer: (command: string[]) => void;
   // The files of the data folder still sealed by the Multibots app of
   // before the runtime, by their paths in it, which that app's identity
-  // alone opens. The runtime starts once each is handed over.
+  // alone opens. The runtime goes without them meanwhile, and starts again
+  // once the last is handed over.
   sealedFiles: () => string[];
   // One of them, opened: the runtime seals it its own way, and replaces
   // the app's bytes only once it has opened its own copy again. With

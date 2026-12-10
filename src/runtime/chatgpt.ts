@@ -53,7 +53,8 @@ export class Chatgpt {
 
   private async save(tokens: Tokens) {
     this.tokens = tokens;
-    await writeSealed(this.file, tokens);
+    // A sign-in the user makes replaces one the Multibots app still holds.
+    await writeSealed(this.file, tokens, { replace: true });
   }
 
   // Shows a code to enter at OpenAI and waits until it is entered, it

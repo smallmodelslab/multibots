@@ -363,7 +363,7 @@ export class Multiwork {
     const done = this.writes.then(() =>
       saved === this.saved
         ? saved
-          ? writeSealed(this.file, saved)
+          ? writeSealed(this.file, saved, { replace: true })
           : removeSealed(this.file)
         : undefined,
     );

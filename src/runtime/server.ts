@@ -210,8 +210,18 @@ const lost: { [file: string]: string } = {
 const needed = (file: string) =>
   `Multibots couldn't open ${file}, which it saved before this update. If your system asked whether Multibots may use its keychain, allow it, then try again. Otherwise move ${file} out of ${dataFolder()} and try again to go on without it: ${lost[file] ?? "what it held is set up again"}.`;
 
+// What the user goes without while the Multibots app still holds a file.
+const held = (file: string) =>
+  ({
+    "chatgpt.json": "your ChatGPT sign-in",
+    "multiwork.json": "this computer's Multiwork link",
+    "own-models.json": "your own models",
+    "pairing.json": "your pairing with your other computers",
+    "plugins.json": "your Composio key",
+  })[file] ?? "your bots' webhooks";
+
 // What a GUI may ask before the runtime has started, such as handing over
-// what it needs to start.
+// what it held before it.
 const early = new Set<Method>([
   "handOver",
   "quit",
@@ -259,21 +269,23 @@ export const serve = async (again: string[]) => {
     else openInBrowser(url);
   };
 
-  // Everything else waits for the runtime to start, which waits for the
-  // app's credentials to be handed over.
+  // Everything else waits for the runtime to start. It never waits for the
+  // Multibots app: what the app sealed before it, the runtime goes without
+  // until the app, updated, hands it over, and then starts again to take it
+  // up.
   let started = () => {};
   const ready = new Promise<void>((done) => (started = done));
   let methods: {
     [M in Method]?: (...args: never[]) => unknown;
   } = {};
   let sealed = await appSealed(home);
-  let handed = () => {};
-  const allHanded = new Promise<void>((done) => (handed = done));
+  const heldAtStart = sealed.length > 0;
+  // The GUIs hear what is still held, once the runtime tells them anything.
+  let heldChanged = () => {};
   const reseal = async () => {
     sealed = await appSealed(home);
-    if (!sealed.length) handed();
+    heldChanged();
   };
-  if (!sealed.length) handed();
   let stopping: Promise<void> | null = null;
   let shutDown = async () => {};
   const stop = (code: number) =>
@@ -297,7 +309,11 @@ export const serve = async (again: string[]) => {
         if (!sealed.includes(file))
           throw new Error(`${file} isn't sealed by the Multibots app.`);
         let note: string | null = null;
-        if (opened) await writeSealed(join(home, file), value, true);
+        if (opened)
+          await writeSealed(join(home, file), value, {
+            check: true,
+            replace: true,
+          });
         else if (tolerated(file)) {
           await rename(join(home, file), join(home, `${file}.unopened`));
           note = withoutIt(file);
@@ -306,6 +322,10 @@ export const serve = async (again: string[]) => {
           });
         } else throw new Error(needed(file));
         await reseal();
+        // All handed over: started again, as for a new release, to take up
+        // what the runtime went without.
+        if (heldAtStart && !sealed.length)
+          setTimeout(() => void stop(moving), 100);
         return note;
       })() as never,
     registerRenderer: (command) =>
@@ -415,7 +435,6 @@ export const serve = async (again: string[]) => {
   });
   if (!(await listen(server, path))) return null;
   if (process.platform === "win32") await writeToken();
-  await allHanded;
 
   const { id: hostId, first } = await computerId(home);
   await startAnalytics(home, hostId, first);
@@ -846,12 +865,19 @@ export const serve = async (again: string[]) => {
     },
     chrome: browser.state(),
     multiwork: multiwork.state(),
+    heldByApp: [...new Set(sealed.map(held))],
     pairing: peers.pairing(),
     tailscale: peers.tailscale,
     analytics: analyticsOn(),
     user,
   });
-  const pushState = async () => emit("state", state());
+  const pushState = async () => {
+    // One the user has since saved anew, as by signing in again, is no
+    // longer the app's.
+    if (sealed.length) sealed = await appSealed(home);
+    emit("state", state());
+  };
+  heldChanged = () => void pushState();
 
   await chatgpt.load();
   await own.load();

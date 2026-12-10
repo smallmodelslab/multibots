@@ -32,7 +32,7 @@ import {
   type Host,
 } from "@wrkrsh/multibots-runtime";
 import type { Copy, Manifests } from "./replica";
-import { readSealed, writeSealed } from "./seal";
+import { heldByApp, readSealed, writeSealed } from "./seal";
 
 // Multibots on the user's other computers, found and reached over their
 // tailnet: nothing on the internet between them. Each client listens on its
@@ -144,10 +144,14 @@ export class Peers {
     },
   ) {}
 
-  // The first launch makes a code of its own.
+  // The first launch makes a code of its own. While the Multibots app
+  // still holds the code, this computer goes by one it keeps to itself,
+  // until the app hands its own over or the user pairs.
   async load() {
     const saved = await readSealed<{ code: string }>(this.options.file);
     if (saved) this.code = saved.code;
+    else if (await heldByApp(this.options.file))
+      this.code = codeFrom(randomBytes(codeLength));
     else await this.pair(null);
   }
 
@@ -166,7 +170,7 @@ export class Peers {
       typed === null ? codeFrom(randomBytes(codeLength)) : normalizeCode(typed);
     if (code.length !== codeLength)
       throw new Error("A pairing code has 20 letters and digits.");
-    await writeSealed(this.options.file, { code });
+    await writeSealed(this.options.file, { code }, { replace: true });
     this.code = code;
     for (const peer of this.peers.values()) peer.stop.abort();
     this.peers.clear();
