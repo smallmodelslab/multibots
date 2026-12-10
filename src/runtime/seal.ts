@@ -6,7 +6,7 @@ import {
   randomBytes,
 } from "node:crypto";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import { dataFolder } from "@wrkrsh/multibots-runtime/connect";
 
@@ -21,9 +21,7 @@ import { dataFolder } from "@wrkrsh/multibots-runtime/connect";
 // A sealed file: these bytes, a nonce, the tag and the text, sealed with
 // AES-256-GCM. A file that starts with `{` is unsealed JSON; any other was
 // sealed by the Multibots app before the runtime, with Electron's
-// safeStorage, which only that app opens: the runtime reads it as absent and
-// never writes over it unasked, until the app hands it over (`handOver`) or
-// the user saves a new one.
+// safeStorage, which only that app opens (`handedOver`).
 const magic = Buffer.from("MBS1");
 
 // A program's output, or why it failed: its exit code, what it said, and
@@ -294,17 +292,9 @@ export const unseal = async <T>(saved: Buffer) => {
   ) as T;
 };
 
-// What a sealed file holds; null when there is none, or only the Multibots
-// app's, which the runtime goes without until it is handed over.
 export const readSealed = async <T>(file: string): Promise<T | null> => {
   const saved = await readFile(file).catch(() => null);
-  return saved && !sealedByApp(saved) ? unseal<T>(saved) : null;
-};
-
-// Whether a file is the Multibots app's, still to be handed over.
-export const heldByApp = async (file: string) => {
-  const saved = await readFile(file).catch(() => null);
-  return Boolean(saved?.length && sealedByApp(saved));
+  return saved ? unseal<T>(saved) : null;
 };
 
 // Each file's writes and its removal, in the order they were asked for.
@@ -319,20 +309,10 @@ const inTurn = (file: string, make: () => Promise<unknown>) => {
 
 // Written whole or not at all, so one cut short when the runtime is killed
 // leaves the one before. With `check`, the copy is opened again and must
-// hold the value before it replaces what was there. A file the Multibots
-// app still holds is replaced only when the user saves a new one
-// (`replace`), never by what the runtime writes of itself.
-export const writeSealed = (
-  file: string,
-  value: unknown,
-  { check = false, replace = false } = {},
-) => {
+// hold the value before it replaces what was there.
+export const writeSealed = (file: string, value: unknown, check = false) => {
   const text = JSON.stringify(value);
   return inTurn(file, async () => {
-    if (!replace && (await heldByApp(file)))
-      throw new Error(
-        `${basename(file)} is still the Multibots app's. Open the latest Multibots once to hand it over.`,
-      );
     const sealed = await seal(file, text);
     await writeFile(`${file}.tmp`, sealed, { mode: 0o600 });
     if (

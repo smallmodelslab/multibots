@@ -177,7 +177,7 @@ export class OwnModels {
 
   private async save(lists: Lists) {
     this.lists = lists;
-    await writeSealed(this.file, { models: lists }, { replace: true });
+    await writeSealed(this.file, { models: lists });
     this.onChange();
   }
 

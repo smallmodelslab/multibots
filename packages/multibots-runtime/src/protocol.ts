@@ -452,11 +452,14 @@ export type RuntimeState = {
   multidesktop: MultidesktopState;
   chrome: ChromeState;
   multiwork: MultiworkState;
-  // What the Multibots app sealed before the runtime and has yet to hand
-  // over, in words ("your ChatGPT sign-in"): the runtime goes without it
-  // until the latest Multibots app opens once, or the user sets it up
-  // again.
-  heldByApp: string[];
+  // Why the runtime hasn't started, while it waits; null once it has. The
+  // Multibots app from before the runtime still holds what it sealed
+  // (`held`, in words: "your ChatGPT sign-in"), or is open and runs the bots
+  // itself (`appOpen`). Until it starts, the runtime runs no bot and writes
+  // nothing: it starts once the latest Multibots app hands everything over,
+  // or the user goes on without it (`goOnWithout`) with that app closed.
+  // Everything else is empty meanwhile, and other commands are refused.
+  waiting: { held: string[]; appOpen: boolean } | null;
   // Whether this computer tells us which features are used and what fails.
   analytics: boolean;
 };
@@ -543,8 +546,7 @@ export type Runtime = {
   registerRenderer: (command: string[]) => void;
   // The files of the data folder still sealed by the Multibots app of
   // before the runtime, by their paths in it, which that app's identity
-  // alone opens. The runtime goes without them meanwhile, and starts again
-  // once the last is handed over.
+  // alone opens. The runtime waits to start until each is handed over.
   sealedFiles: () => string[];
   // One of them, opened: the runtime seals it its own way, and replaces
   // the app's bytes only once it has opened its own copy again. With
@@ -552,6 +554,10 @@ export type Runtime = {
   // could not either: the runtime keeps its bytes beside it, goes on without
   // it, and answers what the user can do instead.
   handOver: (path: string, value: unknown, opened: boolean) => string | null;
+  // Starts the runtime without what the Multibots app from before it still
+  // holds, which stays beside each file as `<file>.multibots-app`; refused
+  // while that app is open. The user sets it up again: signs in, pairs.
+  goOnWithout: () => void;
   // Installs the newest release, which the runtime then moves to at once:
   // its own channel's, or for a GUI that needs a newer protocol than this
   // runtime speaks, the GUI's channel's. Refused when no release newer than

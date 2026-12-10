@@ -2,9 +2,11 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  access,
   chmod,
   mkdir,
   readFile,
+  readlink,
   rename,
   rm,
   writeFile,
@@ -210,7 +212,8 @@ const lost: { [file: string]: string } = {
 const needed = (file: string) =>
   `Multibots couldn't open ${file}, which it saved before this update. If your system asked whether Multibots may use its keychain, allow it, then try again. Otherwise move ${file} out of ${dataFolder()} and try again to go on without it: ${lost[file] ?? "what it held is set up again"}.`;
 
-// What the user goes without while the Multibots app still holds a file.
+// What the user goes without while the Multibots app from before the
+// runtime still holds a file.
 const held = (file: string) =>
   ({
     "chatgpt.json": "your ChatGPT sign-in",
@@ -220,9 +223,47 @@ const held = (file: string) =>
     "plugins.json": "your Composio key",
   })[file] ?? "your bots' webhooks";
 
+// Whether the Multibots app from before the runtime is open: it ran the
+// bots itself, in this data folder, which Electron's single-instance lock
+// in it names by host and process. Not told on Windows, whose lock says
+// neither.
+const appOpen = async (home: string) => {
+  if (process.platform === "win32") return false;
+  const lock = await readlink(join(home, "SingletonLock")).catch(() => "");
+  const [, host, pid] = /^(.+)-(\d+)$/.exec(lock) ?? [];
+  if (!pid || host !== hostname()) return false;
+  try {
+    process.kill(Number(pid), 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+  }
+  // The process is still that app, not another that took its number.
+  const command = await new Promise<string>((done) =>
+    execFile("ps", ["-p", pid, "-o", "comm="], (error, out) =>
+      done(error ? "" : out),
+    ),
+  );
+  return /multibots|openbots/i.test(command);
+};
+
+// Where a file the user went on without is kept, beside it.
+const keptAside = async (file: string) => {
+  for (let n = 1; ; n += 1) {
+    const kept = `${file}.multibots-app${n > 1 ? `-${n}` : ""}`;
+    if (
+      !(await access(kept).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return kept;
+  }
+};
+
 // What a GUI may ask before the runtime has started, such as handing over
-// what it held before it.
+// what it needs to start.
 const early = new Set<Method>([
+  "goOnWithout",
   "handOver",
   "quit",
   "registerRenderer",
@@ -269,23 +310,62 @@ export const serve = async (again: string[]) => {
     else openInBrowser(url);
   };
 
-  // Everything else waits for the runtime to start. It never waits for the
-  // Multibots app: what the app sealed before it, the runtime goes without
-  // until the app, updated, hands it over, and then starts again to take it
-  // up.
+  // Everything else waits for the runtime to start. It starts only once the
+  // Multibots app from before it is closed and holds nothing more: until
+  // then it runs no bot and writes nothing, and tells the GUIs why, which
+  // ends once the latest app hands everything over or the user goes on
+  // without it.
   let started = () => {};
   const ready = new Promise<void>((done) => (started = done));
   let methods: {
     [M in Method]?: (...args: never[]) => unknown;
   } = {};
   let sealed = await appSealed(home);
-  const heldAtStart = sealed.length > 0;
-  // The GUIs hear what is still held, once the runtime tells them anything.
-  let heldChanged = () => {};
+  let open = await appOpen(home);
+  let waiting = sealed.length > 0 || open;
+  const heldNow = () => [...new Set(sealed.map(held))];
+  let begin = () => {};
+  const begun = new Promise<void>((done) => (begin = done));
+  const waitingState = (): RuntimeState => ({
+    version: VERSION,
+    user: userName(),
+    hosts: [],
+    chatgpt: { email: null, pending: null, signedIn: false },
+    ownModels: { bots: [], voice: [] },
+    plugins: { composio: false, connecting: [] },
+    pairing: { code: "", unpaired: [] },
+    tailscale: "stopped",
+    multidesktop: {
+      computers: null,
+      current: false,
+      installing: false,
+      signingIn: false,
+      usable: false,
+      version: null,
+    },
+    chrome: { connected: false, setUp: false },
+    multiwork: { error: null, linked: null, linking: null, unlinking: false },
+    waiting: { appOpen: open, held: heldNow() },
+    analytics: false,
+  });
   const reseal = async () => {
+    const was = JSON.stringify([sealed, open]);
     sealed = await appSealed(home);
-    heldChanged();
+    open = await appOpen(home);
+    if (waiting && !sealed.length && !open) {
+      waiting = false;
+      begin();
+    }
+    if (waiting && JSON.stringify([sealed, open]) !== was)
+      emit("state", waitingState());
   };
+  // An app that is open closes of itself: looked for now and then.
+  const looking = waiting ? setInterval(() => void reseal(), 5_000) : null;
+  if (!waiting) begin();
+  const whyWaiting = () =>
+    open
+      ? "Multibots hasn't started: the Multibots app from before it is open and runs your bots itself. Quit it, or update it."
+      : `Multibots hasn't started: the Multibots app from before it still holds ${heldNow().join(", ")}. Open the latest Multibots once to hand it over, or go on without it.`;
   let stopping: Promise<void> | null = null;
   let shutDown = async () => {};
   const stop = (code: number) =>
@@ -298,7 +378,12 @@ export const serve = async (again: string[]) => {
   const now = { asked: false };
   const earlyMethods: Pick<
     Runtime,
-    "handOver" | "quit" | "registerRenderer" | "sealedFiles" | "update"
+    | "goOnWithout"
+    | "handOver"
+    | "quit"
+    | "registerRenderer"
+    | "sealedFiles"
+    | "update"
   > = {
     // Read anew, as after the user moved one out.
     sealedFiles: () => reseal().then(() => sealed) as never,
@@ -309,11 +394,7 @@ export const serve = async (again: string[]) => {
         if (!sealed.includes(file))
           throw new Error(`${file} isn't sealed by the Multibots app.`);
         let note: string | null = null;
-        if (opened)
-          await writeSealed(join(home, file), value, {
-            check: true,
-            replace: true,
-          });
+        if (opened) await writeSealed(join(home, file), value, true);
         else if (tolerated(file)) {
           await rename(join(home, file), join(home, `${file}.unopened`));
           note = withoutIt(file);
@@ -322,11 +403,21 @@ export const serve = async (again: string[]) => {
           });
         } else throw new Error(needed(file));
         await reseal();
-        // All handed over: started again, as for a new release, to take up
-        // what the runtime went without.
-        if (heldAtStart && !sealed.length)
-          setTimeout(() => void stop(moving), 100);
         return note;
+      })() as never,
+    // What the app held stays beside each file, never overwritten.
+    goOnWithout: () =>
+      (async () => {
+        await reseal();
+        if (!waiting) return null;
+        if (open)
+          throw new Error(
+            "Quit the Multibots app from before first: it runs your bots itself.",
+          );
+        for (const file of sealed)
+          await rename(join(home, file), await keptAside(join(home, file)));
+        await reseal();
+        return null;
       })() as never,
     registerRenderer: (command) =>
       writeFile(join(home, "renderer.json"), JSON.stringify({ command })).then(
@@ -357,7 +448,15 @@ export const serve = async (again: string[]) => {
           "This app speaks another protocol than Multibots' runtime: it may only ask it to update.",
         );
       if (!admitting) throw new Error("Multibots' runtime is stopping.");
-      if (!early.has(method)) await ready;
+      if (!early.has(method)) {
+        // Waiting to start: what it is waiting for, and nothing else.
+        if (waiting && method === "state") {
+          send(client.socket, { id, result: waitingState() });
+          return;
+        }
+        if (waiting) throw new Error(whyWaiting());
+        await ready;
+      }
       const run = (
         early.has(method)
           ? earlyMethods[method as keyof typeof earlyMethods]
@@ -435,6 +534,8 @@ export const serve = async (again: string[]) => {
   });
   if (!(await listen(server, path))) return null;
   if (process.platform === "win32") await writeToken();
+  await begun;
+  if (looking) clearInterval(looking);
 
   const { id: hostId, first } = await computerId(home);
   await startAnalytics(home, hostId, first);
@@ -865,19 +966,13 @@ export const serve = async (again: string[]) => {
     },
     chrome: browser.state(),
     multiwork: multiwork.state(),
-    heldByApp: [...new Set(sealed.map(held))],
+    waiting: null,
     pairing: peers.pairing(),
     tailscale: peers.tailscale,
     analytics: analyticsOn(),
     user,
   });
-  const pushState = async () => {
-    // One the user has since saved anew, as by signing in again, is no
-    // longer the app's.
-    if (sealed.length) sealed = await appSealed(home);
-    emit("state", state());
-  };
-  heldChanged = () => void pushState();
+  const pushState = async () => emit("state", state());
 
   await chatgpt.load();
   await own.load();
@@ -995,6 +1090,8 @@ export const serve = async (again: string[]) => {
   process.on("SIGTERM", () => void stop(0));
   process.on("SIGINT", () => void stop(0));
   started();
+  // GUIs told it was waiting learn it has started.
+  void pushState();
 
   // Moves to a newer release once nothing is under way: stops, and `run`,
   // which started this one, starts the release the command leads to.

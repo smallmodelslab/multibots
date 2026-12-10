@@ -114,7 +114,7 @@ export class Plugins {
       this.connecting = new Set();
     }
     this.saved = saved;
-    await writeSealed(this.file, { composio: saved }, { replace: true });
+    await writeSealed(this.file, { composio: saved });
     this.onChange();
   }
 
