@@ -35,9 +35,41 @@ for (const version of [first, second]) {
   ).trim();
 }
 
+// The catalog the update comes from, and a model server the credential is
+// kept for, on a free port: two runs may share a computer.
+const served = new Map<string, Buffer>();
+const catalog = Bun.serve({
+  fetch: (request) => {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/multibots-runtime/channels/")) {
+      const bytes = served.get("archive");
+      const name = served.get("name")?.toString();
+      return bytes && name
+        ? Response.json({
+            assets: [
+              {
+                name,
+                sha256: createHash("sha256").update(bytes).digest("hex"),
+                size: bytes.length,
+                url: new URL(`/files/${name}`, request.url).href,
+              },
+            ],
+            version: second,
+          })
+        : new Response("none", { status: 404 });
+    }
+    if (path.startsWith("/files/")) return new Response(served.get("archive"));
+    if (path === "/v1/models")
+      return Response.json({ data: [{ id: "smoke", object: "model" }] });
+    return new Response("none", { status: 404 });
+  },
+  hostname: "127.0.0.1",
+  port: 0,
+});
+
 // The runtime's data, its install and its catalog are this run's own.
 Object.assign(process.env, {
-  MULTIBOTS_DOWNLOADS: "http://127.0.0.1:47381",
+  MULTIBOTS_DOWNLOADS: catalog.url.origin,
   MULTIBOTS_HOME: join(work, "data folder"),
   MULTIBOTS_INSTALL: join(work, "install folder"),
   MULTIBOTS_MULTIDESKTOP: join(work, "no multidesktop"),
@@ -67,38 +99,6 @@ const connect = () =>
   until("the runtime to answer", () =>
     Connection.open(dataFolder(), "runtime smoke", 2000),
   );
-
-// The catalog the update comes from, and a model server the credential is
-// kept for.
-const served = new Map<string, Buffer>();
-const catalog = Bun.serve({
-  fetch: (request) => {
-    const path = new URL(request.url).pathname;
-    if (path.startsWith("/multibots-runtime/channels/")) {
-      const bytes = served.get("archive");
-      const name = served.get("name")?.toString();
-      return bytes && name
-        ? Response.json({
-            assets: [
-              {
-                name,
-                sha256: createHash("sha256").update(bytes).digest("hex"),
-                size: bytes.length,
-                url: `http://127.0.0.1:47381/files/${name}`,
-              },
-            ],
-            version: second,
-          })
-        : new Response("none", { status: 404 });
-    }
-    if (path.startsWith("/files/")) return new Response(served.get("archive"));
-    if (path === "/v1/models")
-      return Response.json({ data: [{ id: "smoke", object: "model" }] });
-    return new Response("none", { status: 404 });
-  },
-  hostname: "127.0.0.1",
-  port: 47381,
-});
 
 const runs: ChildProcess[] = [];
 // `run`, as the login service starts it, with what it says shown.
@@ -177,7 +177,10 @@ try {
           ([name]) => !name.startsWith("MULTIBOTS_"),
         ),
       ),
-      stdio: "ignore",
+      // The task scheduler gives conhost no stdin. "ignore" would give it
+      // NUL, at whose end a newer Windows' conhost closes the console, and
+      // the command with it; a pipe stays open.
+      stdio: ["pipe", "ignore", "ignore"],
       windowsHide: true,
       windowsVerbatimArguments: true,
     });
@@ -218,7 +221,7 @@ try {
     "connectModel",
     "bots",
     {
-      address: "http://127.0.0.1:47381/v1",
+      address: `${catalog.url.origin}/v1`,
       key: secret,
       model: "smoke",
       window: "",
