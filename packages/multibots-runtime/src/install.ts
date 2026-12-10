@@ -52,6 +52,9 @@ export const releaseTarget = () => {
 };
 export const executable =
   process.platform === "win32" ? "multibots.exe" : "multibots";
+// The app beside it on a Mac, which macOS lets read the user's Messages and
+// send from them.
+export const messagesApp = "Multibots Messages.app";
 
 export const installFolder = () =>
   process.env.MULTIBOTS_INSTALL ||
@@ -374,7 +377,8 @@ export const unpackRelease = async (
 
 // Checks a release unpacked in `dir` before it is used, whether it was just
 // unpacked or kept from before: only plain files and folders, the runtime
-// carrying our signature when `signed`, and running here as `version`.
+// and a Mac's Multibots Messages carrying our signatures when `signed`, and
+// running here as `version`. Releases of before that app have none.
 export const verifyRelease = async (
   dir: string,
   version: string,
@@ -388,7 +392,12 @@ export const verifyRelease = async (
       );
   }
   const file = join(dir, executable);
-  if (signed) await verifySignature(file);
+  if (signed) {
+    await verifySignature(file);
+    const messages = join(dir, messagesApp);
+    if (process.platform === "darwin" && existsSync(messages))
+      await verifyMessagesApp(messages);
+  }
   const reported = await run(file, ["--version"], {
     timeout: 60_000,
     windowsHide: true,
@@ -400,6 +409,18 @@ export const verifyRelease = async (
     throw new Error(
       `Multibots' runtime ${version} cannot run here: ${reported}`,
     );
+};
+
+// That an app is Multibots Messages, whole, as our Developer ID signed it.
+export const verifyMessagesApp = async (app: string) => {
+  await run("codesign", [
+    "--verify",
+    "--strict",
+    '-R=anchor apple generic and identifier "com.multibots.messages" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "XXNRV4ZNU8"',
+    app,
+  ]).catch(() => {
+    throw new Error("Multibots Messages does not carry Multibots' signature.");
+  });
 };
 
 // Our Developer ID team on macOS; on Windows a valid, timestamped

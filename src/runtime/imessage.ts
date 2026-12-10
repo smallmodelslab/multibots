@@ -8,8 +8,13 @@ import type {
   DraftOutcome,
   ImessageState,
 } from "@wrkrsh/multibots-runtime";
-import { installFolder } from "@wrkrsh/multibots-runtime/install";
+import {
+  installFolder,
+  messagesApp,
+  verifyMessagesApp,
+} from "@wrkrsh/multibots-runtime/install";
 import { logError } from "./log";
+import { RELEASE } from "./release";
 
 // The user's Messages on this Mac, which its bots search and read, and from
 // which the texts they approve are sent. Both go through a small app of its
@@ -23,13 +28,12 @@ import { logError } from "./log";
 // lost, it answers what came of it, and one it stopped in the middle of is
 // looked for in Messages and never sent again.
 
-const bundle = "Multibots Messages.app";
 // MULTIBOTS_MESSAGES names another program that answers as it does, for
-// development.
+// development: the app itself answers only a signed release.
 const override = process.env.MULTIBOTS_MESSAGES;
 
 // The app beside the runtime's release.
-const released = (folder: string) => join(folder, bundle);
+const released = (folder: string) => join(folder, messagesApp);
 const programOf = (app: string) =>
   join(app, "Contents", "MacOS", "Multibots Messages");
 
@@ -37,6 +41,8 @@ const allowFirst =
   "Multibots isn't allowed to send from Messages. Allow it in Settings on that Mac.";
 // How long after the user pressed Send a Mac that was away still sends it.
 const approvalMs = 10 * 60_000;
+// How long after a text was claimed Messages may still take it.
+const attemptMs = 3 * 60_000;
 // A text asked about again is no older than this.
 const keepMs = 30 * 24 * 3_600_000;
 
@@ -75,12 +81,12 @@ type Saved = {
   // The texts sent or being sent, by their messages' ids, each as approved
   // when.
   texts: {
-    [id: string]: Omit<DraftOutcome, "state"> & {
-      state: DraftOutcome["state"] | "sending";
-      approvedAt: number;
-    };
+    [id: string]: (DraftOutcome | Claim) & { approvedAt: number };
   };
 };
+// A text being handed to Messages since `at`, whose newest message then was
+// `after`.
+type Claim = { state: "sending"; at: number; after: number };
 
 type Contact = { name: string; address: string };
 
@@ -196,16 +202,18 @@ const textsSql = `
     AND (?3 IS NULL OR holds(said(message.text, message.attributedBody), ?3))
   ORDER BY message.date DESC LIMIT ?4`;
 
-// A text the user's own Messages has since a time, to who it was sent to.
+// The texts of the user's own that came after a message, between two times,
+// that say what was sent to who it was sent to.
 const sentSql = `
-  SELECT message.error AS error, message.is_delivered AS delivered
+  SELECT DISTINCT message.ROWID AS row, message.error AS error,
+    message.is_sent AS sent, message.is_delivered AS delivered
   FROM message
     JOIN chat_message_join ON chat_message_join.message_id = message.ROWID
     JOIN chat ON chat.ROWID = chat_message_join.chat_id
-  WHERE message.is_from_me = 1 AND message.date >= ?1
-    AND said(message.text, message.attributedBody) = ?2
-    AND (chat.guid = ?3 OR chat.chat_identifier = ?4)
-  ORDER BY message.date DESC LIMIT 1`;
+  WHERE message.is_from_me = 1 AND message.ROWID > ?1
+    AND message.date BETWEEN ?2 AND ?3
+    AND said(message.text, message.attributedBody) = ?4
+    AND (chat.guid = ?5 OR chat.chat_identifier = ?6)`;
 
 export class Imessage {
   private saved: Saved = { on: false, sends: false, texts: {} };
@@ -214,12 +222,13 @@ export class Imessage {
   private current: ImessageState = "none";
   private timer: NodeJS.Timeout | null = null;
   private closed = false;
-  // Whether it may send is known once it has begun.
+  // What it sent before, and whether it may send, are known once it has
+  // begun.
   private began: Promise<void> | null = null;
   // The app as it runs, once it is where its permissions stay.
-  private program: string | null = null;
-  // The app didn't answer when last asked, logged once.
-  private failing = false;
+  private program: Promise<string> | null = null;
+  // Why the app didn't answer when last asked, logged once.
+  private failing: Error | null = null;
   // macOS is asking the user whether it may send.
   private asking: Promise<void> | null = null;
   private readonly sending = new Map<string, Promise<DraftOutcome>>();
@@ -242,17 +251,21 @@ export class Imessage {
     return (this.began = this.begin());
   }
 
+  // What it sent can't be unknown: without it, it begins nothing and sends
+  // nothing.
   private async begin() {
-    if (
-      process.platform !== "darwin" ||
-      !(override ?? existsSync(released(this.folder)))
-    )
-      return;
     this.saved = await readFile(this.file, "utf8").then(
       (text) => JSON.parse(text) as Saved,
-      () => this.saved,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return this.saved;
+        throw error;
+      },
     );
-    await this.poll();
+    if (
+      process.platform === "darwin" &&
+      (override ?? (RELEASE && existsSync(released(this.folder))))
+    )
+      await this.poll();
   }
 
   close() {
@@ -281,23 +294,52 @@ export class Imessage {
     if (override) return override;
     const app = released(installFolder());
     const program = programOf(app);
-    const [has, newest] = await Promise.all([
+    const [has, newest, whole] = await Promise.all([
       readFile(program).catch(() => null),
       readFile(programOf(released(this.folder))),
+      verifyMessagesApp(app).then(
+        () => true,
+        () => false,
+      ),
     ]);
-    if (!has?.equals(newest)) {
+    if (!whole || !has?.equals(newest)) {
       const fresh = `${app}.new`;
       await rm(fresh, { force: true, recursive: true });
       await mkdir(dirname(app), { recursive: true });
       await cp(released(this.folder), fresh, { recursive: true });
+      await verifyMessagesApp(fresh);
       await rm(app, { force: true, recursive: true });
       await rename(fresh, app);
     }
     return program;
   }
 
+  // The app to run now, still the one that was installed.
+  private async ready() {
+    const program = await (this.program ??= this.install().catch(
+      (error: unknown) => {
+        this.program = null;
+        throw error;
+      },
+    ));
+    if (!override)
+      await verifyMessagesApp(released(installFolder())).catch(
+        (error: unknown) => {
+          // Installed again when next asked.
+          this.program = null;
+          throw error;
+        },
+      );
+    return program;
+  }
+
   private async ask<T>(request: object, timeout = 30_000) {
-    const program = (this.program ??= await this.install());
+    const program = await this.ready().catch((error: unknown) => {
+      throw Object.assign(new Error(messageOf(error)), {
+        answered: true,
+        code: null,
+      });
+    });
     const line = await new Promise<string>((done, fail) => {
       const child = execFile(
         program,
@@ -334,12 +376,12 @@ export class Imessage {
   private async poll() {
     if (this.closed) return;
     const state = this.saved.on
-      ? await this.check().catch((error: unknown): ImessageState => {
+      ? await this.check().catch((error: Error): ImessageState => {
           if (!this.failing)
             logError("imessage", "Multibots Messages didn't answer.", {
               error,
             });
-          this.failing = true;
+          this.failing = error;
           return "needsDisk";
         })
       : "off";
@@ -358,7 +400,7 @@ export class Imessage {
 
   private async check(): Promise<ImessageState> {
     const { reads, sends } = await this.ask<Access>({ type: "access" });
-    this.failing = false;
+    this.failing = null;
     if (sends !== "unknown" && (sends === "allowed") !== this.saved.sends) {
       this.saved.sends = sends === "allowed";
       await this.save();
@@ -366,43 +408,53 @@ export class Imessage {
     if (!reads) return "needsDisk";
     if (this.saved.sends) return "ready";
     // It could not read until now: macOS asks the user about sending next.
-    if (this.current === "needsDisk") this.askToSend();
+    if (this.current === "needsDisk")
+      this.askToSend().catch((error: unknown) =>
+        logError("imessage", "macOS didn't ask whether it may send.", {
+          error,
+        }),
+      );
     return "needsMessages";
   }
 
   // Has macOS ask the user whether the app may send from Messages, which
-  // says no at once after a no before.
+  // says no at once after a no before. It settles once they answered.
   private askToSend() {
     return (this.asking ??= this.ask<Pick<Access, "sends">>(
       { type: "ask" },
       10 * 60_000,
     )
       .then(async ({ sends }) => {
+        if (sends === "unknown")
+          throw new Error(
+            "macOS couldn't ask whether Multibots may use Messages. Open Messages, then try again.",
+          );
         this.saved.sends = sends === "allowed";
         await this.save();
         if (sends === "denied") openSettings("Privacy_Automation");
       })
-      .catch(() => {})
       .finally(() => {
         this.asking = null;
         void this.poll();
       }));
   }
 
-  // The user lets bots read and send, and is shown what macOS needs told.
+  // The user lets bots read and send, and is shown what macOS needs told, or
+  // why it can't be.
   async allow() {
     if (this.current === "none" || this.current === "ready") return;
     if (!this.saved.on) {
       this.saved.on = true;
       await this.save();
-      await this.poll();
     }
+    await this.poll();
+    if (this.failing) throw this.failing;
     if (this.current === "needsDisk") {
       // Having tried to read puts the app in the list; shown in the Finder
       // too, to drag there if it isn't.
       if (!override) run("open", ["-R", released(installFolder())]);
       openSettings("Privacy_AllFiles");
-    } else if (this.current === "needsMessages") void this.askToSend();
+    } else if (this.reads() && !this.saved.sends) await this.askToSend();
   }
 
   // Whether bots read Messages now, and whether they write texts to send.
@@ -574,6 +626,7 @@ export class Imessage {
   }
 
   private async sendOnce(id: string, draft: Draft): Promise<DraftOutcome> {
+    await this.began;
     const approvedAt = draft.at;
     const end = async (state: DraftOutcome["state"], error?: string) => {
       const outcome = { at: Date.now(), ...(error && { error }), state };
@@ -581,25 +634,40 @@ export class Imessage {
       await this.save();
       return outcome;
     };
+    const ended = async (claim: Claim, taken: boolean) => {
+      const { error, state } = await this.became(draft, claim, taken);
+      return end(state, error);
+    };
     const known = this.saved.texts[id];
     // It stopped in the middle of sending it: Messages has it, or may.
-    if (known?.state === "sending")
-      return (await this.find(draft, known.at)) ? end("sent") : end("unsure");
-    if (known && (known.state !== "failed" || known.approvedAt === approvedAt))
-      return {
-        at: known.at,
-        ...(known.error && { error: known.error }),
-        state: known.state,
-      };
+    if (known?.state === "sending") return ended(known, false);
+    if (
+      known &&
+      (known.state !== "failed" || known.approvedAt === approvedAt)
+    ) {
+      const { approvedAt: _, ...outcome } = known;
+      return outcome;
+    }
     if (Date.now() - approvedAt > approvalMs)
       return end(
         "failed",
         "The Mac that sends it was away when you pressed Send.",
       );
-    await this.began;
     if (this.current !== "ready") return end("failed", allowFirst);
-    const since = Date.now();
-    this.saved.texts[id] = { approvedAt, at: since, state: "sending" };
+    const newest = await this.query<{ row: number }>(
+      "messages",
+      "SELECT ifnull(max(ROWID), 0) AS row FROM message",
+    ).catch(() => null);
+    if (!newest) {
+      void this.poll();
+      return end("failed", allowFirst);
+    }
+    const claim: Claim = {
+      after: newest[0]!.row,
+      at: Date.now(),
+      state: "sending",
+    };
+    this.saved.texts[id] = { ...claim, approvedAt };
     await this.save();
     const failure = await this.hand(draft);
     if (failure?.code === notAllowed) {
@@ -607,16 +675,50 @@ export class Imessage {
       return end("failed", allowFirst);
     }
     if (failure?.unsent) return end("failed", failure.message);
-    // Messages says a text went before it knows, and may have one it failed
-    // to say so of: looked for a moment.
-    for (let tries = 0; tries < 8; tries += 1) {
-      const row = await this.find(draft, since);
-      if (row?.error)
-        return end("failed", `Messages couldn't deliver it (${row.error}).`);
-      if (row && (failure || row.delivered)) return end("sent");
+    return ended(claim, !failure);
+  }
+
+  // What became of a text handed to Messages, looked for a moment, as
+  // Messages says it took one (`taken`) before it knows, and may have one it
+  // failed to say so of. One it may or may not have sent is `unsure`, as when
+  // it has several alike that went differently.
+  private async became(
+    { address, chat, text }: Draft,
+    { after, at }: Claim,
+    taken: boolean,
+  ): Promise<Pick<DraftOutcome, "state" | "error">> {
+    for (let tries = 1; ; tries += 1) {
+      const found = await this.query<{
+        error: number;
+        sent: number;
+        delivered: number;
+      }>("messages", sentSql, [
+        after,
+        toApple(at - 2_000),
+        toApple(at + attemptMs),
+        text,
+        chat,
+        address,
+      ]).catch(() => []);
+      if (found.length) {
+        const failed = found.filter(({ error }) => error !== 0);
+        if (failed.length === found.length)
+          return {
+            error: `Messages couldn't deliver it (${failed[0]!.error}).`,
+            state: "failed",
+          };
+        if (failed.length) return { state: "unsure" };
+        if (found.every(({ delivered }) => delivered)) return { state: "sent" };
+      }
+      if (tries === 8)
+        return {
+          state:
+            taken || (found.length && found.every(({ sent }) => sent))
+              ? "sent"
+              : "unsure",
+        };
       await new Promise((wait) => setTimeout(wait, 500));
     }
-    return end(failure ? "unsure" : "sent");
   }
 
   // Hands a text to Messages. What it fails with says whether it surely
@@ -640,20 +742,10 @@ export class Imessage {
       ? give({ address })
       : failure;
   }
-
-  private async find({ address, chat, text }: Draft, since: number) {
-    const [row] = await this.query<{
-      error: number;
-      delivered: number;
-    }>("messages", sentSql, [
-      toApple(since - 2_000),
-      text,
-      chat,
-      address,
-    ]).catch(() => []);
-    return row ?? null;
-  }
 }
+
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 const run = (file: string, args: string[]) =>
   spawn(file, args, { detached: true, stdio: "ignore" })

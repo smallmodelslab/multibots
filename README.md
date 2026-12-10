@@ -219,12 +219,14 @@ detail:
   `imessage.json`, claimed first, so pressed twice, or stopped in the middle,
   one goes once. One it cannot tell went says so, for the user to look in
   Messages. A Mac that was away for 10 minutes after Send no longer sends it.
+  While the server writing the bot is of a release before drafts, the buttons
+  are disabled until it is updated.
   What macOS asks for, Full Disk Access to read Messages and leave to use
   Messages to send, goes to an app of its own in the runtime's release,
   Multibots Messages ([`src/messages-app`](src/messages-app/main.swift)), and
   not to the runtime, whose bots' shells would have it too. The runtime copies
   it beside its releases, where an update renews it in place so its entry in
-  System Settings stays. Only a bot running on that Mac has the tools, and only
+  System Settings stays, and checks its signature each time it runs it. Only a bot running on that Mac has the tools, and only
   what it asks for is read.
 - **ChatGPT** (`src/runtime/chatgpt.ts`) signs in with Codex's device code. The
   tokens stay on this computer, sealed with a key the runtime keeps in the
@@ -383,8 +385,8 @@ then runs in place of the installed one or the service.
 
 `MULTIBOTS_MESSAGES` names a program that answers in place of Multibots
 Messages: one request as JSON on its input, one line of JSON on its output.
-Develop against a stub that reads a database you made; the real app reads your
-own texts and sends real ones.
+Develop against a stub that reads a database you made: the app itself answers
+only a signed release, as it reads your own texts and sends real ones.
 
 On macOS the app needs Local Network access to reach other clients; until it
 is allowed, requests to and from it hang.

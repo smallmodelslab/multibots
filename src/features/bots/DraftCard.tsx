@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
 import {
+  knowsDrafts,
   undecided,
   type Bot,
   type BotDetail,
@@ -74,6 +75,12 @@ export const DraftCard = ({
     });
   };
   const outcome = outcomeOf(draft);
+  // The server writing the bot keeps what the user decides.
+  const writer = hosts.find(({ id }) => id === bot.server);
+  const old =
+    writer && !knowsDrafts(writer)
+      ? `Update Multibots on ${writer.name} first.`
+      : null;
   const away = mac?.online
     ? null
     : `${mac?.name ?? "The Mac"} sends it, and isn't online.`;
@@ -102,12 +109,20 @@ export const DraftCard = ({
             <div className="draft-error">Not sent: {draft.error}</div>
           ) : null}
           <div className="draft-actions">
-            <Button onClick={() => decide(false)} size="sm" variant="ghost">
-              Don't send
-            </Button>
-            <Hint label={away}>
+            <Hint label={old}>
               <Button
-                disabled={away !== null}
+                disabled={old !== null}
+                focusableWhenDisabled
+                onClick={() => decide(false)}
+                size="sm"
+                variant="ghost"
+              >
+                Don't send
+              </Button>
+            </Hint>
+            <Hint label={old ?? away}>
+              <Button
+                disabled={(old ?? away) !== null}
                 focusableWhenDisabled
                 onClick={() => decide(true)}
                 size="sm"

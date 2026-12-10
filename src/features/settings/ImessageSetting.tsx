@@ -34,7 +34,7 @@ export const ImessageSetting = ({ imessage }: { imessage: ImessageState }) => {
         )
       }
       detail={
-        error ? (
+        error && imessage !== "ready" ? (
           <span className="text-destructive">{error}</span>
         ) : (
           {

@@ -180,7 +180,8 @@ const readJson = async <T>(path: string, fallback: T): Promise<T> => {
 
 // A conversation two servers wrote apart: the newer, with the messages only
 // the older has that neither deleted, each where it came, and what became of
-// a draft since on the older; null when the newer has it all.
+// a draft since on the older, whose message is otherwise the newer's; null
+// when the newer has it all.
 export const mergeConversations = (older: string, newer: string) => {
   const a = conversationOf(JSON.parse(older));
   const b = conversationOf(JSON.parse(newer));
@@ -190,32 +191,30 @@ export const mergeConversations = (older: string, newer: string) => {
   const deletedToo = a.deleted.filter((id) => !b.deleted.includes(id));
   const dropped = b.messages.filter(({ id }) => gone.has(id));
   // A draft decided on the older only.
-  const further = new Map(
-    a.messages
-      .filter(({ draft, id }) =>
-        furtherDraft(draft, b.messages.find((each) => each.id === id)?.draft),
-      )
-      .map((message) => [message.id, message]),
-  );
-  const changed = b.messages.some(({ id }) => further.has(id));
+  const drafts = new Map(a.messages.map(({ draft, id }) => [id, draft]));
+  let changed = false;
+  const messages = b.messages
+    .filter(({ id }) => !gone.has(id))
+    .map((message) => {
+      const draft = drafts.get(message.id);
+      if (!draft || !furtherDraft(draft, message.draft)) return message;
+      changed = true;
+      return withDraft(message, draft);
+    });
   if (!missing.length && !deletedToo.length && !dropped.length && !changed)
     return null;
   return JSON.stringify({
     deleted: [...b.deleted, ...deletedToo],
-    messages: [
-      ...b.messages
-        .filter(({ id }) => !gone.has(id))
-        .map((message) => further.get(message.id) ?? message),
-      ...missing,
-    ].sort((x, y) => x.at - y.at),
+    messages: [...messages, ...missing].sort((x, y) => x.at - y.at),
     recap: b.recap,
   } satisfies Conversation);
 };
 
-// Which of two copies of a draft says more: one sent was sent, else the one
-// that changed last.
-const furtherDraft = (a: Draft | undefined, b: Draft | undefined) =>
-  a && (!b || a.state === "sent" || (b.state !== "sent" && a.at > b.at));
+// Whether one copy of a draft says more than another: one sent was sent, else
+// the one that changed last. Never both of each other, so two servers that
+// merge their copies end with the same.
+const furtherDraft = (a: Draft, b: Draft | undefined) =>
+  !b || (b.state !== "sent" && (a.state === "sent" || a.at > b.at));
 
 // What a draft says in plain words, for a GUI that doesn't know drafts, and
 // in the bot's own list of them.
@@ -391,6 +390,8 @@ export class Bots {
   private readonly mailRetry = new Map<string, number>();
   // The drafts whose Macs are being asked to send them, by their ids.
   private readonly sending = new Set<string>();
+  // Those whose change is still being saved, by their ids.
+  private readonly unkept = new Set<string>();
   // What the bots other servers write are doing, as those servers say.
   // By bot, by the server saying it, as a server that held a bot before
   // may still say so after the one holding it now.
@@ -716,7 +717,12 @@ export class Bots {
     for (const [botId, bot] of this.bots) {
       if (this.closed || !this.mine(botId)) continue;
       for (const { draft, id } of bot.messages) {
-        if (draft?.state !== "sending" || this.sending.has(id)) continue;
+        if (
+          draft?.state !== "sending" ||
+          this.sending.has(id) ||
+          this.unkept.has(id)
+        )
+          continue;
         this.sending.add(id);
         const sent = this.sendDraft(botId, id, draft)
           .catch((error: unknown) => this.options.onError(botId, error))
@@ -751,20 +757,37 @@ export class Bots {
     });
   }
 
-  // Keeps what became of a draft.
+  // Keeps what became of a draft, or leaves it as it was when that can't be
+  // saved. One the user sent goes out only once that is kept (`unkept`).
   private async putDraft(botId: string, messageId: string, draft: Draft) {
     const bot = this.bot(botId);
-    bot.messages = bot.messages.map((message) =>
-      message.id === messageId ? withDraft(message, draft) : message,
-    );
-    await this.saveConversation(botId, bot);
+    const { draft: before } = this.message(bot, messageId);
+    const put = (from: Draft, to: Draft) => {
+      bot.messages = bot.messages.map((message) =>
+        message.id === messageId && message.draft === from
+          ? withDraft(message, to)
+          : message,
+      );
+    };
+    this.unkept.add(messageId);
+    put(before!, draft);
+    try {
+      await this.saveConversation(botId, bot);
+    } catch (error) {
+      put(draft, before!);
+      throw error;
+    } finally {
+      this.unkept.delete(messageId);
+    }
   }
 
   // A draft the user sent, as this server's copy of the conversation has it.
   approved(botId: string, messageId: string) {
     const { draft } = this.message(this.bot(botId), messageId);
-    if (draft?.state !== "sending")
+    if (draft?.state !== "sending" || this.unkept.has(messageId))
       throw new Error("The user hasn't sent that here yet.");
+    if (draft.hostId !== this.options.hostId)
+      throw new Error("Another Mac sends that.");
     return draft;
   }
 

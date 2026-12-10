@@ -51,7 +51,7 @@ func answerForItself() {
   posix_spawn(&pid, path, nil, &attributes, &arguments, environ)
 }
 
-// The team that signed this app, none for a build of one's own.
+// The team that signed this app, none for a build from source.
 func ownTeam() -> String? {
   var code: SecCode?
   var fixed: SecStaticCode?
@@ -64,10 +64,10 @@ func ownTeam() -> String? {
   return (info as? Json)?[kSecCodeInfoTeamIdentifier as String] as? String
 }
 
-// A released build answers only the runtime of the same team, so a bot's
-// shell, or anything else of the user's, can't simply run it.
+// It answers only the runtime of the same team, so a bot's shell, or anything
+// else of the user's, can't simply run it; a build from source, no one.
 func startedByRuntime() -> Bool {
-  guard let team = ownTeam() else { return true }
+  guard let team = ownTeam() else { return false }
   var code: SecCode?
   var requirement: SecRequirement?
   let parent = [kSecGuestAttributePid: getppid()] as CFDictionary

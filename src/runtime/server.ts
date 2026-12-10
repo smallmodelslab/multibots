@@ -19,6 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
+  knowsDrafts,
   protocol,
   type Bot,
   type Change,
@@ -652,6 +653,7 @@ export const serve = async (again: string[]) => {
       model: first === "chatgpt" ? "ChatGPT" : (first?.model ?? null),
       name,
       os: osName,
+      protocol,
       running: bots?.running() ?? 0,
       screen: computer?.screen() ?? null,
       server: serving,
@@ -712,6 +714,12 @@ export const serve = async (again: string[]) => {
     );
     return done;
   };
+  // A server of before drafts would take what the user decides of one, and
+  // do nothing.
+  const takes = (server: HostInfo, command: Command) =>
+    command.type !== "draft.decide" || knowsDrafts(server);
+  const tooOld = (server: HostInfo) =>
+    new Error(`Update Multibots on ${server.name} first.`);
   // What a window asks, here or elsewhere: a screen is its computer's own,
   // and so is sending from its Messages;
   // a bot's command goes to the server writing the bot, and anything else
@@ -739,8 +747,11 @@ export const serve = async (again: string[]) => {
     const here = serving ? bots : null;
     if (!here) {
       if (handedOn) throw new Error(moved);
-      const [server] = peers.servers();
-      if (!server) throw new Error("None of your Multibots servers is online.");
+      const online = peers.servers();
+      if (!online.length)
+        throw new Error("None of your Multibots servers is online.");
+      const server = online.find((each) => takes(each, command));
+      if (!server) throw tooOld(online[0]!);
       return peers.call(server.id, command);
     }
     if (!("botId" in command)) return here.handle(command);
@@ -764,6 +775,8 @@ export const serve = async (again: string[]) => {
     for (let tries = 1; ; tries += 1) {
       const done = read ? await act() : await here.exclusive(botId, act);
       if ("result" in done) return done.result;
+      const writer = peers.servers().find(({ id }) => id === done.to);
+      if (writer && !takes(writer, command)) throw tooOld(writer);
       try {
         return await peers.handOn(done.to, command);
       } catch (error) {
@@ -871,6 +884,13 @@ export const serve = async (again: string[]) => {
       messagesFolder(again),
       () => void pushState(),
     );
+    // Beside the rest, as macOS may take a while to answer: what asks it to
+    // send a text waits for it.
+    const texting = imessage.start().catch((error: unknown) =>
+      logError("imessage", "The texts sent from here can't be read.", {
+        error,
+      }),
+    );
     await replica.load();
     const made = new Bots({
       browser,
@@ -926,7 +946,7 @@ export const serve = async (again: string[]) => {
       await rm(legacy, { force: true });
     }
     await computer.start();
-    await imessage.start();
+    await texting;
     // Not when it serves again after turning server mode off was refused.
     if (!resumed && !replica.ids().length) {
       const first = (await made.handle({

@@ -99,6 +99,8 @@ export type Host = {
   // server offers; null while it has neither.
   voice: { kind: "chatgpt" } | { kind: "own"; voices: string[] } | null;
   screen: Screen;
+  // The protocol its runtime speaks; left out by one of before 5.
+  protocol?: number;
 };
 
 // What a bot is doing, as the server writing it says: what it works on
@@ -166,6 +168,11 @@ export type DraftOutcome = {
 // Whether the user has yet to send a draft or not.
 export const undecided = (draft: Draft | undefined) =>
   draft?.state === "waiting" || draft?.state === "failed";
+
+// Whether a computer's runtime knows drafts: one that doesn't drops what the
+// user decides of one.
+export const knowsDrafts = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
+  spoken >= 5;
 
 export type Quote = { messageId: string; role: Message["role"]; text: string };
 export type Forwarded = { author: string; text: string };
