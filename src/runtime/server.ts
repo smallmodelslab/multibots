@@ -5,6 +5,7 @@ import {
   access,
   chmod,
   mkdir,
+  open as openFile,
   readFile,
   readlink,
   rename,
@@ -224,11 +225,16 @@ const held = (file: string) =>
   })[file] ?? "your bots' webhooks";
 
 // Whether a Multibots app is open on this data folder, which Electron's
-// single-instance lock in it names by host and process: the app from before
-// the runtime, which runs the bots itself, or the latest, which connects
-// (`appConnected`). Not told on Windows, whose lock says neither.
+// single-instance lock in it tells: the app from before the runtime, which
+// runs the bots itself, or the latest, which connects (`appConnected`). On
+// Windows the app keeps the lock open, so no one else may write it; elsewhere
+// the lock names the app by host and process.
 const lockedByApp = async (home: string) => {
-  if (process.platform === "win32") return false;
+  if (process.platform === "win32")
+    return openFile(join(home, "lockfile"), "r+").then(
+      (lock) => lock.close().then(() => false),
+      (error: NodeJS.ErrnoException) => error.code === "EBUSY",
+    );
   const lock = await readlink(join(home, "SingletonLock")).catch(() => "");
   const [, host, pid] = /^(.+)-(\d+)$/.exec(lock) ?? [];
   if (!pid || host !== hostname()) return false;
@@ -360,12 +366,22 @@ export const serve = async (again: string[]) => {
     waiting: { appOpen: open, held: heldNow() },
     analytics: false,
   });
+  // Files being handed over or moved aside, or waiting their turn to be:
+  // it starts only once they are done.
+  let changing = 0;
   const reseal = async () => {
     const was = JSON.stringify([sealed, open]);
     sealed = await appSealed(home);
     locked = await lockedByApp(home);
     open = locked && !appConnected() && Date.now() - since >= grace;
-    if (waiting && !sealed.length && !(locked && !appConnected())) {
+    // Stopping, as to move to a newer release, it leaves starting to the next.
+    if (
+      waiting &&
+      admitting &&
+      !changing &&
+      !sealed.length &&
+      !(locked && !appConnected())
+    ) {
       waiting = false;
       begin();
     }
@@ -383,15 +399,36 @@ export const serve = async (again: string[]) => {
         ? `Multibots hasn't started: the Multibots app from before it still holds ${heldNow().join(", ")}. Open the latest Multibots once to hand it over, or go on without it.`
         : "Multibots is starting. Try again in a moment.";
   let stopping: Promise<void> | null = null;
-  let shutDown = async () => {};
+  // Waiting, there is only what GUIs asked to let end, such as a file being
+  // handed over.
+  let shutDown = async () => {
+    if (!waiting) return;
+    admitting = false;
+    await Promise.race([Promise.allSettled(answering), delay(30_000)]);
+  };
   const stop = (code: number) =>
     (stopping ??= (async () => {
       await shutDown();
       process.exit(code);
     })());
 
-  // Asked to move to a new release at once.
-  const now = { asked: false };
+  // Asked to move to a new release at once, as by a GUI that needs it.
+  let askedToMove = false;
+  // Each change to what the app sealed finds what the one before it left:
+  // going on while a file was still being handed over would start without
+  // it, then write over it.
+  let turn: Promise<unknown> = Promise.resolve();
+  const inTurn = async <T>(act: () => Promise<T>) => {
+    changing += 1;
+    const done = turn.then(reseal).then(act);
+    turn = done.catch(() => {});
+    try {
+      return await done;
+    } finally {
+      changing -= 1;
+      await reseal();
+    }
+  };
   const earlyMethods: Pick<
     Runtime,
     | "goOnWithout"
@@ -406,7 +443,7 @@ export const serve = async (again: string[]) => {
     // The app's bytes stay until the runtime's copy opens again; one the app
     // couldn't open is kept beside it, where the runtime gets by without it.
     handOver: (file, value, opened) =>
-      (async () => {
+      inTurn(async () => {
         if (!sealed.includes(file))
           throw new Error(`${file} isn't sealed by the Multibots app.`);
         let note: string | null = null;
@@ -418,13 +455,11 @@ export const serve = async (again: string[]) => {
             file,
           });
         } else throw new Error(needed(file));
-        await reseal();
         return note;
-      })() as never,
+      }) as never,
     // What the app held stays beside each file, never overwritten.
     goOnWithout: () =>
-      (async () => {
-        await reseal();
+      inTurn(async () => {
         if (!waiting) return null;
         if (open)
           throw new Error(
@@ -434,9 +469,8 @@ export const serve = async (again: string[]) => {
           throw new Error("Multibots is starting. Try again in a moment.");
         for (const file of sealed)
           await rename(join(home, file), await keptAside(join(home, file)));
-        await reseal();
         return null;
-      })() as never,
+      }) as never,
     registerRenderer: (command) =>
       writeFile(join(home, "renderer.json"), JSON.stringify({ command })).then(
         () => null,
@@ -444,7 +478,7 @@ export const serve = async (again: string[]) => {
     // Installs the newest release, which the runtime moves to at once.
     update: (request) =>
       update(true, request).then((result) => {
-        if (result.available) now.asked = true;
+        if (result.available) askedToMove = true;
         return result;
       }) as never,
     quit: () => {
@@ -556,25 +590,13 @@ export const serve = async (again: string[]) => {
   if (process.platform === "win32") await writeToken();
 
   // Moves to a newer release once nothing is under way, also while it waits
-  // to start: stops, and `run`, which started this one, starts the release
-  // the command leads to.
-  let idle = () => admitting && !answering.size;
+  // to start, but never as it starts, which may be going on with a bot's run:
+  // stops, and `run`, which started this one, starts the release the command
+  // leads to.
+  let movable = () => waiting && (askedToMove || !answering.size);
   void follow(
-    () => idle(),
-    () => {
-      void (async () => {
-        // Waiting, there is only what GUIs asked to let end, such as a file
-        // being handed over, which may be what starts it.
-        while (waiting && answering.size) {
-          admitting = false;
-          await Promise.allSettled(answering);
-        }
-        if (!waiting) await ready;
-        await shutDown();
-        process.exit(moving);
-      })();
-    },
-    now,
+    () => movable(),
+    () => void stop(moving),
   );
   await begun;
   if (looking) clearInterval(looking);
@@ -1131,8 +1153,9 @@ export const serve = async (again: string[]) => {
   };
   process.on("SIGTERM", () => void stop(0));
   process.on("SIGINT", () => void stop(0));
-  idle = () =>
-    admitting && !answering.size && !routing.size && (bots?.idle() ?? true);
+  movable = () =>
+    askedToMove ||
+    (admitting && !answering.size && !routing.size && (bots?.idle() ?? true));
   started();
   // GUIs told it was waiting learn it has started.
   void pushState();

@@ -249,12 +249,10 @@ export const update = async (
 
 // Keeps the running runtime on its channel's newest release: installs it
 // 15 seconds after start and every four hours, and once the command leads
-// to a newer release, calls `move` once `idle` says nothing depends on it,
-// or at once when `now` asks, as a GUI that needs it does.
+// to a newer release, calls `move` once `movable` says it may.
 export const follow = async (
-  idle: () => boolean,
+  movable: () => boolean,
   move: (version: string) => void,
-  now: { asked: boolean },
 ) => {
   if (!(await installed())) return;
   for (
@@ -269,7 +267,7 @@ export const follow = async (
         if (available) console.log(`Multibots' runtime installed ${latest}.`);
       }
       const next = await linked();
-      if (!next || !newer(next, VERSION) || (!idle() && !now.asked)) continue;
+      if (!next || !newer(next, VERSION) || !movable()) continue;
       return move(next);
     } catch (error) {
       console.error(
