@@ -3,7 +3,9 @@
 The user's bots on their phone, in Messages' layout: the bots, each
 conversation, and a bot's profile with the computer it runs on (its screen
 live), its whiteboard, its files and its details, where its routines open
-(a webhook routine's with its sender, URL and secret), and voice chat.
+(a webhook routine's with its sender, URL and secret), and voice chat. A text
+a bot wrote waits in its conversation for Send or Don't send, as the desktop's
+card has it; the Mac it was written on sends it, not the phone.
 
 The phone is a client, as a computer with server mode off is: it keeps no
 bots and runs none. It reaches the user's computers running Multibots over

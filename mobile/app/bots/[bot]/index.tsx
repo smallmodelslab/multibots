@@ -174,7 +174,12 @@ export default function Conversation() {
               onPress={() => router.push(profile)}
               style={{ alignItems: "center" }}
             >
-              <BotAvatar bot={bot} size={60} working={Boolean(bot.working)} />
+              <BotAvatar
+                bot={bot}
+                size={60}
+                waiting={Boolean(bot.drafts)}
+                working={Boolean(bot.working)}
+              />
               <Glass
                 style={{
                   alignItems: "center",

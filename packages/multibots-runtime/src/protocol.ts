@@ -186,6 +186,53 @@ export const undecided = (draft: Draft | undefined) =>
 export const knowsDrafts = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
   spoken >= 5;
 
+// Why the user cannot decide a draft now, as its card's buttons say it. The
+// server writing the bot keeps what they decide, so one too old holds both;
+// the draft's own Mac sends it, so one that is away holds Send.
+export const draftHolds = (
+  { hostId }: Pick<Draft, "hostId">,
+  { server }: Pick<Bot, "server">,
+  hosts: Pick<Host, "id" | "name" | "online" | "protocol">[],
+): { decline: string | null; send: string | null } => {
+  const writer = hosts.find(({ id }) => id === server);
+  if (writer && !knowsDrafts(writer)) {
+    const old = `Update Multibots on ${writer.name} first.`;
+    return { decline: old, send: old };
+  }
+  const mac = hosts.find(({ id }) => id === hostId);
+  return {
+    decline: null,
+    send: mac?.online
+      ? null
+      : mac
+        ? `${mac.name} sends it, and isn't online.`
+        : "The Mac that sends it isn't online.",
+  };
+};
+
+// What became of a draft, which its card says after who it is to; null while
+// it is undecided.
+export const draftOutcome = ({ at, state }: Pick<Draft, "at" | "state">) => {
+  if (state === "notSent") return "Not sent";
+  if (state === "sending") return "Sending";
+  if (state === "unsure") return "It may not have been sent. Check Messages.";
+  if (state !== "sent") return null;
+  const date = new Date(at);
+  const time = date.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return date.toDateString() === new Date().toDateString()
+    ? `Sent ${time}`
+    : `Sent ${date.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
+};
+
+// What a bot whose drafts wait says of itself.
+export const draftsWaiting = (drafts: number) =>
+  drafts === 1
+    ? "A text waits for you to send it"
+    : `${drafts} texts wait for you to send them`;
+
 export type Quote = { messageId: string; role: Message["role"]; text: string };
 export type Forwarded = { author: string; text: string };
 

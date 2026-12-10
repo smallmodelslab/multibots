@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { UpdateState } from "@wrkrsh/electron-update/state";
 import { cn } from "@/lib/utils";
 import { botPreview, listTime } from "../../shared/preview";
-import type { Bot, Host } from "@wrkrsh/multibots-runtime";
+import { draftsWaiting, type Bot, type Host } from "@wrkrsh/multibots-runtime";
 import {
   botsKey,
   bridge,
@@ -99,13 +99,11 @@ const remove = async (bot: Bot) => {
   );
 };
 
-const waitingText = ({ drafts }: Bot) =>
-  drafts === 1
-    ? "A text waits for you to send it"
-    : `${drafts} texts wait for you to send them`;
 // What the mark on its avatar says, for who can't see it.
 const Waiting = ({ bot }: { bot: Bot }) =>
-  bot.drafts ? <span className="sr-only">{waitingText(bot)}.</span> : null;
+  bot.drafts ? (
+    <span className="sr-only">{draftsWaiting(bot.drafts)}.</span>
+  ) : null;
 
 // When a bot last did something, which orders the list, newest first.
 const activity = (bot: Bot) => bot.last?.at ?? bot.createdAt;
@@ -186,7 +184,9 @@ export const Sidebar = ({
           <HoverCardLine kind="text">{bot.instructions}</HoverCardLine>
         ) : null}
         {bot.working ? <HoverCardLine>{bot.working}</HoverCardLine> : null}
-        {bot.drafts ? <HoverCardLine>{waitingText(bot)}</HoverCardLine> : null}
+        {bot.drafts ? (
+          <HoverCardLine>{draftsWaiting(bot.drafts)}</HoverCardLine>
+        ) : null}
         {host && !host.self ? (
           <HoverCardLine>On {host.name}</HoverCardLine>
         ) : null}

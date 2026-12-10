@@ -465,7 +465,12 @@ export default function Profile() {
           keyboardDismissMode="interactive"
         >
           <View style={{ alignItems: "center", gap: 6 }}>
-            <BotAvatar bot={bot} size={128} working={Boolean(bot.working)} />
+            <BotAvatar
+              bot={bot}
+              size={128}
+              waiting={Boolean(bot.drafts)}
+              working={Boolean(bot.working)}
+            />
             <Text
               selectable
               style={{ color: colors.label, fontSize: 32, fontWeight: "700" }}

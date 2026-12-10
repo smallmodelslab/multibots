@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
-import type { Bot } from "@wrkrsh/multibots-runtime";
+import { draftsWaiting, type Bot } from "@wrkrsh/multibots-runtime";
 import { pin, remove } from "../src/actions";
 import { BotAvatar } from "../src/bot-avatar";
 import {
@@ -23,6 +23,10 @@ const activity = (bot: Bot) => bot.last?.at ?? bot.createdAt;
 
 const chatOf = (bot: Bot) => `/bots/${bot.id}` as const;
 
+// What the mark on its avatar says, for who can't see it.
+const waitingHint = (bot: Bot) =>
+  bot.drafts ? `${draftsWaiting(bot.drafts)}.` : undefined;
+
 const Dot = ({ shown }: { shown: boolean }) => (
   <View
     style={{
@@ -37,9 +41,17 @@ const Dot = ({ shown }: { shown: boolean }) => (
 const Pinned = ({ bot, unread }: { bot: Bot; unread: boolean }) => (
   <Link asChild href={chatOf(bot)}>
     <Link.Trigger>
-      <Pressable style={{ alignItems: "center", gap: 6, width: "33.3%" }}>
+      <Pressable
+        accessibilityHint={waitingHint(bot)}
+        style={{ alignItems: "center", gap: 6, width: "33.3%" }}
+      >
         <View>
-          <BotAvatar bot={bot} size={84} working={Boolean(bot.working)} />
+          <BotAvatar
+            bot={bot}
+            size={84}
+            waiting={Boolean(bot.drafts)}
+            working={Boolean(bot.working)}
+          />
           <View style={{ left: 2, position: "absolute", top: 18 }}>
             <Dot shown={unread} />
           </View>
@@ -127,6 +139,7 @@ const BotRow = ({
     )}
   >
     <Pressable
+      accessibilityHint={waitingHint(bot)}
       onPress={() => router.push(chatOf(bot))}
       style={({ pressed }) => ({
         alignItems: "center",
@@ -137,7 +150,12 @@ const BotRow = ({
       })}
     >
       <Dot shown={unread} />
-      <BotAvatar bot={bot} size={56} working={Boolean(bot.working)} />
+      <BotAvatar
+        bot={bot}
+        size={56}
+        waiting={Boolean(bot.drafts)}
+        working={Boolean(bot.working)}
+      />
       <View
         style={{
           borderBottomColor: colors.separator,

@@ -1,7 +1,7 @@
 import { Alert } from "react-native";
 
-import type { Bot } from "@wrkrsh/multibots-runtime";
-import { botsKey, call, messageOf, store } from "./data";
+import type { Bot, Message } from "@wrkrsh/multibots-runtime";
+import { botKey, botsKey, call, messageOf, store } from "./data";
 
 export const showError = (error: unknown) =>
   Alert.alert("Something went wrong", messageOf(error));
@@ -19,6 +19,18 @@ export const change = <T>(
     showError(error);
   });
 };
+
+// A change to a conversation's messages, shown at once.
+export const changeMessages = (
+  bot: Pick<Bot, "id">,
+  edit: (messages: Message[]) => Message[],
+  request: Promise<unknown>,
+) =>
+  change<{ messages: Message[] } | null>(
+    botKey(bot.id),
+    (detail) => detail && { ...detail, messages: edit(detail.messages) },
+    request,
+  );
 
 export const pin = (bot: Bot, pinned: boolean) =>
   change<Bot[]>(

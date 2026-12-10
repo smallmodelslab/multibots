@@ -19,6 +19,7 @@ import Svg, { Path } from "react-native-svg";
 import { previewOf } from "../../src/shared/preview";
 import type { Attachment, Bot, Message } from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
+import { DraftCard } from "./draft-card";
 import { openFile, useDataUrl } from "./files";
 import { colors, Icon } from "./ui";
 
@@ -170,7 +171,17 @@ export const Bubble = ({
               <AttachedFile bot={bot} file={file} key={file.path} />
             ),
           )}
-          {text ? (
+          {message.draft ? (
+            <View>
+              <DraftCard
+                bot={bot}
+                draft={message.draft}
+                fill={fill}
+                messageId={message.id}
+              />
+              {tail ? <Tail color={fill} mine={mine} /> : null}
+            </View>
+          ) : text ? (
             <View>
               <View
                 style={{
