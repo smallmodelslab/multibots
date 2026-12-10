@@ -244,8 +244,9 @@ detail:
   `imessage.json`, claimed first, so pressed twice, or stopped in the middle,
   one goes once. One it cannot tell went says so, for the user to look in
   Messages. A Mac that was away for 10 minutes after Send no longer sends it.
-  While the server writing the bot is of a release before drafts, the buttons
-  are disabled until it is updated.
+  While the server writing the bot is of a release before drafts, or can't be
+  reached, the buttons are disabled; Send alone is while the draft's Mac is
+  away or has server mode off.
   What macOS asks for, Full Disk Access to read Messages and leave to use
   Messages to send, goes to an app of its own in the runtime's release,
   Multibots Messages ([`src/messages-app`](src/messages-app/main.swift)), and

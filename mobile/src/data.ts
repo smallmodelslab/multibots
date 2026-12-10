@@ -21,14 +21,15 @@ import {
   keyParts,
   whiteboardKey,
 } from "../../src/shared/store";
-import type {
-  Bot,
-  BotDetail,
-  Command,
-  CommandName,
-  Commands,
-  Host,
-  ResultOf,
+import {
+  knowsDrafts,
+  type Bot,
+  type BotDetail,
+  type Command,
+  type CommandName,
+  type Commands,
+  type Host,
+  type ResultOf,
 } from "@wrkrsh/multibots-runtime";
 
 // The user's computers running Multibots, reached over their tailnet as they
@@ -84,7 +85,7 @@ type Computers = {
 let computers: Computers = { code: "", hosts: [], offline: [] };
 const listeners = new Set<() => void>();
 // The servers it reaches, by id: the bots are read anew whenever they
-// change, such as when the first comes.
+// change, such as when the first comes, or one newer than those.
 const serversOf = (hosts: HostInfo[]) =>
   hosts
     .filter((host) => host.server)
@@ -268,21 +269,28 @@ export const addComputer = async (typedAddress: string, typedCode: string) => {
   reach();
 };
 
+// The server to ask: of those it reaches, one speaking the newest protocol,
+// since an older one leaves out, or drops, what came after it.
+const newestServer = () =>
+  [...connections.values()]
+    .filter(({ info }) => info.server)
+    .sort((a, b) => (b.info.protocol ?? 0) - (a.info.protocol ?? 0))[0];
+
 // Asks a server, which hands a bot's command to the one writing the bot; a
 // screen is its computer's own.
 export const call = async <K extends CommandName>(
   command: { type: K } & Commands[K]["args"],
 ) => {
   const connection =
-    "hostId" in command
-      ? connections.get(command.hostId)
-      : [...connections.values()].find(({ info }) => info.server);
+    "hostId" in command ? connections.get(command.hostId) : newestServer();
   if (!connection)
     throw new Error(
       "hostId" in command
         ? "That computer is offline."
         : "None of your Multibots servers is online.",
     );
+  if (command.type === "draft.decide" && !knowsDrafts(connection.info))
+    throw new Error(`Update Multibots on ${connection.info.name} first.`);
   return askAt<ResultOf<K>>(
     connection.address,
     code,

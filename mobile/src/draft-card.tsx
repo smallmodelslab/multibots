@@ -1,22 +1,28 @@
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import {
   draftHolds,
   draftOutcome,
   undecided,
+  withDecided,
   type Bot,
+  type BotDetail,
   type Draft,
 } from "@wrkrsh/multibots-runtime";
-import { changeMessages } from "./actions";
-import { call, useBot, useComputers } from "./data";
+import { showError } from "./actions";
+import { botKey, call, store, useBot, useComputers } from "./data";
 import { colors } from "./ui";
 
 const Choice = ({
+  deciding,
   held,
   label,
   onPress,
   primary = false,
 }: {
+  // A server has yet to take what the user chose.
+  deciding: boolean;
   // Why it cannot be pressed now.
   held: string | null;
   label: string;
@@ -26,13 +32,13 @@ const Choice = ({
   <Pressable
     accessibilityHint={held ?? undefined}
     accessibilityRole="button"
-    disabled={held !== null}
+    disabled={deciding || held !== null}
     hitSlop={{ bottom: 6, top: 6 }}
     onPress={onPress}
     style={({ pressed }) => ({
       backgroundColor: primary ? colors.blue : "transparent",
       borderRadius: 17,
-      opacity: held === null ? (pressed ? 0.6 : 1) : 0.4,
+      opacity: deciding || held !== null ? 0.4 : pressed ? 0.6 : 1,
       paddingHorizontal: 14,
       paddingVertical: 7,
     })}
@@ -64,20 +70,23 @@ export const DraftCard = ({
 }) => {
   const { hosts } = useComputers();
   const { bot } = useBot(id);
-  const decide = (send: boolean) =>
-    changeMessages(
-      { id },
-      (messages) =>
-        messages.map((each) =>
-          each.id === messageId
-            ? {
-                ...each,
-                draft: { ...draft, state: send ? "sending" : "notSent" },
-              }
-            : each,
-        ),
-      call({ botId: id, messageId, send, type: "draft.decide" }),
-    );
+  const [deciding, setDeciding] = useState(false);
+  // The card says what the user chose only once a server has it.
+  const decide = async (send: boolean) => {
+    setDeciding(true);
+    try {
+      await call({ botId: id, messageId, send, type: "draft.decide" });
+      store.patch<BotDetail | null>(
+        botKey(id),
+        (detail) => detail && withDecided(detail, messageId, draft, send),
+      );
+    } catch (error) {
+      void store.refresh(botKey(id));
+      showError(error);
+    } finally {
+      setDeciding(false);
+    }
+  };
   const outcome = draftOutcome(draft);
   const { decline, send } = draftHolds(
     draft,
@@ -102,6 +111,11 @@ export const DraftCard = ({
         iMessage to {draft.to}
         {outcome ? ` · ${outcome}` : null}
       </Text>
+      {draft.address && draft.address !== draft.to ? (
+        <Text style={{ color: colors.secondary, fontSize: 13 }}>
+          {draft.address}
+        </Text>
+      ) : null}
       <Text
         style={{
           color: draft.state === "notSent" ? colors.secondary : colors.label,
@@ -134,14 +148,16 @@ export const DraftCard = ({
             }}
           >
             <Choice
+              deciding={deciding}
               held={decline}
               label="Don't send"
-              onPress={() => decide(false)}
+              onPress={() => void decide(false)}
             />
             <Choice
+              deciding={deciding}
               held={send}
               label={draft.error ? "Send again" : "Send"}
-              onPress={() => decide(true)}
+              onPress={() => void decide(true)}
               primary
             />
           </View>

@@ -1,8 +1,11 @@
+import { useState } from "react";
+
 import { cn } from "@/lib/utils";
 import {
   draftHolds,
   draftOutcome,
   undecided,
+  withDecided,
   type Bot,
   type BotDetail,
   type Draft,
@@ -25,32 +28,28 @@ export const DraftCard = ({
   draft: Draft;
 }) => {
   const hosts = useAppState()?.hosts ?? [];
-  const decide = (send: boolean) => {
+  const [deciding, setDeciding] = useState(false);
+  // The card says what the user chose only once a server has it.
+  const decide = async (send: boolean) => {
     const key = botKey(bot.id);
-    patch<BotDetail | null>(key, (current) =>
-      current
-        ? {
-            ...current,
-            messages: current.messages.map((each) =>
-              each.id === message.id
-                ? {
-                    ...each,
-                    draft: { ...draft, state: send ? "sending" : "notSent" },
-                  }
-                : each,
-            ),
-          }
-        : current,
-    );
-    call({
-      botId: bot.id,
-      messageId: message.id,
-      send,
-      type: "draft.decide",
-    }).catch((error: unknown) => {
+    setDeciding(true);
+    try {
+      await call({
+        botId: bot.id,
+        messageId: message.id,
+        send,
+        type: "draft.decide",
+      });
+      patch<BotDetail | null>(
+        key,
+        (detail) => detail && withDecided(detail, message.id, draft, send),
+      );
+    } catch (error) {
       void refresh(key);
       toastError(messageOf(error));
-    });
+    } finally {
+      setDeciding(false);
+    }
   };
   const outcome = draftOutcome(draft);
   const { decline, send } = draftHolds(draft, bot, hosts);
@@ -81,9 +80,9 @@ export const DraftCard = ({
           <div className="draft-actions">
             <Hint label={decline}>
               <Button
-                disabled={decline !== null}
+                disabled={deciding || decline !== null}
                 focusableWhenDisabled
-                onClick={() => decide(false)}
+                onClick={() => void decide(false)}
                 size="sm"
                 variant="ghost"
               >
@@ -92,9 +91,9 @@ export const DraftCard = ({
             </Hint>
             <Hint label={send}>
               <Button
-                disabled={send !== null}
+                disabled={deciding || send !== null}
                 focusableWhenDisabled
-                onClick={() => decide(true)}
+                onClick={() => void decide(true)}
                 size="sm"
               >
                 {draft.error ? "Send again" : "Send"}

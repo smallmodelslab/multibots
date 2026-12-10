@@ -187,28 +187,52 @@ export const knowsDrafts = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
   spoken >= 5;
 
 // Why the user cannot decide a draft now, as its card's buttons say it. The
-// server writing the bot keeps what they decide, so one too old holds both;
-// the draft's own Mac sends it, so one that is away holds Send.
+// server writing the bot keeps what they decide, so one that is too old, or
+// that can't be seen not to be, holds both; the draft's own Mac sends it, as
+// a server, so one that is away or has server mode off holds Send.
 export const draftHolds = (
   { hostId }: Pick<Draft, "hostId">,
   { server }: Pick<Bot, "server">,
-  hosts: Pick<Host, "id" | "name" | "online" | "protocol">[],
+  hosts: Pick<Host, "id" | "name" | "online" | "protocol" | "server">[],
 ): { decline: string | null; send: string | null } => {
   const writer = hosts.find(({ id }) => id === server);
-  if (writer && !knowsDrafts(writer)) {
-    const old = `Update Multibots on ${writer.name} first.`;
-    return { decline: old, send: old };
+  if (!writer || !knowsDrafts(writer)) {
+    const held = writer
+      ? `Update Multibots on ${writer.name} first.`
+      : "The computer running this bot can't be reached.";
+    return { decline: held, send: held };
   }
   const mac = hosts.find(({ id }) => id === hostId);
   return {
     decline: null,
-    send: mac?.online
-      ? null
-      : mac
+    send: !mac
+      ? "The Mac that sends it isn't online."
+      : !mac.online
         ? `${mac.name} sends it, and isn't online.`
-        : "The Mac that sends it isn't online.",
+        : !mac.server
+          ? `${mac.name} sends it. Turn on server mode there.`
+          : null,
   };
 };
+
+// A conversation with one of its drafts as the user decided it, once a
+// server took that, unless the draft has moved on since.
+export const withDecided = <T extends { messages: Message[] }>(
+  conversation: T,
+  messageId: string,
+  { at }: Pick<Draft, "at">,
+  send: boolean,
+): T => ({
+  ...conversation,
+  messages: conversation.messages.map((each) =>
+    each.id === messageId && each.draft?.at === at
+      ? {
+          ...each,
+          draft: { ...each.draft, state: send ? "sending" : "notSent" },
+        }
+      : each,
+  ),
+});
 
 // What became of a draft, which its card says after who it is to; null while
 // it is undecided.

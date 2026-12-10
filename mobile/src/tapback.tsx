@@ -8,9 +8,9 @@ import {
   type Bot,
   type Message,
 } from "@wrkrsh/multibots-runtime";
-import { changeMessages } from "./actions";
+import { change } from "./actions";
 import { Bubble } from "./bubble";
-import { call } from "./data";
+import { botKey, call } from "./data";
 import { colors, Glass, Icon } from "./ui";
 
 const Item = ({
@@ -49,6 +49,18 @@ const Item = ({
     <Icon color={destructive ? colors.red : colors.label} name={icon} />
   </Pressable>
 );
+
+// A change to a conversation's messages, shown at once.
+const changeMessages = (
+  bot: Pick<Bot, "id">,
+  edit: (messages: Message[]) => Message[],
+  request: Promise<unknown>,
+) =>
+  change<{ messages: Message[] } | null>(
+    botKey(bot.id),
+    (detail) => detail && { ...detail, messages: edit(detail.messages) },
+    request,
+  );
 
 // A message held down, as Messages shows one: reactions over it, and what
 // can be done with it under it.
@@ -167,7 +179,9 @@ export const Tapback = ({
             label="Copy"
             onPress={() => {
               onClose();
-              void Clipboard.setStringAsync(message.text);
+              void Clipboard.setStringAsync(
+                message.draft?.text ?? message.text,
+              );
             }}
           />
           {mine ? (
