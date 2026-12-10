@@ -2,15 +2,16 @@ import { Toast } from "@base-ui/react/toast";
 import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
+import { CopyMessage } from "./CopyMessage";
 import { CloseIcon } from "./icons";
 
-const manager = Toast.createToastManager();
+const manager = Toast.createToastManager<{ error?: string }>();
 
 // Says that something went wrong, at the bottom of the window, until it times
 // out or is dismissed. The same message again shows once, with its time
 // reset.
 export const toastError = (message: string) =>
-  manager.add({ description: message, id: message });
+  manager.add({ data: { error: message }, description: message, id: message });
 
 export const toastAction = (
   message: string,
@@ -47,7 +48,7 @@ export const Toasts = () => (
 );
 
 const ToastList = () =>
-  Toast.useToastManager().toasts.map((toast) => (
+  Toast.useToastManager<{ error?: string }>().toasts.map((toast) => (
     <Toast.Root
       className="toast"
       key={toast.id}
@@ -55,7 +56,11 @@ const ToastList = () =>
       toast={toast}
     >
       <Toast.Content className="toast-content">
-        <Toast.Description className="toast-message" />
+        <Toast.Description
+          className="toast-message"
+          data-base-ui-swipe-ignore
+        />
+        {toast.data?.error ? <CopyMessage message={toast.data.error} /> : null}
         <Toast.Action render={<Button size="sm" variant="ghost" />} />
         <Toast.Close aria-label="Dismiss" className="icon-button toast-close">
           <CloseIcon />

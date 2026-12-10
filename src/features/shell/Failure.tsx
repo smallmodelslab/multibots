@@ -1,7 +1,7 @@
-import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/features/ui/button";
+import { CopyMessage } from "./CopyMessage";
 
 // What failed, to select or copy whole, and trying again.
 export const Failure = ({
@@ -12,26 +12,11 @@ export const Failure = ({
   onRetry: () => Promise<unknown>;
 }) => {
   const [retrying, setRetrying] = useState(false);
-  // What was copied, so a new failure isn't shown as copied.
-  const [copied, setCopied] = useState<string | null>(null);
   return (
     <>
       <p className="failure-message">{message}</p>
       <div className="failure-actions">
-        <Button
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(message)
-              .then(() => setCopied(message))
-          }
-          size="sm"
-          variant="ghost"
-        >
-          {copied === message ? <Check aria-hidden /> : <Copy aria-hidden />}
-          <span aria-live="polite">
-            {copied === message ? "Copied" : "Copy"}
-          </span>
-        </Button>
+        <CopyMessage message={message} />
         <Button
           disabled={retrying}
           onClick={() => {

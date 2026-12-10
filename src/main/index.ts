@@ -369,7 +369,11 @@ const start = () => {
       }
     });
   const updateFailed = (update: UpdateState) => update.status === "error";
-  const openFailed = (problem: string) => problem !== "";
+  // Electron answers with what went wrong.
+  const openPath = async (path: string) => {
+    const problem = await shell.openPath(path);
+    if (problem) throw new Error(problem);
+  };
 
   ipcMain.handle("multibots:runtime-status", () => status);
   ipcMain.handle("multibots:retry-runtime", () => reach());
@@ -434,13 +438,8 @@ const start = () => {
         settingUpChrome = null;
       })),
   );
-  act(
-    "open-folder",
-    async (botId: string) =>
-      shell.openPath(
-        (await (await connected()).call("localPath", botId, null))!,
-      ),
-    openFailed,
+  act("open-folder", async (botId: string) =>
+    openPath((await (await connected()).call("localPath", botId, null))!),
   );
   // A file of a bot opens from this server's copy, or on a client from a
   // copy in the data folder, which only the user reads, kept until the app
@@ -448,27 +447,23 @@ const start = () => {
   const opened = join(home, "opened");
   // A copy an app still holds open, as Windows won't remove, stays.
   void rm(opened, { force: true, recursive: true }).catch(() => {});
-  act(
-    "open-file",
-    async (botId: string, path: string) => {
-      const local = await (await connected()).call("localPath", botId, path);
-      if (local) return shell.openPath(local);
-      const data = (await (
-        await connected()
-      ).call("call", {
-        botId,
-        path,
-        type: "file.read",
-      })) as string;
-      const copy = resolve(opened, botId, path);
-      if (!copy.startsWith(opened + sep))
-        throw new Error("That file is outside the bot's folder.");
-      await mkdir(dirname(copy), { recursive: true });
-      await writeFile(copy, Buffer.from(data, "base64"));
-      return shell.openPath(copy);
-    },
-    openFailed,
-  );
+  act("open-file", async (botId: string, path: string) => {
+    const local = await (await connected()).call("localPath", botId, path);
+    if (local) return openPath(local);
+    const data = (await (
+      await connected()
+    ).call("call", {
+      botId,
+      path,
+      type: "file.read",
+    })) as string;
+    const copy = resolve(opened, botId, path);
+    if (!copy.startsWith(opened + sep))
+      throw new Error("That file is outside the bot's folder.");
+    await mkdir(dirname(copy), { recursive: true });
+    await writeFile(copy, Buffer.from(data, "base64"));
+    return openPath(copy);
+  });
 
   setMenu();
   createWindow();

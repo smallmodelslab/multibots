@@ -319,7 +319,11 @@ const ComputerTab = ({
         <Section title="Folder">
           <Button
             className="self-start"
-            onClick={() => void bridge.openFolder(bot.id)}
+            onClick={() =>
+              void bridge
+                .openFolder(bot.id)
+                .catch((error: unknown) => toastError(messageOf(error)))
+            }
             size="sm"
             variant="ghost"
           >

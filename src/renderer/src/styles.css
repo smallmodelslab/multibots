@@ -747,6 +747,7 @@ button.sidebar-update:hover {
   flex: 1;
   margin: 0;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .toast-close {

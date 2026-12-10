@@ -270,10 +270,10 @@ export class Replica {
   }
 
   // Whether a file stays here for its size, so a copy of it never goes to
-  // that server.
-  private async stays(botId: string, path: string, hostId: string) {
+  // a server that takes none larger than `limit`.
+  private async stays(botId: string, path: string, limit: number) {
     const info = await this.disk.lstat(this.file(botId, path)).catch(absent);
-    return Boolean(info?.isFile() && info.size > this.limit(hostId));
+    return Boolean(info?.isFile() && info.size > limit);
   }
 
   // Whether a folder on the way to a file in a bot's folder is a link,
@@ -493,13 +493,9 @@ export class Replica {
               return false;
             }
             const copy = await this.copy(botId, path, this.limit(hostId));
-            // Not there to go, unless it stays for its size: handed later.
-            // A bot's own file that stays reached no one.
-            if (!copy) {
-              if (!(await this.stays(botId, path, hostId)))
-                throw new Error("That file isn't there to send.");
-              return path.includes("/");
-            }
+            // It stays for its size. A bot's own file that does reached no
+            // one.
+            if (!copy) return path.includes("/");
             await this.options.send(hostId, copy, signal);
             return true;
           })
@@ -621,8 +617,9 @@ export class Replica {
   }
 
   // A file as it is here, with its version, read as a change is made so
-  // the two are of the same moment: null when it does not go, as to a server
-  // that takes none larger than `limit`, which is not its removal.
+  // the two are of the same moment: null when it stays for its size, which is
+  // not its removal. One recorded that isn't there any more fails, until a
+  // scan records that.
   copy(
     botId: string,
     path: string,
@@ -630,10 +627,12 @@ export class Replica {
   ): Promise<Copy | null> {
     return this.change(botId, async () => {
       const entry = this.manifests.get(botId)?.[path];
-      if (!entry) return null;
-      if ("gone" in entry) return { botId, data: null, path, v: entry.v };
-      const data = await this.encode(botId, path, limit);
-      return data === null ? null : { botId, data, path, v: entry.v };
+      if (entry && "gone" in entry)
+        return { botId, data: null, path, v: entry.v };
+      const data = entry ? await this.encode(botId, path, limit) : null;
+      if (entry && data !== null) return { botId, data, path, v: entry.v };
+      if (entry && (await this.stays(botId, path, limit))) return null;
+      throw new Error("That file isn't there to send.");
     });
   }
 
@@ -817,18 +816,15 @@ export class Replica {
       try {
         if (!path.includes("/") && short.has(botId)) continue;
         const copy = await this.copy(botId, path, this.limit(hostId));
-        // A file listed that is not there to go, unless it stays here for
-        // its size, may come back as it was: it goes next pass.
-        if (
-          copy
-            ? !sameVersion(copy.v, v)
-            : !(await this.stays(botId, path, hostId))
-        ) {
+        if (!copy) continue;
+        if (!sameVersion(copy.v, v)) {
           short.add(botId);
           continue;
         }
-        if (copy) await this.options.send(hostId, copy, this.sending.signal);
+        await this.options.send(hostId, copy, this.sending.signal);
       } catch {
+        // One listed that isn't there to go may come back as it was: it goes
+        // next pass.
         short.add(botId);
       }
     return short;
