@@ -458,7 +458,10 @@ export type RuntimeState = {
   // itself (`appOpen`). Until it starts, the runtime runs no bot and writes
   // nothing: it starts once the latest Multibots app hands everything over,
   // or the user goes on without it (`goOnWithout`) with that app closed.
-  // Everything else is empty meanwhile, and other commands are refused.
+  // Neither, for a few seconds after it starts with a Multibots app open,
+  // until it can tell that app is the latest (which connects) or the one from
+  // before (which never does). Everything else is empty meanwhile, and other
+  // commands are refused.
   waiting: { held: string[]; appOpen: boolean } | null;
   // Whether this computer tells us which features are used and what fails.
   analytics: boolean;

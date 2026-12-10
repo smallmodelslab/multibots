@@ -223,11 +223,11 @@ const held = (file: string) =>
     "plugins.json": "your Composio key",
   })[file] ?? "your bots' webhooks";
 
-// Whether the Multibots app from before the runtime is open: it ran the
-// bots itself, in this data folder, which Electron's single-instance lock
-// in it names by host and process. Not told on Windows, whose lock says
-// neither.
-const appOpen = async (home: string) => {
+// Whether a Multibots app is open on this data folder, which Electron's
+// single-instance lock in it names by host and process: the app from before
+// the runtime, which runs the bots itself, or the latest, which connects
+// (`appConnected`). Not told on Windows, whose lock says neither.
+const lockedByApp = async (home: string) => {
   if (process.platform === "win32") return false;
   const lock = await readlink(join(home, "SingletonLock")).catch(() => "");
   const [, host, pid] = /^(.+)-(\d+)$/.exec(lock) ?? [];
@@ -320,9 +320,21 @@ export const serve = async (again: string[]) => {
   let methods: {
     [M in Method]?: (...args: never[]) => unknown;
   } = {};
+  // The latest Multibots app connects as `Multibots <version>`; the app
+  // from before the runtime never does. While an app holds the data folder,
+  // it is the one from before only if no such GUI has connected within
+  // `grace` of the runtime starting, or since.
+  const grace = 10_000;
+  const since = Date.now();
+  const appConnected = () =>
+    [...clients].some((client) => client.name.startsWith("Multibots "));
   let sealed = await appSealed(home);
-  let open = await appOpen(home);
-  let waiting = sealed.length > 0 || open;
+  let locked = await lockedByApp(home);
+  // Whether the app from before is open, and whether an app is open that
+  // may yet turn out to be the latest.
+  let open = false;
+  const unsure = () => locked && !appConnected() && !open;
+  let waiting = sealed.length > 0 || locked;
   const heldNow = () => [...new Set(sealed.map(held))];
   let begin = () => {};
   const begun = new Promise<void>((done) => (begin = done));
@@ -351,21 +363,25 @@ export const serve = async (again: string[]) => {
   const reseal = async () => {
     const was = JSON.stringify([sealed, open]);
     sealed = await appSealed(home);
-    open = await appOpen(home);
-    if (waiting && !sealed.length && !open) {
+    locked = await lockedByApp(home);
+    open = locked && !appConnected() && Date.now() - since >= grace;
+    if (waiting && !sealed.length && !(locked && !appConnected())) {
       waiting = false;
       begin();
     }
     if (waiting && JSON.stringify([sealed, open]) !== was)
       emit("state", waitingState());
   };
-  // An app that is open closes of itself: looked for now and then.
-  const looking = waiting ? setInterval(() => void reseal(), 5_000) : null;
+  // An app that is open closes of itself, or turns out to be the one from
+  // before: looked for now and then.
+  const looking = waiting ? setInterval(() => void reseal(), 2_000) : null;
   if (!waiting) begin();
   const whyWaiting = () =>
     open
       ? "Multibots hasn't started: the Multibots app from before it is open and runs your bots itself. Quit it, or update it."
-      : `Multibots hasn't started: the Multibots app from before it still holds ${heldNow().join(", ")}. Open the latest Multibots once to hand it over, or go on without it.`;
+      : sealed.length
+        ? `Multibots hasn't started: the Multibots app from before it still holds ${heldNow().join(", ")}. Open the latest Multibots once to hand it over, or go on without it.`
+        : "Multibots is starting. Try again in a moment.";
   let stopping: Promise<void> | null = null;
   let shutDown = async () => {};
   const stop = (code: number) =>
@@ -414,6 +430,8 @@ export const serve = async (again: string[]) => {
           throw new Error(
             "Quit the Multibots app from before first: it runs your bots itself.",
           );
+        if (unsure())
+          throw new Error("Multibots is starting. Try again in a moment.");
         for (const file of sealed)
           await rename(join(home, file), await keptAside(join(home, file)));
         await reseal();
@@ -527,6 +545,8 @@ export const serve = async (again: string[]) => {
         socket,
       };
       clients.add(client);
+      // The latest Multibots app, which may be what holds the data folder.
+      if (waiting) void reseal();
     });
     socket.on("close", () => {
       if (client) clients.delete(client);
