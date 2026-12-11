@@ -15,8 +15,10 @@ import { Settings } from "@/features/settings/Settings";
 import {
   AlwaysParts,
   BesidePanel,
+  FeatureBotDetails,
   featurePane,
   openLink,
+  useFeatureBots,
 } from "@/features/slots";
 import {
   SidebarResizer,
@@ -45,6 +47,7 @@ export const App = () => {
   const state = useAppState();
   const bots = useBots();
   useEffect(() => followVoiceChat(bots), [bots]);
+  const others = useFeatureBots();
   const layout = useSidebarLayout();
   const [chosen, setChosen] = useState<Chosen | null>(() =>
     remembered("openbots.chosen", null),
@@ -96,11 +99,13 @@ export const App = () => {
   );
 
   const self = state?.hosts[0];
+  const all = bots && [...bots, ...others.bots.map((each) => each.bot)];
   const bot =
-    bots?.find((each) => each.id === chosen?.id) ??
-    bots?.find((each) => each.pinnedAt !== null) ??
-    bots?.[0] ??
-    null;
+    all?.find((each) => each.id === chosen?.id) ??
+    (chosen && others.coming(chosen.id)
+      ? null
+      : (all?.find((each) => each.pinnedAt !== null) ?? all?.[0] ?? null));
+  const other = others.bots.find((each) => each.bot.id === bot?.id);
   const host = state?.hosts.find((each) => each.id === bot?.server);
   const beside = useBeside(bot?.id);
   // What was beside the conversation stays while its column closes.
@@ -147,7 +152,8 @@ export const App = () => {
   const mac = window.multibots.platform === "darwin";
   const shownBeside = Boolean(conversation && beside);
   const shownDetails = Boolean(
-    details && (conversation ? !beside && bot && host : onFeature?.details),
+    details &&
+    (conversation ? !beside && bot && (host || other) : onFeature?.details),
   );
   const panel =
     beside ??
@@ -175,6 +181,7 @@ export const App = () => {
           active={bot}
           bots={bots}
           hosts={state.hosts}
+          listed={others.bots}
           onPane={setPane}
           onSelect={select}
           pane={pane}
@@ -202,6 +209,7 @@ export const App = () => {
               setDetails(true);
             }}
             onSettings={() => setPane("settings")}
+            other={other}
           />
         ) : null}
       </main>
@@ -212,6 +220,12 @@ export const App = () => {
               beside={panel}
               bot={bot}
               onClose={() => showBeside(bot.id, null)}
+            />
+          ) : other ? (
+            <FeatureBotDetails
+              bot={other}
+              key={other.bot.id}
+              onClose={() => setDetails(false)}
             />
           ) : bot && host ? (
             <Details

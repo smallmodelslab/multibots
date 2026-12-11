@@ -1,10 +1,10 @@
 import { Grid2x2Plus, LogIn, LogOut, Search, Settings } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { UpdateState } from "@wrkrsh/electron-update/state";
 import { cn } from "@/lib/utils";
 import { botPreview, listTime } from "../../shared/preview";
-import { unread as isUnread, waits } from "../../shared/attention";
+import { unread as isUnread, waits as botWaits } from "../../shared/attention";
 import type { Bot, Host } from "@wrkrsh/multibots-runtime";
 import {
   botsKey,
@@ -28,8 +28,11 @@ import {
   BotMarks,
   BotMenuItems,
   CreateItems,
+  DialogItems,
+  FeatureDialog,
   PaneButtons,
   SidebarSections,
+  type ListedBot,
 } from "../slots";
 import { SidebarUpdate } from "../shell/SidebarUpdate";
 import { toastError } from "../shell/Toasts";
@@ -66,23 +69,21 @@ const pin = (bot: Bot, pinned: boolean) => {
   );
 };
 
-const remove = async (bot: Bot) => {
-  if (
-    !(await confirm({
-      action: "Delete",
-      detail: "Its conversation, routines and files go with it.",
-      title: `Delete ${bot.name}?`,
-    }))
-  )
-    return;
+const deletes = (bot: Bot) => ({
+  action: "Delete",
+  detail: "Its conversation, routines and files go with it.",
+  title: `Delete ${bot.name}?`,
+});
+const remove = async (bot: Bot, asked: ListedBot["remove"]) => {
+  if (!(await confirm(asked))) return;
   await call({ botId: bot.id, type: "bot.delete" }).catch((error: unknown) =>
     toastError(messageOf(error)),
   );
 };
 
-// What the mark says, for who can't see it.
-const Waiting = ({ bot }: { bot: Bot }) =>
-  waits(bot).map((line) => (
+// What the mark on a bot's avatar says, for who can't see it.
+const Waiting = ({ lines }: { lines: string[] }) =>
+  lines.map((line) => (
     <span className="sr-only" key={line}>
       {line}.
     </span>
@@ -100,8 +101,9 @@ export type Pane = "plugins" | "settings" | FeaturePane;
 // plugins and settings.
 export const Sidebar = ({
   active,
-  bots,
+  bots: own,
   hosts,
+  listed: others,
   onPane,
   onSelect,
   pane,
@@ -113,6 +115,8 @@ export const Sidebar = ({
   // Null until this computer's are known.
   bots: Bot[] | null;
   hosts: Host[];
+  // Those of the features' own.
+  listed: ListedBot[];
   onPane: (pane: Pane | null) => void;
   onSelect: (bot: Pick<Bot, "id">) => void;
   pane: Pane | null;
@@ -120,10 +124,34 @@ export const Sidebar = ({
   user: string;
   signedIn: boolean;
 }) => {
+  const bots = useMemo(
+    () => own && [...own, ...others.map(({ bot }) => bot)],
+    [others, own],
+  );
+  const other = useCallback(
+    (bot: Bot) => others.find((each) => each.bot.id === bot.id),
+    [others],
+  );
+  const pins = (bot: Bot, pinned: boolean) =>
+    other(bot) ? other(bot)!.pin(pinned) : pin(bot, pinned);
+  const removes = (bot: Bot) => other(bot)?.remove ?? deletes(bot);
+  // What of a bot's waits for the user: the drafts to send or not, the cards
+  // to decide, and what its feature asks.
+  const waits = useCallback(
+    (bot: Bot) => [
+      ...botWaits(bot),
+      ...(other(bot)?.asks ? [other(bot)!.asks!] : []),
+    ],
+    [other],
+  );
   const [search, setSearch] = useState<string | null>(null);
-  const [newBot, setNewBot] = useState(false);
-  // What was picked of the New menu has the focus, not the menu's button.
-  const picked = useRef(false);
+  // What was picked of the New menu: a new bot, or a feature's dialog.
+  const [making, setMaking] = useState({ open: false, what: "bot" });
+  const make = (what: string) => setMaking({ open: true, what });
+  const setOpen = (open: boolean) => setMaking((now) => ({ ...now, open }));
+  const newButton = useRef<HTMLButtonElement>(null);
+  // Or a feature's page, which then has the focus, not the menu's button.
+  const went = useRef(false);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -140,7 +168,7 @@ export const Sidebar = ({
         bot.working ? "working" : waits(bot).length ? "asking" : "resting",
         bot.working,
       );
-  }, [bots]);
+  }, [bots, waits]);
 
   const query = search?.trim().toLowerCase() ?? "";
   const pinned = query
@@ -192,6 +220,7 @@ export const Sidebar = ({
         {host && !host.self ? (
           <HoverCardLine>On {host.name}</HoverCardLine>
         ) : null}
+        {other(bot) ? <HoverCardLine>{other(bot)!.note}</HoverCardLine> : null}
       </HoverCardBody>
     );
   };
@@ -213,25 +242,27 @@ export const Sidebar = ({
             </Hint>
             <Menu
               onOpenChange={(open) => {
-                if (open) picked.current = false;
+                if (open) went.current = false;
               }}
             >
               <Hint label="New" side="bottom">
                 <MenuTrigger
                   aria-label="New"
                   className="icon-button sidebar-round"
+                  ref={newButton}
                 >
                   <PlusIcon />
                 </MenuTrigger>
               </Hint>
-              <MenuContent align="end" finalFocus={() => !picked.current}>
-                <MenuItem onClick={() => setNewBot(true)}>New bot</MenuItem>
+              <MenuContent align="end" finalFocus={() => !went.current}>
+                <MenuItem onClick={() => make("bot")}>New bot</MenuItem>
                 <CreateItems
                   onPane={(next) => {
-                    picked.current = true;
+                    went.current = true;
                     onPane(next);
                   }}
                 />
+                <DialogItems hosts={hosts} onPick={make} />
               </MenuContent>
             </Menu>
           </>
@@ -253,10 +284,18 @@ export const Sidebar = ({
         )}
       </div>
       <NewBotDialog
+        finalFocus={newButton}
         hues={(bots ?? []).map((bot) => bot.hue)}
         onMultibot={(botId) => onSelect({ id: botId })}
-        onOpenChange={setNewBot}
-        open={newBot}
+        onOpenChange={setOpen}
+        open={making.open && making.what === "bot"}
+      />
+      <FeatureDialog
+        finalFocus={newButton}
+        onOpenChange={setOpen}
+        onSelect={onSelect}
+        open={making.open}
+        picked={making.what}
       />
       <cards.Cards />
       {pinned.length ? (
@@ -280,7 +319,7 @@ export const Sidebar = ({
                     waiting={waits(bot).length > 0}
                     working={Boolean(bot.working)}
                   />
-                  <Waiting bot={bot} />
+                  <Waiting lines={waits(bot)} />
                   <span className="sidebar-pin-name">
                     {unread(bot) ? (
                       <span aria-label="Unread" className="chat-row-unread" />
@@ -291,13 +330,15 @@ export const Sidebar = ({
                 </cards.Trigger>
               </ContextMenuTrigger>
               <ContextMenuContent>
-                <MenuItem onClick={() => pin(bot, false)}>Unpin</MenuItem>
-                <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
+                <MenuItem onClick={() => pins(bot, false)}>Unpin</MenuItem>
+                {other(bot) ? null : (
+                  <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
+                )}
                 <MenuItem
-                  onClick={() => void remove(bot)}
+                  onClick={() => void remove(bot, removes(bot))}
                   variant="destructive"
                 >
-                  Delete
+                  {removes(bot).action}
                 </MenuItem>
               </ContextMenuContent>
             </ContextMenu>
@@ -307,7 +348,7 @@ export const Sidebar = ({
       <div className="sidebar-scroll">
         <SidebarSections
           active={active}
-          bots={bots}
+          bots={own}
           hosts={hosts}
           onPane={onPane}
           onSelect={onSelect}
@@ -332,12 +373,15 @@ export const Sidebar = ({
                   <ChatRow
                     active={isActive(bot)}
                     avatar={
-                      <BotAvatar
-                        bot={bot}
-                        size={avatarSize}
-                        waiting={waits(bot).length > 0}
-                        working={Boolean(bot.working)}
-                      />
+                      <>
+                        <BotAvatar
+                          bot={bot}
+                          size={avatarSize}
+                          waiting={waits(bot).length > 0}
+                          working={Boolean(bot.working)}
+                        />
+                        <Waiting lines={waits(bot)} />
+                      </>
                     }
                     card={card(bot, status(bot)?.text)}
                     cards={cards}
@@ -347,16 +391,18 @@ export const Sidebar = ({
                     preview={botPreview(bot)}
                     status={status(bot)}
                     remove={{
-                      label: `Delete ${bot.name}`,
-                      onRemove: () => void remove(bot),
+                      label: `${removes(bot).action} ${bot.name}`,
+                      onRemove: () => void remove(bot, removes(bot)),
                     }}
                     time={bot.last ? listTime(bot.last.at, now) : null}
                     unread={unread(bot)}
                   />
                 </ContextMenuTrigger>
                 <ContextMenuContent>
-                  <MenuItem onClick={() => pin(bot, true)}>Pin</MenuItem>
-                  <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
+                  <MenuItem onClick={() => pins(bot, true)}>Pin</MenuItem>
+                  {other(bot) ? null : (
+                    <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
+                  )}
                 </ContextMenuContent>
               </ContextMenu>
             ))

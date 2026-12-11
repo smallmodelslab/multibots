@@ -30,14 +30,26 @@ import {
 } from "@wrkrsh/wizard";
 import { WizardTop } from "../shell/WizardTop";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import type { DialogProps } from "../feature";
 import { botColors, nextHue } from "./colors";
 import "./newBot.css";
-import type { GrokRecipe, Accessories } from "@wrkrsh/multibots-runtime";
+import type { Accessories, Bot, GrokRecipe } from "@wrkrsh/multibots-runtime";
 
-type Step = "name" | "look" | "purpose" | "import";
+type Step = "name" | "look" | "purpose" | "import" | "own";
 const newSteps: Step[] = ["name", "look", "purpose"];
 // A bot from Grok Bot brings its name and what it is for.
 const importSteps: Step[] = ["import", "look"];
+
+// How a feature makes a bot of its own (`WindowFeature.bots`) with the same
+// wizard: a step of its own after the others, when that is ready, and what
+// makes the bot, which answers with its id.
+export type Maker = {
+  make: (
+    bot: Pick<Required<Bot>, "accessories" | "hue" | "instructions" | "name">,
+  ) => Promise<string>;
+  ready: boolean;
+  step: ReactNode;
+};
 
 // Every hat or pair of glasses as the wizard's choice cards, each one tried
 // on the bot as it is now.
@@ -154,9 +166,11 @@ type Status =
 
 const Wizard = ({
   hues,
+  maker,
   onDone,
 }: {
   hues: number[];
+  maker?: Maker;
   onDone: (botId: string) => void;
 }) => {
   const [at, setAt] = useState<{ direction: 1 | -1; index: number }>({
@@ -176,7 +190,11 @@ const Wizard = ({
   // Grok Bot's list or a recipe file, is let go.
   const importing = useRef(0);
 
-  const steps = grok ? importSteps : newSteps;
+  const steps = grok
+    ? importSteps
+    : maker
+      ? [...newSteps, "own" as const]
+      : newSteps;
   const index = Math.min(at.index, steps.length - 1);
   const step = steps[index]!;
   const last = index === steps.length - 1;
@@ -254,23 +272,26 @@ const Wizard = ({
     setGrok((list) => [parsed.data, ...(list ?? [])]);
     pick(parsed.data);
   };
-  const ready = step === "name" ? typed > 0 : step !== "import" || !!recipe;
+  const ready =
+    step === "name"
+      ? typed > 0
+      : step === "own"
+        ? Boolean(maker?.ready)
+        : step !== "import" || !!recipe;
 
   const shown = useStillOpen();
   const make = () => {
     setStatus({ botId: null, kind: "born" });
     avatar.react();
-    (recipe
-      ? call({ accessories, hue, recipe, type: "bot.import" })
-      : call({
-          hue,
-          accessories,
-          instructions: purpose,
-          name: name.trim(),
-          type: "bot.create",
-        })
+    const made = { accessories, hue, instructions: purpose, name: name.trim() };
+    (maker
+      ? maker.make(made)
+      : (recipe
+          ? call({ accessories, hue, recipe, type: "bot.import" })
+          : call({ ...made, type: "bot.create" })
+        ).then(({ id }) => id)
     ).then(
-      (bot) => setStatus({ botId: bot.id, kind: "born" }),
+      (botId) => setStatus({ botId, kind: "born" }),
       (error: unknown) => {
         if (shown.current)
           setStatus({ kind: "failed", message: messageOf(error) });
@@ -298,15 +319,17 @@ const Wizard = ({
           spellCheck={false}
           value={name}
         />
-        <Button
-          className="new-bot-import"
-          onClick={startImport}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          Import from Grok Bot
-        </Button>
+        {maker ? null : (
+          <Button
+            className="new-bot-import"
+            onClick={startImport}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Import from Grok Bot
+          </Button>
+        )}
       </>
     ),
     import: (
@@ -391,6 +414,7 @@ const Wizard = ({
         </p>
       </>
     ),
+    own: <div onInput={edit}>{maker?.step}</div>,
     look: (
       <>
         <Outfits
@@ -535,26 +559,31 @@ const Wizard = ({
 // A new bot: named, told what it is for, and greeted. The wizard starts over
 // each time it opens.
 export const NewBotDialog = ({
+  finalFocus,
   hues,
+  maker,
   onMultibot,
   onOpenChange,
   open,
-}: {
+  title = "New bot",
+}: Pick<DialogProps, "finalFocus" | "onOpenChange" | "open"> & {
   // The colours the user's bots already wear.
   hues: number[];
+  maker?: Maker;
   onMultibot: (botId: string) => void;
-  onOpenChange: (open: boolean) => void;
-  open: boolean;
+  title?: string;
 }) => (
   // Opened from a menu, whose item is gone by then.
   <WizardDialog
+    finalFocus={finalFocus}
     onOpenChange={onOpenChange}
     open={open}
-    title="New bot"
+    title={title}
     trigger={<button hidden type="button" />}
   >
     <Wizard
       hues={hues}
+      maker={maker}
       onDone={(botId) => {
         onOpenChange(false);
         onMultibot(botId);

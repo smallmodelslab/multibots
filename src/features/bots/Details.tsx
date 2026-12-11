@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { bytes } from "@/lib/utils";
 import type {
@@ -252,7 +252,8 @@ const DetailsTab = ({
   );
 };
 
-const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
+// The files in a bot's folder, each opened as the user's computer opens it.
+export const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
   detail.files.length ? (
     <div className="-mx-2 flex flex-col">
       {detail.files.map((file) => (
@@ -277,6 +278,24 @@ const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
   ) : (
     <p className="library-empty m-0 text-muted-foreground">No files yet</p>
   );
+
+// What it last ran in its shell, newest first.
+export const Commands = ({ detail }: { detail: BotDetail }) =>
+  detail.commands.length ? (
+    <Section title="Commands">
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+        {detail.commands.toReversed().map((command, index) => (
+          <li
+            className="truncate font-mono text-xs select-text"
+            key={index}
+            title={command}
+          >
+            {command}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  ) : null;
 
 const ComputerTab = ({
   bot,
@@ -326,21 +345,7 @@ const ComputerTab = ({
           </Button>
         </Section>
       ) : null}
-      {detail.commands.length ? (
-        <Section title="Commands">
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {detail.commands.toReversed().map((command, index) => (
-              <li
-                className="truncate font-mono text-xs select-text"
-                key={index}
-                title={command}
-              >
-                {command}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
+      <Commands detail={detail} />
     </>
   );
 };
@@ -373,22 +378,31 @@ const ScreenSection = ({ host }: { host: Host }) =>
   ) : null;
 
 // A bot's own panel beside its conversation, as Grok Bot shows one: the bot,
-// then its whiteboard and the computer it runs on, its library of files, and
-// its details.
-export const Details = ({
+// then one of its tabs at a time.
+export const DetailsPanel = <T extends string>({
   bot,
-  host,
+  children,
+  note,
   onClose,
+  onName,
+  onTab,
+  tab,
+  tabs,
 }: {
   bot: Bot;
-  host: Host;
+  children: ReactNode;
+  // A line under its name.
+  note: string;
   onClose: () => void;
+  // Renames it; null for one the user can't rename.
+  onName: ((name: string) => void) | null;
+  onTab: (tab: T) => void;
+  tab: T;
+  tabs: readonly (readonly [T, string])[];
 }) => {
-  const detail = useBotDetail(bot.id);
-  const [tab, setTab] = useState<Tab>("computer");
   const name = useField(
     bot.name,
-    (value) => value.trim() && update(bot, { name: value.trim() }),
+    (value) => value.trim() && onName?.(value.trim()),
   );
   return (
     <aside
@@ -420,48 +434,79 @@ export const Details = ({
             </button>
           </Hint>
           <div className="flex w-full flex-col items-center gap-0.5">
-            <input
-              {...name}
-              aria-label="Name"
-              className="details-name"
-              maxLength={40}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
-              }}
-              spellCheck={false}
-            />
-            <span className="text-muted-foreground">
-              {bot.working ??
-                (host.self ? "On this computer" : `On ${host.name}`)}
-            </span>
+            {onName ? (
+              <input
+                {...name}
+                aria-label="Name"
+                className="details-name"
+                maxLength={40}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                }}
+                spellCheck={false}
+              />
+            ) : (
+              <h2 className="details-name m-0">{bot.name}</h2>
+            )}
+            <span className="text-muted-foreground">{bot.working ?? note}</span>
           </div>
         </header>
-        <Tabs
-          className="justify-center"
-          onChange={setTab}
-          tabs={tabs}
-          value={tab}
-        />
-        {detail ? (
-          <>
-            <DetailsSections
-              bot={bot}
-              detail={detail}
-              first
-              host={host}
-              tab={tab}
-            />
-            {tab === "details" ? (
-              <DetailsTab bot={bot} detail={detail} host={host} key={bot.id} />
-            ) : tab === "library" ? (
-              <LibraryTab bot={bot} detail={detail} />
-            ) : (
-              <ComputerTab bot={bot} detail={detail} host={host} />
-            )}
-            <DetailsSections bot={bot} detail={detail} host={host} tab={tab} />
-          </>
+        {tabs.length ? (
+          <Tabs
+            className="justify-center"
+            onChange={onTab}
+            tabs={tabs}
+            value={tab}
+          />
         ) : null}
+        {children}
       </div>
     </aside>
+  );
+};
+
+// A bot of the user's own: its whiteboard and the computer it runs on, its
+// library of files, and its details.
+export const Details = ({
+  bot,
+  host,
+  onClose,
+}: {
+  bot: Bot;
+  host: Host;
+  onClose: () => void;
+}) => {
+  const detail = useBotDetail(bot.id);
+  const [tab, setTab] = useState<Tab>("computer");
+  return (
+    <DetailsPanel
+      bot={bot}
+      note={host.self ? "On this computer" : `On ${host.name}`}
+      onClose={onClose}
+      onName={(name) => update(bot, { name })}
+      onTab={setTab}
+      tab={tab}
+      tabs={tabs}
+    >
+      {detail ? (
+        <>
+          <DetailsSections
+            bot={bot}
+            detail={detail}
+            first
+            host={host}
+            tab={tab}
+          />
+          {tab === "details" ? (
+            <DetailsTab bot={bot} detail={detail} host={host} key={bot.id} />
+          ) : tab === "library" ? (
+            <LibraryTab bot={bot} detail={detail} />
+          ) : (
+            <ComputerTab bot={bot} detail={detail} host={host} />
+          )}
+          <DetailsSections bot={bot} detail={detail} host={host} tab={tab} />
+        </>
+      ) : null}
+    </DetailsPanel>
   );
 };

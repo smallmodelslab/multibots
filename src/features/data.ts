@@ -59,7 +59,7 @@ const store = createStore((key) => {
         : call({ botId, type: "bot.get" });
 });
 export const { patch, refresh } = store;
-export { botKey, botsKey };
+export { botKey, botsKey, featureKey };
 bridge.onChange(store.changed);
 
 const useEntry = <T>(key: string | null) => {

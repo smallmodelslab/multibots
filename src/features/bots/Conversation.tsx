@@ -50,7 +50,13 @@ import {
 } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { BotAvatar } from "./BotAvatar";
-import { MessageCards, useOffered, WorkingOn } from "../slots";
+import {
+  FeatureBotCorner,
+  MessageCards,
+  useOffered,
+  WorkingOn,
+  type ListedBot,
+} from "../slots";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { changeComments, useComments } from "./comments";
@@ -217,12 +223,13 @@ const Bubble = ({
 const VoiceControls = ({
   bot,
   chat,
-  cloud,
+  none,
   voice,
 }: {
   bot: Bot;
   chat: VoiceChat | null;
-  cloud: boolean;
+  // Why it has none, when it can't be given one by signing in.
+  none: string | null;
   // What its computer's voice chats run on, when its bots can answer.
   voice: NonNullable<Host["voice"]>["kind"] | null;
 }) =>
@@ -252,11 +259,10 @@ const VoiceControls = ({
   ) : (
     <Hint
       label={
-        cloud
-          ? "Voice chats run on your computers: pick one under Runs on in its details"
-          : voice
-            ? "Start voice chat"
-            : "Voice chats need a ChatGPT sign-in, or transcription and speech models, on its server: add them there in Settings"
+        none ??
+        (voice
+          ? "Start voice chat"
+          : "Voice chats need a ChatGPT sign-in, or transcription and speech models, on its server: add them there in Settings")
       }
     >
       <button
@@ -307,11 +313,14 @@ export const Conversation = ({
   host,
   onOpenDetails,
   onSettings,
+  other,
 }: {
   bot: Bot;
   host: Host | undefined;
   onOpenDetails: () => void;
   onSettings: () => void;
+  // It as its feature lists it, for one of a feature's own.
+  other: ListedBot | undefined;
 }) => {
   const { id } = bot;
   const detail = useBotDetail(bot.id);
@@ -330,7 +339,9 @@ export const Conversation = ({
     setDraftState(next);
   };
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const offered = useOffered(bot);
+  // A feature's own bot hands nothing to the user's others.
+  const others = useOffered(bot);
+  const offered = other ? [] : others;
   const mentions = useMentions(textarea, text, offered);
   const writeOn = () =>
     requestAnimationFrame(() => {
@@ -363,6 +374,7 @@ export const Conversation = ({
   const { content, onScroll, scroller } = useStickToEnd(id);
 
   const send = () => {
+    if (other?.hold) return;
     const body = text.trim();
     if (draft?.mode === "edit") {
       const edited = draft;
@@ -497,6 +509,7 @@ export const Conversation = ({
           />
         </button>
       </Hint>
+      {other ? <FeatureBotCorner bot={other} /> : null}
       <div
         className="conversation-scroll is-below-profile min-h-0 flex-1 overflow-y-auto"
         onScroll={onScroll}
@@ -506,7 +519,7 @@ export const Conversation = ({
           className="mx-auto flex max-w-[760px] flex-col gap-2.5 px-6 pt-(--head-room) pb-6 select-text"
           ref={content}
         >
-          {detail && !entries.length && !detail.recap ? (
+          {detail && !entries.length && !detail.recap && !other?.hold ? (
             <div className="pt-24 text-center text-muted-foreground">
               Say hello to {bot.name}.
             </div>
@@ -570,12 +583,15 @@ export const Conversation = ({
           so {bot.name} can answer.
         </p>
       ) : null}
+      {other?.hold ? <p className="conversation-notice">{other.hold}</p> : null}
       {mentions.picker}
       <Composer
         autoFocus
         canSend={
-          Boolean(text.trim()) ||
-          (draft?.mode !== "edit" && (files.length > 0 || comments.length > 0))
+          !other?.hold &&
+          (Boolean(text.trim()) ||
+            (draft?.mode !== "edit" &&
+              (files.length > 0 || comments.length > 0)))
         }
         chips={[
           ...(draft
@@ -635,7 +651,12 @@ export const Conversation = ({
           <VoiceControls
             bot={bot}
             chat={chat}
-            cloud={host?.cloud ?? false}
+            none={
+              other?.parts.voice ??
+              (host?.cloud
+                ? "Voice chats run on your computers: pick one under Runs on in its details"
+                : null)
+            }
             voice={(host?.model && host.voice?.kind) || null}
           />
         }

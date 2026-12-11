@@ -1122,7 +1122,8 @@ export const serve = async (again: string[]) => {
   multiwork.start();
 
   // Where a bot's folder, or a file in it, is on this computer: the folder
-  // always, made when missing, and a file only on a server, which has it.
+  // always, made when missing, and a file only on a server, which has it, of
+  // a bot that isn't a feature's own.
   const localPath = async (botId: string, file: string | null) => {
     const folder = resolve(botsDir, botId, "files");
     if (dirname(dirname(folder)) !== resolve(botsDir))
@@ -1131,7 +1132,7 @@ export const serve = async (again: string[]) => {
       await mkdir(folder, { recursive: true });
       return folder;
     }
-    if (!bots) return null;
+    if (!bots || bots.elsewhere(botId)) return null;
     const found = resolve(folder, file);
     if (!found.startsWith(folder + sep))
       throw new Error("That file is outside the bot's folder.");

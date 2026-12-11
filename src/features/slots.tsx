@@ -25,6 +25,8 @@ import type {
   BotMenuProps,
   CardProps,
   DetailsTab,
+  DialogProps,
+  FeatureBot,
   FeaturePane,
   PaneProps,
   SettingsProps,
@@ -70,6 +72,12 @@ for (const feature of features)
     if (links.has(name)) throw new Error(`Two features have the link ${name}.`);
     links.set(name, follow);
   }
+const withBots = features.flatMap(({ bots, name }) =>
+  bots ? { bots, name } : [],
+);
+const dialogs = features.flatMap(({ dialogs = [], name }) =>
+  dialogs.map((dialog, index) => ({ ...dialog, key: `${name}:${index}` })),
+);
 
 // The runtime hears what this window can do, as it tells windows what it can:
 // one of before features has nowhere to hear it.
@@ -269,6 +277,49 @@ export const BesidePanel = ({
   ) : null;
 };
 
+// The bots of the features' own, each with its feature's parts for one; the
+// features stay the same for as long as the window is open, and so do their
+// hooks.
+export type ListedBot = FeatureBot & {
+  parts: NonNullable<WindowFeature["bots"]>;
+};
+export const useFeatureBots = () => {
+  const each = withBots.map(({ bots, name }) => ({
+    bots: bots.use(),
+    name,
+    parts: bots,
+  }));
+  return {
+    bots: each.flatMap(({ bots, parts }) =>
+      (bots ?? []).map((bot): ListedBot => ({ ...bot, parts })),
+    ),
+    // Whether it may be one of theirs yet to be known.
+    coming: (botId: string) =>
+      each.some(({ bots, name }) => !bots && botId.startsWith(`${name}-`)),
+  };
+};
+
+export const FeatureBotDetails = ({
+  bot: { bot, parts },
+  onClose,
+}: {
+  bot: ListedBot;
+  onClose: () => void;
+}) => (
+  <Part>
+    <parts.Details bot={bot} onClose={onClose} />
+  </Part>
+);
+
+export const FeatureBotCorner = ({
+  bot: {
+    bot,
+    parts: { Corner },
+  },
+}: {
+  bot: ListedBot;
+}) => <Part>{Corner ? <Corner bot={bot} /> : null}</Part>;
+
 // A feature's page, as the window names it, and the feature and place a name
 // says.
 const paneOf = (name: string, place?: string | null): FeaturePane =>
@@ -305,13 +356,39 @@ export const SidebarSections = ({
   ));
 };
 
-// What the features add to the sidebar's New menu.
+// The features' pages in the sidebar's New menu.
 export const CreateItems = ({ onPane }: { onPane: OnPane }) =>
   withCreate.map(({ create, name }) => (
     <MenuItem key={name} onClick={() => onPane(paneOf(name))}>
       {create}
     </MenuItem>
   ));
+
+// The features' dialogs in the sidebar's New menu, and the one picked, which
+// is loaded by then.
+export const DialogItems = ({
+  hosts,
+  onPick,
+}: {
+  hosts: Host[];
+  onPick: (key: string) => void;
+}) =>
+  dialogs.map(({ hold, key, label }) => (
+    <MenuItem hold={hold(hosts)} key={key} onClick={() => onPick(key)}>
+      {label}
+    </MenuItem>
+  ));
+export const FeatureDialog = ({
+  picked,
+  ...dialog
+}: DialogProps & { picked: string }) => {
+  const Dialog = dialogs.find(({ key }) => key === picked)?.Dialog;
+  return Dialog ? (
+    <Part key={picked}>
+      <Dialog {...dialog} />
+    </Part>
+  ) : null;
+};
 
 // The buttons that open the features' pages, at the foot of the sidebar.
 export const PaneButtons = ({

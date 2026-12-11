@@ -13,6 +13,7 @@ import {
 import { BotAvatar } from "../bots/BotAvatar";
 import { botKey, call, messageOf, patch, refresh, useBots } from "../data";
 import { Hint } from "../shell/Hint";
+import { useFeatureBots } from "../slots";
 import { ForwardIcon, PencilIcon, ReplyIcon, TrashIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { confirm } from "../ui/confirm";
@@ -70,7 +71,8 @@ const react = (bot: Bot, messageId: string, emoji: string) => {
   });
 };
 
-// The user's other bots, on any of their computers, to forward to.
+// The user's other bots, on any of their computers, and those of the features'
+// own that still answer, to forward to.
 const ForwardTargets = ({
   author,
   bot,
@@ -80,7 +82,11 @@ const ForwardTargets = ({
   bot: Bot;
   message: Message;
 }) => {
-  const others = (useBots() ?? []).filter((each) => each.id !== bot.id);
+  const own = useBots() ?? [];
+  const listed = useFeatureBots().bots.filter(({ hold }) => !hold);
+  const others = [...own, ...listed.map((each) => each.bot)].filter(
+    (each) => each.id !== bot.id,
+  );
   if (!others.length) return <MenuItem disabled>No other bots</MenuItem>;
   return others.map((to) => (
     <MenuItem

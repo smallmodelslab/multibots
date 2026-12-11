@@ -1,5 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import "./wizard.css";
 
@@ -9,12 +15,16 @@ import "./wizard.css";
 // it holds the app's back and close buttons.
 export const WizardDialog = ({
   children,
+  finalFocus,
   onOpenChange,
   open,
   title,
   trigger,
 }: {
   children: ReactNode;
+  // What has the focus once it closes, when the trigger can't, unless what it
+  // led to took the focus already.
+  finalFocus?: RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
   open: boolean;
   title: string;
@@ -25,7 +35,17 @@ export const WizardDialog = ({
     <Dialog.Portal>
       <Dialog.Backdrop className="wizard-backdrop" />
       <Dialog.Viewport className="wizard-viewport">
-        <Dialog.Popup className="wizard">
+        <Dialog.Popup
+          className="wizard"
+          finalFocus={
+            finalFocus &&
+            (() => {
+              const now = document.activeElement;
+              const taken = now !== document.body && !now?.closest(".wizard");
+              return taken ? false : finalFocus.current;
+            })
+          }
+        >
           <Dialog.Title className="sr-only">{title}</Dialog.Title>
           {children}
         </Dialog.Popup>

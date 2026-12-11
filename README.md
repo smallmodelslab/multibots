@@ -789,6 +789,9 @@ export const notesWindow: WindowFeature = {
   one someone else shares, has an id of `<name>-` and then the feature's own.
   What a window asks of it goes to `elsewhere`, on any server, which answers
   as a server does for its bots, and `host.changed(botId)` says it changed.
+  The window lists those its `bots` gives beside the user's, each with what
+  `bot.delete` is to it, and shows the feature's `Details` beside their
+  conversations.
 - **In the window**, a card's look is a component given the card, why it is
   held and `decide`; build it from `CardFrame` and `CardAction`
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint
@@ -801,7 +804,8 @@ export const notesWindow: WindowFeature = {
   with its button at the foot of the sidebar when it has an `Icon`. One with
   many pages names each by a `place` of its own, which its section in the
   sidebar is told and goes to with `onPlace`, and may have `Details` beside
-  it; `create` puts its page with no place in the sidebar's New menu.
+  it; `create` puts its page with no place in the sidebar's New menu, and
+  `dialogs` are what else that menu opens.
   `mentions` is a hook that lists what `@` offers in a bot's composer, whose
   name is written in the message as `@Name`; another composer offers a list of
   its own with `useMentions`

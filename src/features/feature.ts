@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { ComponentType } from "react";
+import type { ComponentType, RefObject } from "react";
 
 import type {
   Bot,
@@ -89,6 +89,33 @@ export type AlwaysProps = {
   shown: Bot | null;
 };
 
+// A bot of a feature's own, which no server of the user's runs
+// (`Feature.elsewhere`), as the window lists it with the user's.
+export type FeatureBot = {
+  bot: Bot;
+  // What its card in the sidebar says of it, such as who shares it.
+  note: string;
+  // What of it waits for the user but their chat doesn't show, which the mark
+  // on its avatar says; null when nothing does.
+  asks: string | null;
+  // Why it can't answer any more, shown above the composer; null when it can.
+  hold: string | null;
+  // Pins it or not, shown at once.
+  pin: (pinned: boolean) => void;
+  // What `bot.delete` is to it, as the window asks before it.
+  remove: { action: string; detail?: string; title: string };
+};
+
+// What a dialog the sidebar's New menu opens is given.
+export type DialogProps = {
+  // The menu's button, as its item is gone by the time the dialog closes.
+  finalFocus: RefObject<HTMLElement | null>;
+  onOpenChange: (open: boolean) => void;
+  // Opens a bot's conversation.
+  onSelect: SidebarProps["onSelect"];
+  open: boolean;
+};
+
 export type WindowFeature = {
   // The feature's name, as the runtime has it (src/runtime/features.ts),
   // which the window tells the runtime it can do.
@@ -125,8 +152,27 @@ export type WindowFeature = {
   // shows.
   mark?: ComponentType<{ bot: Bot; inCard: boolean }>;
   // Its items (`MenuItem`) in the menu right-clicking a bot in the sidebar
-  // opens, after Pin. Not `lazy`: an open menu doesn't grow.
+  // opens, after Pin, but for one of a feature's own. Not `lazy`: an open menu
+  // doesn't grow.
   menu?: ComponentType<BotMenuProps>;
+  // Bots of its own, listed with the user's and shown as they are.
+  bots?: {
+    // A hook, asked as the window is drawn; null until they are known.
+    use: () => FeatureBot[] | null;
+    // Beside one's conversation, in place of a bot's details.
+    Details: ComponentType<{ bot: Bot; onClose: () => void }>;
+    // At the top right of one's conversation.
+    Corner?: ComponentType<{ bot: Bot }>;
+    // Why they have no voice chats.
+    voice: string;
+  };
+  // Dialogs of its own that the sidebar's New menu opens, by what the menu
+  // calls each, and why one can't be used now; null when it can.
+  dialogs?: {
+    label: string;
+    hold: (hosts: Host[]) => string | null;
+    Dialog: ComponentType<DialogProps>;
+  }[];
   // Its page, opened by a button of its own at the foot of the sidebar, when
   // it has an icon, or from its section there.
   pane?: {

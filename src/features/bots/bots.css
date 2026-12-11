@@ -298,8 +298,8 @@
   transition: background-color 120ms ease;
 }
 
-.details-name:hover,
-.details-name:focus {
+input.details-name:hover,
+input.details-name:focus {
   background: color-mix(in oklab, var(--text) 6%, transparent);
 }
 

@@ -132,8 +132,19 @@ const useTest = (bot: Bot, { id }: Routine, runs: RoutineRun[]) => {
 
 // What the bot set itself to do, each with what wakes it. The bot writes
 // them; the user switches each off and on here, and opens one to manage it.
-const Routines = ({ bot, detail }: { bot: Bot; detail: BotDetail }) => {
-  const hold = cardHold("triggers", bot, useAppState()?.hosts ?? []);
+const Routines = ({
+  bot,
+  detail,
+  hold: own,
+}: {
+  bot: Bot;
+  detail: BotDetail;
+  // For a bot of a feature's own, which no server of the user's runs; see
+  // `RoutineProps`.
+  hold?: string | null;
+}) => {
+  const hosts = useAppState()?.hosts ?? [];
+  const hold = own === undefined ? cardHold("triggers", bot, hosts) : own;
   if (!detail.routines.length) return null;
   return (
     <Section title="Routines">
