@@ -2946,6 +2946,10 @@ export class Bots {
         Boolean(bot.reading?.some((id) => id.startsWith(importSetup))),
       looks,
       reads: (): string[] => [],
+      onEnd: (close: () => void) => {
+        if (signal.aborted) close();
+        else signal.addEventListener("abort", close, { once: true });
+      },
       signal,
       working,
     };
@@ -3496,6 +3500,8 @@ export class Bots {
       const { computer, imessage } = this.options;
       // Started by the computer tool, if the run uses it.
       let repls = null as Repls | null;
+      // What the features started for it.
+      const ends: (() => void)[] = [];
       try {
         // What it would answer may be over by now, as a group it has left.
         const kind = kindOf(bot.inbox[0]?.id ?? "");
@@ -3540,6 +3546,7 @@ export class Bots {
                   : null;
               },
               reads: () => bot.reading?.map(wakeNameOf) ?? [],
+              onEnd: (close) => ends.push(close),
             }),
             bot.told,
             answers,
@@ -3797,6 +3804,7 @@ export class Bots {
         this.preparing.delete(bot);
         bot.abort = null;
         repls?.close();
+        for (const end of ends) end();
         // So with one the user stopped, which let go of what it read.
         if (
           looking &&

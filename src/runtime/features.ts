@@ -213,7 +213,7 @@ export type FeatureHost = {
   };
   // What a bot does outside a run, as a routine's check does, with no model:
   // a command in its shell, and the tools its plugins and the other features
-  // give it.
+  // give it, which close what they start once `signal` aborts.
   shell: (
     botId: string,
     command: string,
@@ -273,6 +273,8 @@ export type Run = {
   // Whether it sets up what it brought over from Grok Bot, once it reads:
   // the routines it sets then stay paused.
   importing: () => boolean;
+  // Closes what the run started, such as a program, once the run is over.
+  onEnd: (close: () => void) => void;
   // Shows a card in the bot's conversation, unless the run is over.
   card: <D>(kind: string, data: D) => Promise<Card<D>>;
   // Has the user send a message: it waits in the bot's conversation as a
