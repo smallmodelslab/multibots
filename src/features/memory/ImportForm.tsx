@@ -70,8 +70,7 @@ const ImportForm = ({
   return (
     <form
       aria-describedby={problem ? ids.problem : undefined}
-      // Parted from the row it opens under, edge to edge of the card.
-      className="-mx-3.5 animate-in border-t px-3.5 pt-1.5 pb-3 fade-in-0 motion-reduce:animate-none [&_.setting-label]:pt-1.5 [&_.setting-row]:items-start! md:[&_.setting-detail]:col-span-2"
+      className="animate-in pb-3 fade-in-0 motion-reduce:animate-none [&_.setting-label]:pt-1.5 [&_.setting-row]:items-start! md:[&_.setting-detail]:col-span-2"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !busy) onClose();
       }}
