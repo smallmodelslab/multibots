@@ -397,19 +397,24 @@ export const Sidebar = ({
             )}
           </MenuContent>
         </Menu>
-        {self.server ? (
-          <Hint label="Plugins">
-            <button
-              aria-current={pane === "plugins" ? "page" : undefined}
-              aria-label="Plugins"
-              className="icon-button sidebar-round"
-              onClick={() => onPane("plugins")}
-              type="button"
-            >
-              <Grid2x2Plus aria-hidden size={16} strokeWidth={1.5} />
-            </button>
-          </Hint>
-        ) : null}
+        <Hint
+          label={
+            self.server
+              ? "Plugins"
+              : "Plugins are a server's: turn on server mode in Settings"
+          }
+        >
+          <button
+            aria-current={pane === "plugins" ? "page" : undefined}
+            aria-disabled={!self.server || undefined}
+            aria-label="Plugins"
+            className="icon-button sidebar-round"
+            onClick={() => self.server && onPane("plugins")}
+            type="button"
+          >
+            <Grid2x2Plus aria-hidden size={16} strokeWidth={1.5} />
+          </button>
+        </Hint>
         <PaneButtons onPane={onPane} pane={pane} />
         <Hint label="Settings">
           <button

@@ -1,12 +1,14 @@
 import { tool } from "ai";
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { rename, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 
 import {
   featuresName,
   sharedId,
+  type Card,
   type Command,
 } from "@wrkrsh/multibots-runtime";
 import type { HostInfo } from "../shared/peer";
@@ -35,6 +37,7 @@ type NotesCommands = {
   secret: { input: null; result: string | null };
   remember: { input: { note: string; secret?: string }; result: null };
   nudge: { input: { text: string }; result: null };
+  suggest: { input: { note: string }; result: Card<{ note: string }> };
   tellSelf: { input: { from: string }; result: null };
 };
 
@@ -63,6 +66,8 @@ const notes = defineFeature<NotesCommands>({
       botId
         ? Object.values(await host.bot(botId).read<Kept>("notes/kept.json", {}))
         : (await host.shared.read("notes.json", none)).notes,
+    suggest: ({ note }, { botId, host }) =>
+      host.cards.show(botId!, "keep", { note }),
     nudge: async ({ text }, { botId, host }) => {
       await host.wake(botId!, text);
       return null;
@@ -205,6 +210,53 @@ test("a feature's tool shows a card, and what the user decides wakes the bot", a
     );
   } finally {
     await bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a file in a bot's folder whose write was cut short is finished at the next start", async () => {
+  const dir = await folder();
+  const one = await started(server({ dir, features: [notes] }));
+  try {
+    const { id: botId } = await one.bots.handle(bot("Ada"));
+    await one.bots.handle({
+      botId,
+      feature: "notes",
+      input: { note: "Buy milk" },
+      name: "suggest",
+      type: "feature",
+    });
+    const detail = await one.bots.handle({ botId, type: "bot.get" });
+    const message = detail!.messages.find(({ cards }) => cards)!;
+    await one.bots.handle({
+      botId,
+      cardId: message.cards![0]!.id,
+      choice: "keep",
+      messageId: message.id,
+      type: "card.decide",
+    });
+    await rested(one, botId, 2);
+    await one.bots.close();
+    // As when the runtime dies once the write is recorded, before the file
+    // is in its place.
+    const file = join(dir, botId, "notes", "kept.json");
+    await rename(file, `${file}.tmp`);
+    const again = await started(server({ dir, features: [notes] }));
+    try {
+      assert.deepEqual(
+        await again.bots.handle({
+          botId,
+          feature: "notes",
+          name: "list",
+          type: "feature",
+        }),
+        ["Buy milk"],
+      );
+      assert.ok(await again.replica.copy(botId, "notes/kept.json"));
+    } finally {
+      await again.bots.close();
+    }
+  } finally {
     await rm(dir, { force: true, recursive: true });
   }
 });

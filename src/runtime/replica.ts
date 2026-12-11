@@ -58,6 +58,10 @@ export const deleted = "deleted";
 // which its shell writes, and its whiteboard's images. Packages a shell
 // installs are left out; they come again from where they came.
 const scanned = ["files", "whiteboard"];
+// Whether a file is in one of them, where a scan finds what changed; any
+// other is written here (`write`) or comes from another server.
+const scans = (path: string) =>
+  scanned.some((dir) => path.startsWith(`${dir}/`));
 const skipped = new Set(["node_modules"]);
 // The largest file a computer takes; Multibots Cloud takes less, and says so
 // (`HostInfo`). One larger than a server takes never goes there.
@@ -231,9 +235,10 @@ export class Replica {
         () => null,
       );
       if (saved) {
-        // A write cut short once it was recorded is finished.
+        // A write cut short once it was recorded is finished, in a folder of
+        // the bot's too, such as its history.
         for (const [path, entry] of Object.entries(saved))
-          if (!("gone" in entry) && !path.includes("/")) {
+          if (!("gone" in entry) && !scans(path)) {
             const file = this.file(botId, path);
             const ready = await this.disk.lstat(`${file}.tmp`).catch(absent);
             if (ready?.size === entry.size && ready.mtimeMs === entry.mtime)
@@ -244,7 +249,7 @@ export class Replica {
         for (const [path, entry] of Object.entries(saved))
           if (
             !("gone" in entry) &&
-            !path.includes("/") &&
+            !scans(path) &&
             !(await this.disk.lstat(this.file(botId, path)).catch(absent))
           )
             delete saved[path];
