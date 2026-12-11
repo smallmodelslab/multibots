@@ -9,7 +9,15 @@ import type {
   SuggestedBot,
 } from "../../shared/features/newbots";
 import { defineFeature } from "../features";
-import { bot, folder, rested, server, started, type Said } from "../rig";
+import {
+  bot,
+  folder,
+  rested,
+  server,
+  started,
+  type Said,
+  type Server,
+} from "../rig";
 import { newbots } from "./newbots";
 
 const scout = {
@@ -96,6 +104,51 @@ test("a bot the user adds from a card starts on its job, and the one that sugges
   } finally {
     await bots.close();
     await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a bot made with a first message starts on it whichever server its id picks, one that takes no such message too", async () => {
+  const dirs = [await folder(), await folder()];
+  const all = new Map<string, Server>();
+  for (const [at, hostId] of ["one", "two"].entries())
+    all.set(
+      hostId,
+      server({
+        dir: dirs[at]!,
+        hostId,
+        others: () => new Map([...all].filter(([id]) => id !== hostId)),
+      }),
+    );
+  const [one, two] = [all.get("one")!, all.get("two")!];
+  try {
+    await started(one);
+    await started(two);
+    const { id: from } = await one.bots.handle(bot("Ada"));
+    const { handle } = two.bots;
+    two.bots.handle = () => Promise.reject(new Error("Update Multibots."));
+    const { create } = one.bots["features"].host("newbots").bots;
+    const picked = new Set<string>();
+    while (picked.size < 2) {
+      const { id } = await create({
+        ...bot("Scout"),
+        hello: { from, text: "Welcome!" },
+      });
+      const made = await rested(one, id, 1);
+      assert.deepEqual(
+        made.messages.map(({ role, text }) => [role, text]),
+        [
+          ["user", "Welcome!"],
+          ["bot", "Done."],
+        ],
+      );
+      const there = await handle.call(two.bots, { botId: id, type: "bot.get" });
+      assert.deepEqual((there as typeof made).messages, made.messages);
+      picked.add(one.bots.writer(id));
+    }
+  } finally {
+    await one.bots.close();
+    await two.bots.close();
+    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
 

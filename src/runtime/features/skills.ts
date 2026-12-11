@@ -183,6 +183,8 @@ export const skills = defineFeature<SkillsCommands>({
       return null;
     },
   },
+  // A copy of a bot has the skills turned on and off as they are for it.
+  copied: ["skills.json"],
   // Each of the bot's skills, on for it: one the library has already as it
   // is, or else as a new one, named for the bot when another has its name.
   onImport: async ({ profile, skills: brought }, { botId, host }) => {
