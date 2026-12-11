@@ -46,7 +46,7 @@ const fileIn = async (
 // is let go.
 type Arriving = { data: Buffer; got: number; gone: NodeJS.Timeout };
 const arriving = new Map<string, Arriving>();
-const arrivesWithin = 60_000;
+const arrivesWithin = 10 * 60_000;
 
 const tooLarge = (name: string, limit: number) =>
   new Error(`${name} is larger than ${limit / (1024 * 1024)} MB.`);
@@ -56,7 +56,8 @@ const tooLarge = (name: string, limit: number) =>
 type Pins = { [id: string]: { at: number; pinned: boolean } };
 
 // A page's title, description and picture, as it gives them to be linked to,
-// from its start.
+// from its start. A page may be made to be slow to read: what looks for them
+// passes over it once.
 const linkWithin = 5000;
 const pageStart = 512 * 1024;
 const entities: { [name: string]: string } = {
@@ -78,10 +79,10 @@ const decoded = (text: string) =>
     .trim();
 const linkPreview = (page: string, url: string): LinkPreview => {
   const metas = new Map<string, string>();
-  for (const [tag] of page.matchAll(/<meta\s[^>]*>/gi)) {
+  for (const [tag] of page.matchAll(/<meta\s[^<>]*>/gi)) {
     const said = new Map<string, string>();
     for (const [, name, double, single, bare] of tag.matchAll(
-      /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g,
+      /(?<![\w:-])([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g,
     ))
       said.set(name!.toLowerCase(), double ?? single ?? bare ?? "");
     const name = (said.get("property") ?? said.get("name"))?.toLowerCase();
@@ -97,7 +98,7 @@ const linkPreview = (page: string, url: string): LinkPreview => {
     image: at?.protocol === "https:" ? at.href : null,
     title:
       of("og:title", "twitter:title") ??
-      (decoded(/<title[^>]*>([^<]*)/i.exec(page)?.[1] ?? "") || null),
+      (decoded(/<title[^<>]*>([^<]*)/i.exec(page)?.[1] ?? "") || null),
   };
 };
 
@@ -207,6 +208,7 @@ export const library = defineFeature<LibraryCommands>({
     return lacks.length ? { ...now, ...Object.fromEntries(lacks) } : undefined;
   },
   name: "library",
+  anytime: ["link", "pins", "read"],
   prompt: () =>
     "When a file you made is what the user asked for, send it with send_files, then say in your reply what it is. Asked to revise one, change that file and send it again rather than making a copy. A link you hand over goes on a line of its own, where they see it as a card.",
   tools: (run) => ({

@@ -124,7 +124,7 @@ const Viewer = ({
                 </button>
               </Hint>
             ) : null}
-            <Hint label="Close" shortcut="Esc">
+            <Hint label="Close">
               <Dialog.Close aria-label="Close" className="icon-button">
                 <CloseIcon />
               </Dialog.Close>

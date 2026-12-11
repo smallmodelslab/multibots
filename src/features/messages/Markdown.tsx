@@ -23,7 +23,7 @@ const withLinks = (Link: LinkLook): Components => ({
         ? only
         : null;
     const href = String(link?.properties.href);
-    return link && /^https?:/.test(href) ? (
+    return link && /^https?:/.test(href) && URL.canParse(href) ? (
       <Link
         href={href}
         text={link.children

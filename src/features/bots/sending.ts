@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import {
   commentsText,
@@ -8,10 +8,12 @@ import {
   type BotDetail,
   type Message,
 } from "@wrkrsh/multibots-runtime";
-import { botKey, call, patch } from "../data";
+import { botKey, call, messageOf, patch, refresh } from "../data";
 import type { FilesSender } from "../feature";
 import { upload } from "../files";
 import { textOf } from "../messages/MessageActions";
+import { toastError } from "../shell/Toasts";
+import type { Pending } from "./comments";
 
 // What the user sends a bot, on its way there: its files first, as
 // the feature that sends them does (`FilesSender`), then the message. A bot's
@@ -68,24 +70,49 @@ export const fitting = (
   return { files, refused: [...refused] };
 };
 
+export type Outgoing = {
+  comments: Pending[];
+  files: File[];
+  replied?: Message;
+  text: string;
+};
+
+// What didn't reach a bot, until its composer takes it back: the user may be
+// elsewhere by the time it fails. The last first, as each goes before what is
+// there.
+const unsent = new Map<string, Outgoing[]>();
+export const useUnsent = (
+  botId: string,
+  take: (outgoing: Outgoing) => void,
+) => {
+  const back = useEffectEvent(take);
+  const last = useSyncExternalStore(subscribe, () => unsent.get(botId)?.at(-1));
+  useEffect(() => {
+    const held = unsent.get(botId);
+    if (!last || held?.at(-1) !== last) return;
+    unsent.set(botId, held.slice(0, -1));
+    back(last);
+    changed();
+  }, [botId, last]);
+};
+
+// The files a bot has of a message that didn't reach it, not to send them
+// again with it.
+const had = new WeakMap<File, { botId: string; kept: Attachment }>();
+
 const turns = new Map<string, Promise<unknown>>();
 
 let sent = 0;
 export const sendMessage = (
   bot: Bot,
   sender: FilesSender | null,
-  {
-    comments,
-    files,
-    replied,
-    text,
-  }: {
-    comments: NonNullable<Message["comments"]>;
-    files: File[];
-    replied?: Message;
-    text: string;
-  },
+  outgoing: Outgoing,
 ) => {
+  const { files, replied, text } = outgoing;
+  const comments = outgoing.comments.map(
+    ({ key: _key, ...comment }) => comment,
+  );
+  const said = comments.length ? { comments } : {};
   const attachments = files.map((file): Attachment => ({
     name: file.name,
     path: "",
@@ -97,7 +124,7 @@ export const sendMessage = (
     id: `pending-${Date.now()}-${(sent += 1)}`,
     role: "user",
     text: text || commentsText(comments),
-    ...(comments.length && { comments }),
+    ...said,
     ...(replied && {
       replyTo: {
         messageId: replied.id,
@@ -113,18 +140,25 @@ export const sendMessage = (
     const left = () =>
       wait(bot.id, (messages) => messages.filter((each) => each !== pending));
     const replyTo = replied?.id;
-    const said = comments.length ? { comments } : {};
     try {
       let say: () => Promise<Message>;
       if (sender && files.length) {
         const kept: Attachment[] = [];
-        for (const [index, file] of files.entries())
-          kept.push(
-            await sender.upload(bot, file, (part) => {
-              parts.set(attachments[index]!, part);
-              changed();
-            }),
-          );
+        for (const [index, file] of files.entries()) {
+          const arrived = (part: number) => {
+            parts.set(attachments[index]!, part);
+            changed();
+          };
+          const there = had.get(file);
+          if (there?.botId === bot.id) {
+            kept.push(there.kept);
+            arrived(1);
+            continue;
+          }
+          const one = await sender.upload(bot, file, arrived);
+          had.set(file, { botId: bot.id, kept: one });
+          kept.push(one);
+        }
         say = () => sender.send(bot, { files: kept, replyTo, text, ...said });
       } else {
         const uploads = await Promise.all(files.map(upload));
@@ -146,14 +180,13 @@ export const sendMessage = (
       );
       left();
       await say();
+      for (const file of files) had.delete(file);
     } catch (error) {
+      unsent.set(bot.id, [...(unsent.get(bot.id) ?? []), outgoing]);
       left();
-      throw error;
+      void refresh(botKey(bot.id));
+      toastError(messageOf(error));
     }
   };
-  const turn = (turns.get(bot.id) ?? Promise.resolve())
-    .catch(() => {})
-    .then(send);
-  turns.set(bot.id, turn);
-  return turn;
+  turns.set(bot.id, (turns.get(bot.id) ?? Promise.resolve()).then(send));
 };

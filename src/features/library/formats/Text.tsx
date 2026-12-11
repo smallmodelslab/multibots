@@ -43,7 +43,7 @@ export function TextBlocks({ text }: { text: string }) {
 
 export default function Text(props: ViewProps) {
   const { size } = props.file;
-  const text = useFile(props, (read) => decode(read, limit));
+  const text = useFile(props, (read) => decode(read, limit), limit);
   if (text === null) return null;
   return (
     <div className="preview-scroll preview-text">

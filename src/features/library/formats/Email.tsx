@@ -3,7 +3,7 @@ import PostalMime, { type Address } from "postal-mime";
 import { bytes } from "@/lib/utils";
 import { Unreadable } from "./bytes";
 import { useFile, type ViewProps } from "./file";
-import { dataUrl, framed } from "./frame";
+import { closable, dataUrl, framed } from "./frame";
 import { TextBlocks } from "./Text";
 
 const people = (addresses: Address[] | undefined) =>
@@ -77,7 +77,11 @@ export default function Email(props: ViewProps) {
       {email.html ? (
         <iframe
           className="preview-frame"
-          sandbox="allow-popups"
+          onLoad={({ currentTarget }) =>
+            closable(currentTarget.contentDocument!)
+          }
+          // Without scripts, so that nothing in it can reach the window.
+          sandbox="allow-popups allow-same-origin"
           srcDoc={email.html}
           title={email.subject || "Email"}
         />

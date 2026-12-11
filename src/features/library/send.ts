@@ -34,24 +34,31 @@ export const carries: FilesSender = {
   },
   send: (bot, message) => library.call("send", message, bot.id),
   upload: async (bot, file, arrived) => {
-    const id = crypto.randomUUID();
-    let kept: Attachment | null = null;
-    // An empty file has one part too.
-    for (let at = 0; !kept; at += partSize) {
-      kept = await library.call(
-        "upload",
-        {
-          at,
-          data: file.size ? await base64(file.slice(at, at + partSize)) : "",
-          id,
-          name: file.name,
-          size: file.size,
-          type: file.type,
-        },
-        bot.id,
-      );
-      arrived(Math.min(1, (at + partSize) / (file.size || 1)));
-    }
-    return kept;
+    const whole = async (again: boolean): Promise<Attachment> => {
+      const id = crypto.randomUUID();
+      let at = 0;
+      try {
+        // An empty file has one part too.
+        for (; ; at += partSize) {
+          const data = file.size
+            ? await base64(file.slice(at, at + partSize))
+            : "";
+          const { name, size, type } = file;
+          const kept = await library.call(
+            "upload",
+            { at, data, id, name, size, type },
+            bot.id,
+          );
+          arrived(Math.min(1, (at + partSize) / (size || 1)));
+          if (kept) return kept;
+        }
+      } catch (error) {
+        // Its server started again, or another writes the bot now: what came
+        // before is gone with it.
+        if (at && again) return whole(false);
+        throw error;
+      }
+    };
+    return whole(true);
   },
 };

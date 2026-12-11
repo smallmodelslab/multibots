@@ -173,17 +173,19 @@ function Grid({ sheet }: { sheet: SheetData }) {
   return (
     <div className="preview-grid" ref={scroller} tabIndex={0}>
       <div className="preview-grid-head" style={{ width: gutter + width }}>
-        {columns.map((column) => (
-          <span
-            key={column}
-            style={{
-              left: gutter + starts[column]!,
-              width: starts[column + 1]! - starts[column]!,
-            }}
-          >
-            {letters(column)}
-          </span>
-        ))}
+        {columns
+          .filter((column) => starts[column + 1]! > starts[column]!)
+          .map((column) => (
+            <span
+              key={column}
+              style={{
+                left: gutter + starts[column]!,
+                width: starts[column + 1]! - starts[column]!,
+              }}
+            >
+              {letters(column)}
+            </span>
+          ))}
       </div>
       <div
         className="preview-grid-body"
@@ -218,35 +220,57 @@ function Cells({
   sheet: SheetData;
   starts: number[];
 }) {
-  return rows.flatMap((row) =>
-    columns.map((column) => {
-      const cells = sheet.rows[row]!;
-      const text = cells[column];
-      if (!text) return null;
-      const merge = sheet.merges.get(`${row}:${column}`);
-      const number = isNumber(text);
-      let end = Math.min(sheet.columns, column + (merge?.columns ?? 1));
-      // Text runs on over the empty cells after it.
-      if (!merge && !number) {
-        const needed = starts[column]! + widthOf(text);
-        while (end < sheet.columns && !cells[end] && starts[end]! < needed)
-          end++;
-      }
-      return (
-        <span
-          className={number ? "is-number" : undefined}
-          key={`${row}:${column}`}
-          style={{
-            height: rowHeight * (merge?.rows ?? 1) - 1,
-            left: starts[column],
-            top: row * rowHeight,
-            width: starts[end]! - starts[column]!,
-          }}
-          title={text.length > 30 ? text : undefined}
-        >
-          {text}
-        </span>
-      );
-    }),
-  );
+  const drawn = new Map<string, [row: number, column: number]>();
+  const draw = (row: number, column: number) =>
+    drawn.set(`${row}:${column}`, [row, column]);
+  const [left = 0] = columns;
+  const [top = 0] = rows;
+  for (const row of rows) {
+    // The last cell before those in view may run on into them.
+    let before = left - 1;
+    while (before >= 0 && !sheet.rows[row]![before]) before--;
+    if (before >= 0) draw(row, before);
+    for (const column of columns) draw(row, column);
+  }
+  // And a merged one may start before them and reach them.
+  for (const [at, merge] of sheet.merges) {
+    const [row, column] = at.split(":").map(Number) as [number, number];
+    if (
+      row < top + rows.length &&
+      row + merge.rows > top &&
+      column < left + columns.length &&
+      column + merge.columns > left
+    )
+      draw(row, column);
+  }
+  return [...drawn].map(([key, [row, column]]) => {
+    const cells = sheet.rows[row]!;
+    const text = cells[column];
+    if (!text) return null;
+    const merge = sheet.merges.get(key);
+    const number = isNumber(text);
+    let end = Math.min(sheet.columns, column + (merge?.columns ?? 1));
+    // One in a hidden column isn't shown.
+    if (starts[end] === starts[column]) return null;
+    // Text runs on over the empty cells after it.
+    if (!merge && !number) {
+      const needed = starts[column]! + widthOf(text);
+      while (end < sheet.columns && !cells[end] && starts[end]! < needed) end++;
+    }
+    return (
+      <span
+        className={number ? "is-number" : undefined}
+        key={key}
+        style={{
+          height: rowHeight * (merge?.rows ?? 1) - 1,
+          left: starts[column],
+          top: row * rowHeight,
+          width: starts[end]! - starts[column]!,
+        }}
+        title={text.length > 30 ? text : undefined}
+      >
+        {text}
+      </span>
+    );
+  });
 }

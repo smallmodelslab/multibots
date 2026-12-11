@@ -2,6 +2,7 @@ import { renderAsync } from "docx-preview";
 
 import { refuseLocked } from "./bytes";
 import type { ViewProps } from "./file";
+import { closable } from "./frame";
 import { Pages, zoomable, type Open } from "./zoom";
 
 // Word's own sans faces, where Office isn't there to bring them: without
@@ -82,6 +83,7 @@ const open: Open = async (bytes, host, onZoom, signal) => {
   );
   signal.throwIfAborted();
   readable(inner);
+  closable(inner, signal);
   for (const link of inner.querySelectorAll("a")) {
     if (/^(https?|mailto):/.test(link.href)) {
       link.target = "_blank";

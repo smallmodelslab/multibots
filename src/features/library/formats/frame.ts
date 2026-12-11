@@ -1,3 +1,17 @@
+/** A frame keeps its keys to itself: the one that closes the preview goes on
+    to the window. */
+export const closable = (page: Document, signal?: AbortSignal) =>
+  page.addEventListener(
+    "keydown",
+    ({ key }) => {
+      if (key === "Escape")
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, key }),
+        );
+    },
+    { signal },
+  );
+
 /** Someone else's HTML as the source of a frame without scripts: its links
     open in the browser, and the pictures it carries along (`pictures`, by
     content id) are put in it. Its styles come after `style`. Parsed, it is

@@ -242,6 +242,7 @@ const fileTypes: { [extension: string]: string } = {
   wav: "audio/wav",
   webm: "video/webm",
   webp: "image/webp",
+  xhtml: "text/html",
   xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   yaml: "application/yaml",

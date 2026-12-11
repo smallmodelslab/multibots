@@ -7,7 +7,8 @@ export type PreviewFile = {
   type?: string;
   size: number;
   url: string;
-  read: () => Promise<ArrayBuffer>;
+  /** Its first `most` bytes, or all of them. */
+  read: (most?: number) => Promise<ArrayBuffer>;
 };
 
 export type ViewProps = {
@@ -22,11 +23,12 @@ export type ViewProps = {
 export function useFile<T>(
   { file, onReady }: ViewProps,
   open: (bytes: ArrayBuffer, signal: AbortSignal) => T | Promise<T>,
+  most?: number,
 ): T | null {
   const [opened, setOpened] = useState<{ value: T } | { error: unknown }>();
   const start = useEffectEvent(async (signal: AbortSignal) => {
     try {
-      const bytes = await file.read().catch((cause) => {
+      const bytes = await file.read(most).catch((cause) => {
         throw new Unreadable("This file can’t be read.", { cause });
       });
       if (signal.aborted) return;

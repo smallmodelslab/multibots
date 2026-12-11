@@ -15,14 +15,7 @@ import {
   type Host,
   type Message,
 } from "@wrkrsh/multibots-runtime";
-import {
-  botKey,
-  call,
-  messageOf,
-  refresh,
-  useAppState,
-  useBotDetail,
-} from "../data";
+import { call, messageOf, useAppState, useBotDetail } from "../data";
 import { ChatHead } from "../messages/ChatHead";
 import { previewOf } from "../../shared/preview";
 import { Markdown } from "../messages/Markdown";
@@ -70,7 +63,7 @@ import { DraftCard } from "./DraftCard";
 import { useReading } from "./reading";
 import { botColor } from "./colors";
 import { changeComments, useComments } from "./comments";
-import { sendMessage, useSending } from "./sending";
+import { sendMessage, useSending, useUnsent } from "./sending";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
 import {
   keepReplying,
@@ -345,6 +338,16 @@ export const Conversation = ({
     useFiles(sender);
   // What they said of parts of what the bot made, going out with it too.
   const comments = useComments(id);
+  // A message that didn't reach the bot, before what was written since, as
+  // files take a while.
+  useUnsent(id, ({ comments: back, files: sent, replied, text: said }) => {
+    const since = draft?.mode === "edit" ? "" : text;
+    setText([said, since].filter(Boolean).join("\n\n"));
+    setFiles((current) => [...sent, ...current]);
+    changeComments(id, (since) => [...back, ...since]);
+    if (replied) setDraft({ message: replied, mode: "reply" });
+    else if (draft?.mode === "edit") setDraft(null);
+  });
   const working = Boolean(bot.working);
   const voice = useVoiceChat();
   const chat = voice?.botId === bot.id ? voice : null;
@@ -391,7 +394,6 @@ export const Conversation = ({
     const sending = files;
     const said = comments;
     if (!body && !sending.length && !said.length) return;
-    const commented = said.map(({ key: _key, ...comment }) => comment);
     const replied = draft?.message;
     setSent(sent + 1);
     setText("");
@@ -402,18 +404,10 @@ export const Conversation = ({
     changeComments(id, () => []);
     cue(bot.id, "told");
     sendMessage(bot, sender, {
-      comments: commented,
+      comments: said,
       files: sending,
       replied,
       text: body,
-    }).catch((error: unknown) => {
-      void refresh(botKey(bot.id));
-      // Before what was written since, as files take a while.
-      setText([body, writtenTo(id)].filter(Boolean).join("\n\n"));
-      setFiles((current) => [...sending, ...current]);
-      changeComments(id, (since) => [...said, ...since]);
-      if (replied) setDraft({ message: replied, mode: "reply" });
-      toastError(messageOf(error));
     });
   };
   useComposing({

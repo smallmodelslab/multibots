@@ -65,8 +65,12 @@ const ownItems = (
   detail: BotDetail,
   view: (file: Viewed) => void,
 ): Item[] => {
+  // What the user sent is theirs, until the bot sends it back.
+  const sent = new Set(
+    detail.messages.flatMap(({ files = [] }) => files.map(({ path }) => path)),
+  );
   const files = detail.files
-    .filter(({ path }) => !path.startsWith(attachedIn))
+    .filter(({ path }) => !path.startsWith(attachedIn) || sent.has(path))
     .map(({ modifiedAt, path, size }) => ({
       changed: modifiedAt,
       file: {
@@ -206,6 +210,7 @@ const Listed = ({ bot, items }: { bot: Bot; items: Item[] }) => {
   const hosts = useAppState()?.hosts ?? [];
   const hold = cardHold("library", bot, hosts);
   const kept = library.use("pins", null, bot.id);
+  const settled = library.useSettled("pins", null, bot.id);
   const [filter, setFilter] = useState<Filter>("all");
   const isPinned = ({ id }: Item) => kept?.includes(id) ?? false;
   const onPin = (id: string, pinned: boolean) => {
@@ -225,6 +230,8 @@ const Listed = ({ bot, items }: { bot: Bot; items: Item[] }) => {
         What {bot.name} makes and sends you shows here.
       </p>
     );
+  // Known first, so no row moves up to Pinned.
+  if (!settled && hold === null) return null;
   const has = (each: Filter) =>
     each === "all" ||
     (each === "pinned"
@@ -232,6 +239,7 @@ const Listed = ({ bot, items }: { bot: Bot; items: Item[] }) => {
       : items.some(({ type }) => type === each));
   const there = filters.filter(([each]) => has(each));
   // The last of a kind went while it alone was shown.
+  if (!has(filter)) setFilter("all");
   const on = has(filter) ? filter : "all";
   const of = items
     .filter(
