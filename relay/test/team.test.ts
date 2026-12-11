@@ -91,6 +91,9 @@ const computer = async (
         ...given,
       }),
     of,
+    // Leaves it, or deletes their own, as its row in the sidebar does.
+    remove: (id: string) =>
+      bots.handle({ botId: `team-${id}`, type: "bot.delete" }),
   };
 };
 
@@ -155,11 +158,11 @@ test("a member asks nothing that is the owner's", async () => {
     (await ben.list()).map(({ name }) => name),
     ["Ship Bot"],
   );
-  await ben.of(id, "/leave", null);
+  await ben.remove(id);
   assert.deepEqual(await ben.list(), []);
   assert.deepEqual((await ada.of(id, "/view", null)).members, []);
 
-  await ada.of(id, "/owner/delete", null);
+  await ada.remove(id);
   assert.deepEqual(await ada.list(), []);
 });
 
@@ -218,7 +221,7 @@ test("someone's two computers keep one membership, whichever of them joined", as
   assert.deepEqual(await seen(), [[false], [true]]);
   await meet();
   assert.deepEqual(await seen(), [[false], [false]]);
-  await desktop.of(id, "/leave", null);
+  await desktop.remove(id);
   await meet();
   assert.deepEqual(await seen(), [[], []]);
 });
@@ -290,7 +293,6 @@ test("each person's chat is theirs alone", async () => {
   );
   for (const command of [
     { name: "Mine", type: "bot.update" },
-    { type: "bot.delete" },
     { sdp: null, type: "voice.start" },
   ])
     await assert.rejects(
@@ -349,7 +351,7 @@ test("each chat's shell is a machine of its own, gone with it", async () => {
   await cy.say(id, command);
   assert.equal(machines.made, made + 2);
   assert.equal(machines.running.size, 2);
-  await ben.of(id, "/leave", null);
+  await ben.remove(id);
   assert.equal(machines.running.size, 1);
 
   // Ada's is still being made as she deletes the bot, and Cy's chat goes on
@@ -362,7 +364,7 @@ test("each chat's shell is a machine of its own, gone with it", async () => {
   await settled(async () => machines.running.size === 2);
   await cy.say(id, command);
   setTimeout(go, 200);
-  await ada.of(id, "/owner/delete", null);
+  await ada.remove(id);
   assert.equal(machines.running.size, 0);
   await cy.list();
   assert.equal((await cy.list())[0]!.gone, true);
@@ -416,7 +418,7 @@ test("a routine's webhook wakes the chat that set it, after a restart too", asyn
     return last!.by === "test" && !bot.working;
   });
   await assert.rejects(routine(ben, "fire"));
-  await ada.of(id, "/owner/delete", null);
+  await ada.remove(id);
   await settled(async () => (await post()) === 404);
 });
 
@@ -502,6 +504,6 @@ test("what a member teaches waits for the owner, then everyone's chat has it", a
   // Nothing of a member's is left to review once they are gone.
   await ben.say(id, teach("Ben decides the prices"));
   assert.equal((await lessons()).length, 3);
-  await ben.of(id, "/leave", null);
+  await ben.remove(id);
   assert.equal((await lessons()).length, 2);
 });

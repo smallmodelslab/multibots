@@ -1,0 +1,113 @@
+/* Team bots: the button that shares one, its dialogs, and what it learned. */
+
+.team-corner {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  z-index: 5;
+}
+
+.team-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  position: relative;
+}
+
+.team-dialog h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  padding-right: 32px;
+}
+
+.team-hosting {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+}
+
+.team-hosting p {
+  color: var(--text-muted);
+  margin: 4px 0 0;
+  text-align: center;
+}
+
+/* What can be done in a dialog, along its foot. */
+.team-foot {
+  background: var(--background-1);
+  border-radius: 0 0 17px 17px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  margin: 6px -20px -20px;
+  padding: 12px 20px;
+}
+
+/* Its people, or what it learned, in one box with a line between each. */
+.team-box {
+  background: var(--background-0);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.team-box > * {
+  padding: 9px 12px;
+}
+
+.team-box > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.team-people {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.team-person {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-height: 46px;
+}
+
+.team-lesson {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.team-learned {
+  align-items: flex-start;
+  display: flex;
+  gap: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* What is its owner's to change, held as one while it can't be reached. */
+.team-owned {
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.team-owned:disabled {
+  opacity: 0.5;
+}
+
+.team-owned:disabled > * {
+  pointer-events: none;
+}

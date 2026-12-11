@@ -47,6 +47,7 @@ type Joined = {
   at: number;
   view: TeamView | null;
   gone?: boolean;
+  pinnedAt?: number | null;
 };
 // Null for one that came to nothing or the user left, as another server may
 // not know yet.
@@ -207,6 +208,8 @@ type Live = {
   view: TeamView | null;
   // How long to wait after the link drops before it is opened again.
   wait: number;
+  // While it is asked how they see it, which one that hangs is once.
+  asking: Promise<Team> | null;
 };
 type Hearing = { askedAt: number; teams: Map<string, Live> };
 const hearing = new WeakMap<FeatureHost["shared"], Hearing>();
@@ -301,26 +304,67 @@ const look = async (
   hearing: Hearing,
   joined: In,
 ): Promise<Team> => {
+  const seen = await lookAt(host, hearing, joined);
+  const { pinnedAt = null } = joined;
+  return { ...seen, chat: { ...seen.chat, pinnedAt } };
+};
+const lookAt = async (
+  host: FeatureHost,
+  hearing: Hearing,
+  joined: In,
+): Promise<Team> => {
   const { gone = false, id, view } = joined;
-  if (gone) return { ...view, gone, live: false };
+  if (gone) return { ...view, away: false, gone, live: false };
   let live = hearing.teams.get(id);
-  if (!live)
-    hearing.teams.set(id, (live = { link: null, view: null, wait: 1000 }));
-  if (live.view) return { ...live.view, gone, live: true };
+  if (!live) {
+    live = { asking: null, link: null, view: null, wait: 1000 };
+    hearing.teams.set(id, live);
+  }
+  if (live.view) return { ...live.view, away: false, gone, live: true };
+  const kept = { ...view, away: true, gone, live: false };
+  live.asking ??= askHow(host, joined, live, kept).finally(() => {
+    live.asking = null;
+  });
+  return soon(live.asking, kept);
+};
+const askHow = async (
+  host: FeatureHost,
+  joined: In,
+  live: Live,
+  kept: Team,
+): Promise<Team> => {
   try {
     const now = await askOf(host, joined, "/view", null);
-    await keepView(host, id, now);
-    // It says how it is first of all, so a window that shows this hears of
-    // what changed meanwhile.
+    await keepView(host, joined.id, now);
+    // It says how it is first of all, so a window that shows this, or one that
+    // didn't wait for it, hears of what changed meanwhile.
     hear(host, joined, live);
-    return { ...now, gone, live: live.link !== null };
+    return { ...now, away: false, gone: false, live: live.link !== null };
   } catch (error) {
-    return { ...view, gone: error instanceof Gone, live: false };
+    const gone = error instanceof Gone;
+    return { ...kept, away: !gone, gone };
   }
 };
+// What a window is shown waits this long for a team bot, so one that hangs
+// holds up none of the others.
+const soonMs = 2000;
+const soon = <T>(answer: Promise<T>, otherwise: T) =>
+  Promise.race([
+    answer,
+    new Promise<T>((settled) => {
+      setTimeout(settled, soonMs, otherwise).unref?.();
+    }),
+  ]);
 
-// Takes one off the list, with what came before of the same.
-const leave = async (host: FeatureHost, team: string) => {
+// The user's own is deleted, and another's is left. One that is gone already
+// is only taken off their list, with what came before of the same.
+const remove = async (host: FeatureHost, team: string) => {
+  const joined = await one(host, team);
+  const path = joined.view.role === "owner" ? "/owner/delete" : "/leave";
+  if (!joined.gone)
+    await askOf(host, joined, path, null).catch((error: unknown) => {
+      if (!(error instanceof Gone)) throw error;
+    });
   const left: string[] = [];
   await host.shared.update<Kept>(file, {}, (kept) =>
     Object.fromEntries(
@@ -338,8 +382,7 @@ export const team = defineFeature<TeamCommands>({
   commands: {
     ask: async ({ id, input, path }, { host }) => {
       const result = await askOf(host, await one(host, id), path, input);
-      if (path === "/leave" || path === "/owner/delete") await leave(host, id);
-      else if (path !== "/view") host.changed();
+      if (path !== "/view") host.changed();
       return result;
     },
     create: async (asked, { host }) => {
@@ -348,12 +391,6 @@ export const team = defineFeature<TeamCommands>({
       const made = { ...asked, code, person, team } satisfies NewTeam;
       await finish(host, id, await post("/team", made));
       return team;
-    },
-    forget: async ({ id }, { host }) => {
-      if (!(await one(host, id)).gone)
-        throw new Error("You're still in that team bot.");
-      await leave(host, id);
-      return null;
     },
     join: async ({ link }, { host }) => {
       const invitation = readInvitation(relay, link);
@@ -377,11 +414,10 @@ export const team = defineFeature<TeamCommands>({
       return team;
     },
     list: async (_, { host }) => {
-      await Promise.all(
-        Object.entries(await read(host)).map(
-          ([id, each]) => each && !each.view && settle(host, id, each),
-        ),
+      const settled = Object.entries(await read(host)).map(
+        ([id, each]) => each && !each.view && settle(host, id, each),
       );
+      await soon<unknown>(Promise.all(settled), null);
       const joined = await all(host);
       if (!joined.length) return [];
       const hearing = heard(host);
@@ -389,11 +425,21 @@ export const team = defineFeature<TeamCommands>({
     },
   },
   // A window asks a team bot what it asks any bot: it answers from the user's
-  // own chat with it.
+  // own chat with it, but for whether they keep it, and pinned.
   elsewhere: async ({ botId, ...command }, { host }) => {
+    const team = teamOf(botId)!;
+    if (command.type === "bot.delete") return remove(host, team);
+    const joined = await one(host, team);
+    if (command.type === "bot.update") {
+      const { pinned, type: _, ...rest } = command;
+      if (pinned !== undefined && !Object.keys(rest).length) {
+        const pinnedAt = pinned ? Date.now() : null;
+        await change(host, joined.id, (now) => ({ ...now, pinnedAt }));
+        return null;
+      }
+    }
     if (!(chatAsks as readonly Command["type"][]).includes(command.type))
       throw new Error("A team bot doesn't do that.");
-    const joined = await one(host, teamOf(botId)!);
     const { name } = joined.view;
     checkSize({ largest: hostedLargest, name }, {
       ...command,

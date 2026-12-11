@@ -159,19 +159,18 @@ export type TeamCommands = {
     result: string;
   };
   join: { input: { link: string }; result: string };
-  // Something of `TeamAsks`, of one of them.
+  // Something of `TeamAsks`, of one of them. Leaving one, as deleting the
+  // user's own, is what `bot.delete` asks of it, and pinning it `bot.update`.
   ask: {
     input: { [P in keyof TeamAsks]: TeamAsk<P> }[keyof TeamAsks];
     result: unknown;
   };
-  // Takes one that is gone off the list.
-  forget: { input: { id: string }; result: null };
 };
-// A team bot the user is in: as it is now, or as it last was while it can't
-// be reached, or once it is `gone`: deleted, or they were removed from it.
-// `live` while their server hears of what changes; a window asks again by
-// itself otherwise.
-export type Team = TeamView & { gone: boolean; live: boolean };
+// A team bot the user is in: as it is now, or as it last was while it is
+// `away`, when it can't be reached, without what is its owner's alone; or once
+// it is `gone`: deleted, or they were removed from it. `live` while their
+// server hears of what changes; a window asks again by itself otherwise.
+export type Team = TeamView & { away: boolean; gone: boolean; live: boolean };
 export type TeamAsk<P extends keyof TeamAsks> = {
   id: string;
   path: P;

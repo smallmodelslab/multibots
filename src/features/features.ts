@@ -9,6 +9,7 @@ import { notificationsWindow } from "./notifications/window";
 import { pagesWindow } from "./pages/window";
 import { primaryWindow } from "./primary/window";
 import { skillsWindow } from "./skills/window";
+import { teamWindow } from "./team/window";
 import { triggersWindow } from "./triggers/window";
 
 // The features the window has, by name in the order of the alphabet: one line
@@ -24,5 +25,6 @@ export const features: WindowFeature[] = [
   pagesWindow,
   primaryWindow,
   skillsWindow,
+  teamWindow,
   triggersWindow,
 ];
