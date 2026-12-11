@@ -155,6 +155,18 @@ detail:
   can't reach each other over Tailscale talk through it. Turning it off
   deletes all it keeps, once one computer has every bot. The phone reaches
   it only through a computer.
+- **A team bot** ([`relay/src/team.ts`](relay/src/team.ts)) is shared with
+  other people: a Durable Object of its own in the relay's Worker, with no
+  pairing code and no link to any computer, so nothing anyone asks of it runs
+  as a person on their machine. Its owner makes it with an invite to
+  Multibots Cloud and the Anthropic key that pays for everyone, and invites
+  each member by a link of their own, good once. Joining trades the link's
+  secret for a code the member's Multibots makes, which the owner never sees;
+  each person asks at their own address, signing with their own code as one
+  computer does to another, and what they may ask is a list
+  (`TeamAsks`, `src/shared/features/team.ts`), the owner's apart. The user's
+  servers keep which team bots they are in and the codes, sealed
+  (`src/runtime/features/team.ts`).
 - **The agent** (`src/runtime/bots.ts`) runs in a server's runtime with the AI SDK
   on Codex's Responses endpoint (`src/runtime/codex.ts`), on GPT-6.1 Terra where
   the ChatGPT account offers it and else its best model (`src/runtime/chatgpt.ts`),
@@ -857,7 +869,8 @@ run dev` in `relay/`). For a cloud there, give `relay/.dev.vars` the Worker's
 secrets: `CLOUD_INVITES`, the invites it takes; `CLOUD_KEY`, 32 random bytes
 in hex that seal what it keeps; and `E2B_API_KEY` for shells. The address a
 cloud is reached at is the one it is asked at, so run `wrangler dev` with
-`--local-upstream` set to its own.
+`--local-upstream` set to its own. `bun run test` in `relay/` starts one for
+itself, with an Anthropic of its own, and asks it things as the runtime does.
 
 `MULTIWORK_APP_URL` links to another Multiwork, such as a local one, in place
 of multiwork.app.

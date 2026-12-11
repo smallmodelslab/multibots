@@ -1,12 +1,16 @@
 import { isSender } from "@wrkrsh/webhooks";
 
 import { codeLength } from "../../src/shared/peer";
+import { cloudLimit } from "./cloud";
 import type { Env } from "./env";
+import { json, readBody } from "./http";
 import { answerPage } from "./pages";
+import { teamRequest } from "./team";
 
 export { Cloud } from "./cloud";
 export { Hook } from "./hook";
 export { Page } from "./pages";
+export { Team } from "./team";
 
 // Webhooks for Multibots, which has no server: a sender POSTs to a webhook's
 // URL here, and the relay holds each request until the computer whose bot it
@@ -41,6 +45,7 @@ export { Page } from "./pages";
 //               their computers reach it, or {"error"} to show them.
 //               Its address is /cloud/<32 hex digits of its invite's hash>,
 //               and every request there is signed as between computers.
+// /team, /join  Team bots (./team.ts).
 //
 // /page/<id>    A page shared from Multibots (./pages.ts).
 //
@@ -50,13 +55,6 @@ export { Page } from "./pages";
 //
 // A webhook nothing listened to for 30 days is forgotten too, and registered
 // again when its computer next listens.
-
-const bodyLimit = 64 * 1024;
-// A request to a cloud carries at most a file of 10 MB, in base64, and what
-// it is of, and a message a few of them.
-const cloudLimit = 32 * 1024 * 1024;
-
-const json = (status: number, body: unknown) => Response.json(body, { status });
 
 const sha256 = async (text: string) =>
   Array.from(
@@ -71,19 +69,6 @@ const answer = (status: number, text?: string) =>
     headers: text === undefined ? {} : { "content-type": "text/plain" },
     status,
   });
-
-// The body as text, or null once it passes the limit, read no further.
-const readBody = async (request: Request, limit = bodyLimit) => {
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  for await (const chunk of (request.body ??
-    new ReadableStream()) as ReadableStream<Uint8Array<ArrayBuffer>>) {
-    size += chunk.byteLength;
-    if (size > limit) return null;
-    chunks.push(chunk);
-  }
-  return new Blob(chunks).text();
-};
 
 // What turns a cloud on: the pairing code, an invite, the user's Anthropic
 // API key and their time zone.
@@ -154,6 +139,8 @@ export default {
         await holds(request, page),
         (limit) => readBody(request, limit),
       );
+    if (pathname === "/join" || /^\/team(\/|$)/.test(pathname))
+      return teamRequest(request, env);
     const id = pathname.slice(1);
     if (!/^[0-9a-f]{32}$/.test(id)) return answer(404);
     const hook = env.HOOKS.getByName(id);

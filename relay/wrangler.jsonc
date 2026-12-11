@@ -1,6 +1,6 @@
 // hooks.wrkrsh.com, where webhook routines' requests wait for their
-// computers (src/index.ts), Multibots Cloud (src/cloud.ts) and the pages
-// users share (src/pages.ts). Secrets:
+// computers (src/index.ts), Multibots Cloud (src/cloud.ts), the pages
+// users share (src/pages.ts) and team bots (src/team.ts). Secrets:
 // CLOUD_INVITES, CLOUD_KEY and E2B_API_KEY (src/env.ts).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -9,19 +9,23 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
   // The runtime's code is written for Node.
-  "compatibility_flags": ["nodejs_compat"],
+  // A cloud reaches team bots, here too, as a computer does: without the
+  // flag, a Worker's requests to its own hostname don't come back to it.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "vars": { "ANTHROPIC_URL": "https://api.anthropic.com/v1" },
   "durable_objects": {
     "bindings": [
       { "name": "HOOKS", "class_name": "Hook" },
       { "name": "CLOUDS", "class_name": "Cloud" },
       { "name": "PAGES", "class_name": "Page" },
+      { "name": "TEAMS", "class_name": "Team" },
     ],
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Hook"] },
     { "tag": "v2", "new_sqlite_classes": ["Cloud"] },
     { "tag": "v3", "new_sqlite_classes": ["Page"] },
+    { "tag": "v4", "new_sqlite_classes": ["Team"] },
   ],
   // Hashing and packing a bot's files takes more than the usual 30 seconds
   // when a computer first hands over every bot.

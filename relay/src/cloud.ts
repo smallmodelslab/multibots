@@ -1,5 +1,4 @@
 import { DurableObject } from "cloudflare:workers";
-import { timingSafeEqual } from "node:crypto";
 
 import {
   featuresName,
@@ -30,9 +29,6 @@ import {
 import {
   beat,
   goneStatus,
-  proofOf,
-  signRequest,
-  skewMs,
   urlOf,
   type FromCloud,
   type HostEvent,
@@ -41,6 +37,7 @@ import {
 } from "../../src/shared/peer";
 import { storedDisk } from "./disk";
 import type { Env } from "./env";
+import { json, messageOf, signed } from "./http";
 import worker from "./index";
 import { endSandbox, sandboxShell } from "./shell";
 
@@ -78,16 +75,12 @@ const quietMs = 75_000;
 
 const name = "Multibots Cloud";
 
+// A request carries at most a file of 10 MB, in base64, and what it is of, and
+// a message a few of them.
+export const cloudLimit = 32 * 1024 * 1024;
+
 type Link = { socket: WebSocket; info: HostInfo };
 type Attached = { hostId: string; since: number };
-
-const json = (status: number, body: unknown, proof?: string) =>
-  Response.json(body, {
-    headers: proof ? { "x-openbots-proof": proof } : {},
-    status,
-  });
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 
 export class Cloud extends DurableObject<Env> {
   private server: ReturnType<Cloud["serve"]> | null = null;
@@ -379,25 +372,15 @@ export class Cloud extends DurableObject<Env> {
     if (!server) return new Response(null, { status: goneStatus });
     const url = new URL(request.url);
     const path = url.pathname.replace(/^\/cloud\/[^/]+/, "");
-    const body = request.method === "POST" ? await request.text() : "";
-    const at = request.headers.get("x-openbots-at") ?? "";
-    const given = Buffer.from(
-      request.headers.get("x-openbots-signature") ?? "",
-    );
-    const signature = signRequest(server.setup.code, {
-      address: server.place.address,
-      at,
-      body,
-      method: request.method,
+    const from = await signed(
+      request,
+      server.setup.code,
+      server.place.address,
       path,
-    });
-    if (
-      !(Math.abs(Date.now() - Number(at)) <= skewMs) ||
-      given.length !== signature.length ||
-      !timingSafeEqual(given, Buffer.from(signature))
-    )
-      return new Response(null, { status: 401 });
-    const proof = proofOf(server.setup.code, signature);
+      cloudLimit,
+    );
+    if (!from) return new Response(null, { status: 401 });
+    const { body, proof } = from;
     this.sweep();
     if (path === "/openbots") return json(200, server.self(), proof);
     if (path === "/openbots/link") {
