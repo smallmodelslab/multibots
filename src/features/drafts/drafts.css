@@ -1,0 +1,127 @@
+/* A message a bot wrote to someone, for the user to change and send: whom it
+   goes to, what it says and its files, in one field while it waits, and as
+   it went once they decided. */
+.card:has(.outgoing) {
+  width: 480px;
+}
+
+.outgoing-head {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  min-height: 24px;
+}
+
+.outgoing-approval {
+  color: var(--text-muted);
+  margin-right: -8px;
+}
+
+.outgoing-approval svg {
+  height: 12px;
+  width: 12px;
+}
+
+.outgoing-attach {
+  margin: 0 auto 0 -10px;
+}
+
+/* The message's own actions stay out of the way while the user writes. */
+.message-acted:has(.outgoing :is(input, textarea):focus)
+  > .message-bar-track
+  > .message-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.outgoing {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+}
+
+.outgoing.is-waiting {
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.outgoing.is-waiting:focus-within {
+  border-color: var(--border-strong);
+}
+
+.outgoing-row {
+  align-items: baseline;
+  display: flex;
+  font-size: 12.5px;
+  gap: 8px;
+  line-height: 22px;
+}
+
+.outgoing-name {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.outgoing-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.outgoing input,
+.outgoing textarea {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  flex: 1;
+  font: inherit;
+  min-width: 0;
+  outline: none;
+  padding: 0;
+}
+
+.outgoing textarea {
+  field-sizing: content;
+  flex: none;
+  margin: 6px 0;
+  max-height: 320px;
+  resize: none;
+}
+
+.outgoing-body {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.outgoing-copies {
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font: inherit;
+  padding: 0;
+}
+
+.outgoing-copies:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.outgoing-file {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+  margin: 3px 0;
+}
+
+.outgoing-file > .context-card {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+}
+
+.outgoing-file .is-changed {
+  color: var(--amber);
+}

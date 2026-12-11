@@ -14,7 +14,6 @@ import {
   type BotDetail,
   type Host,
   type Message,
-  type Upload,
 } from "@wrkrsh/multibots-runtime";
 import {
   botKey,
@@ -26,6 +25,7 @@ import {
   useAppState,
   useBotDetail,
 } from "../data";
+import { upload } from "../files";
 import { ChatHead } from "../messages/ChatHead";
 import { previewOf } from "../../shared/preview";
 import { Markdown } from "../messages/Markdown";
@@ -74,21 +74,6 @@ const keep = (key: string, value: string) =>
   value ? sessionStorage.setItem(key, value) : sessionStorage.removeItem(key);
 
 type Draft = { mode: "reply" | "edit"; message: Message } | null;
-
-const upload = (file: File) =>
-  new Promise<Upload>((done, fail) => {
-    const reader = new FileReader();
-    reader.onload = () =>
-      done({
-        data: String(reader.result).slice(
-          String(reader.result).indexOf(",") + 1,
-        ),
-        name: file.name,
-        type: file.type,
-      });
-    reader.onerror = () => fail(reader.error);
-    reader.readAsDataURL(file);
-  });
 
 // A file the user sent, as a card that opens it from the bot's folder.
 const SentFile = ({ bot, file }: { bot: Bot; file: Attachment }) => (
