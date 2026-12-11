@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import type { Message } from "@wrkrsh/multibots-runtime";
+import type { SearchCommands } from "../../shared/features/search";
+import { bot, folder, server, started, type Server } from "../rig";
+import { recentMessages, search } from "./search";
+
+const ask = <K extends keyof SearchCommands>(
+  { bots }: Server,
+  name: K,
+  input: SearchCommands[K]["input"],
+) =>
+  bots.handle({ feature: "search", input, name, type: "feature" }) as Promise<
+    SearchCommands[K]["result"]
+  >;
+
+const said = (id: string, at: number, text: string): Message => ({
+  at,
+  id,
+  role: "user",
+  text,
+});
+
+test("a search finds what any bot's chat has, then the older on request", async () => {
+  const dir = await folder();
+  const first = await started(server({ dir, features: [search] }));
+  const { id: ada } = await first.bots.handle(bot("Ada"));
+  const { id: bob } = await first.bots.handle(bot("Bob"));
+  await first.bots.close();
+  const write = (botId: string, messages: Message[]) =>
+    writeFile(
+      join(dir, botId, "messages.json"),
+      JSON.stringify({ deleted: [], messages, recap: null }),
+    );
+  await write(ada, [
+    said("old", 1, "The spare key is under the blue pot"),
+    ...Array.from({ length: recentMessages + 1000 }, (_, at) =>
+      said(`filler-${at}`, 10 + at, "Nothing to see"),
+    ),
+  ]);
+  const late = 2000 + recentMessages;
+  await write(bob, [
+    said("menu", late, "Dinner at the **Café** Résumé tonight"),
+    said(
+      "link",
+      late + 1,
+      "See [the menu](https://example.com/cafe?day=fri) first.",
+    ),
+  ]);
+  await mkdir(join(dir, bob, "files", "sent"), { recursive: true });
+  await writeFile(join(dir, bob, "files", "sent", "Cafe bill.pdf"), "");
+
+  const one = await started(server({ dir, features: [search] }));
+  try {
+    await one.replica.scan(bob);
+    // Whatever the case, accents and order, across bold text, and an address
+    // is a link's and not the message's words.
+    const found = await ask(one, "find", { query: "resume CAFE" });
+    assert.deepEqual(
+      found.messages.map(({ botId, messageId, text }) => [
+        botId,
+        messageId,
+        text,
+      ]),
+      [[bob, "menu", "Dinner at the Café Résumé tonight"]],
+    );
+    const cafe = await ask(one, "find", { query: "cafe" });
+    assert.deepEqual(
+      cafe.messages.map(({ messageId }) => messageId),
+      ["menu"],
+    );
+    assert.deepEqual(
+      cafe.links.map(({ messageId, title, url }) => [messageId, title, url]),
+      [["link", "the menu", "https://example.com/cafe?day=fri"]],
+    );
+    assert.deepEqual(
+      cafe.files.map(({ botId, path }) => [botId, path]),
+      [[bob, "sent/Cafe bill.pdf"]],
+    );
+
+    // What is further back than the recent messages is found when asked for.
+    const recent = await ask(one, "find", { query: "spare key" });
+    assert.deepEqual(recent.messages, []);
+    assert.ok(recent.reached.messages);
+    const older = await ask(one, "older", {
+      query: "spare key",
+      reached: recent.reached,
+    });
+    assert.deepEqual(
+      older.messages.map(({ botId, messageId }) => [botId, messageId]),
+      [[ada, "old"]],
+    );
+    assert.equal(older.reached.messages, null);
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
