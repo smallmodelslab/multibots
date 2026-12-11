@@ -1,4 +1,5 @@
 import type { Feature } from "../features";
+import { connectors } from "./connectors";
 import { draftsFeature } from "./drafts";
 import { groups } from "./groups";
 import { handoffs } from "./handoffs";
@@ -11,6 +12,7 @@ import { triggers } from "./triggers";
 // The features every server has, by name in the order of the alphabet: one
 // line each, for a file beside this one (README, "Adding a feature").
 export const features: Feature[] = [
+  connectors,
   draftsFeature,
   groups,
   handoffs,
