@@ -11,28 +11,33 @@ import { defineFeature, type Run } from "../features";
 const others = ({ botId, host }: Run) =>
   host.bots.list().filter(({ id }) => id !== botId);
 
-const same = (a: string, b: string) =>
-  a.trim().toLowerCase() === b.trim().toLowerCase();
+// A name as it is matched, however it is cased.
+const key = (name: string) => name.trim().toLowerCase();
 
 const aboutLength = 120;
-// What a bot is told of another: its name, its id only when another has that
-// name too, and what it is for.
-const entry = ({ id, instructions, name }: Bot, among: Bot[]) => {
-  const about = instructions.replace(/\s+/g, " ").trim();
-  return {
-    name,
-    ...(among.some((each) => each.id !== id && same(each.name, name))
-      ? { id }
-      : {}),
-    ...(about
-      ? {
-          about:
-            about.length > aboutLength
-              ? `${about.slice(0, aboutLength)}…`
-              : about,
-        }
-      : {}),
-  };
+// What a bot is told of others: their names, with their ids only where two
+// have the same, and what they are for.
+const entries = (bots: Bot[]) => {
+  const named = new Map<string, number>();
+  for (const { name } of bots)
+    named.set(key(name), (named.get(key(name)) ?? 0) + 1);
+  return JSON.stringify(
+    bots.map(({ id, instructions, name }) => {
+      const about = instructions.replace(/\s+/g, " ").trim();
+      return {
+        name,
+        ...(named.get(key(name))! > 1 ? { id } : {}),
+        ...(about
+          ? {
+              about:
+                about.length > aboutLength
+                  ? `${about.slice(0, aboutLength)}…`
+                  : about,
+            }
+          : {}),
+      };
+    }),
+  );
 };
 
 // The bot a name or an id means.
@@ -41,11 +46,11 @@ const find = (run: Run, named: string) => {
   const wanted = named.trim().replace(/^@/, "");
   const found = bots.find(({ id }) => id === wanted);
   if (found) return found;
-  const matches = bots.filter(({ name }) => same(name, wanted));
+  const matches = bots.filter(({ name }) => key(name) === key(wanted));
   if (matches.length === 1) return matches[0]!;
   throw new Error(
     matches.length
-      ? `${matches.length} bots are named ${wanted}. Give the id of the one you mean, or ask the user: ${JSON.stringify(matches.map((each) => entry(each, matches)))}`
+      ? `${matches.length} bots are named ${wanted}. Give the id of the one you mean, or ask the user: ${entries(matches)}`
       : `No bot is named ${wanted}. The user's other bots: ${JSON.stringify(bots.map(({ name }) => name))}`,
   );
 };
@@ -56,9 +61,9 @@ export const handoffs = defineFeature({
     const bots = others(run);
     if (!bots.length) return "";
     return [
-      `The user's other bots: ${JSON.stringify(bots.map((bot) => entry(bot, bots)))}. The user writes @ and a name to mean one of them.`,
+      `The user's other bots: ${entries(bots)}. The user writes @ and a name to mean one of them.`,
       "message_bot hands one of them work. It sees neither your conversation nor your folder, so say all it needs and send the files with it. It wakes, does the work and may message you back later: never wait for it, end your turn and tell the user what you handed on.",
-      "When one of them asks you for something, message it what came of that, done or not, with the files it needs: your reply goes to the user alone.",
+      "Only the user reads your reply. When one of them asks you for something, call message_bot with what came of it, done or not, and the files it needs, before you reply to the user.",
       "Give each piece of work to one bot, and message another only when there is work to hand on or an answer it needs, never to thank it or say you got its message. When the user says not to message other bots, don't: ask them first.",
     ].join(" ");
   },
