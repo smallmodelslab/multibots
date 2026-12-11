@@ -72,6 +72,13 @@ const disk = {
 
 const no = (what: string) => () => Promise.reject(new Error(what));
 
+const noPlugins: ConstructorParameters<typeof Bots>[0]["plugins"] = {
+  forBots: async () => ({ about: "", tools: {} }),
+  ready: () => false,
+  run: no("no plugins"),
+  upload: no("no plugins"),
+};
+
 export type Server = {
   bots: Bots;
   replica: Replica;
@@ -89,6 +96,7 @@ export const server = ({
   features,
   hostId = "one",
   others = () => new Map(),
+  plugins = noPlugins,
   says = [],
 }: {
   dir: string;
@@ -97,6 +105,7 @@ export const server = ({
   says?: Said[];
   asked?: string[];
   others?: () => Map<string, Server>;
+  plugins?: typeof noPlugins;
 }): Server => {
   const changes: unknown[] = [];
   const heard = new Set<() => void>();
@@ -117,8 +126,11 @@ export const server = ({
   });
   const bots: Bots = new Bots({
     analytics: { capture: () => {}, captureError: () => {} },
-    // To the server writing the bot, as `router` does.
+    // To the server a feature's command names, or the one writing the bot,
+    // as `router` does.
     ask: (command) => {
+      if (command.type === "feature" && command.hostId)
+        return (others().get(command.hostId)?.bots ?? bots).handle(command);
       const writer = "botId" in command && bots.writer(command.botId!);
       return (others().get(writer || hostId)?.bots ?? bots).handle(command);
     },
@@ -170,7 +182,7 @@ export const server = ({
     },
     onRunning: () => {},
     own: { voice: () => [] },
-    plugins: { forBots: async () => ({ about: "", tools: {} }) },
+    plugins,
     reach: "",
     renderBoard: no("no board"),
     replica,

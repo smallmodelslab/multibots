@@ -22,6 +22,11 @@ const clientOf = (apiKey: string) =>
     provider: new VercelProvider(),
   });
 
+// A tool that may have done what it does: no answer came to say.
+export class MaybeSent extends Error {}
+// What asking fails with before anything is asked.
+const unreached = new Set(["EAI_AGAIN", "ECONNREFUSED", "ENOTFOUND"]);
+
 type Saved = { key: string; sessionId: string };
 type Session = Awaited<
   ReturnType<ReturnType<typeof clientOf>["sessions"]["create"]>
@@ -208,6 +213,54 @@ export class Plugins {
       } while (cursor);
       await Promise.all(ids.map((id) => composio.connectedAccounts.delete(id)));
     });
+  }
+
+  // Whether an app's tools can be run from here.
+  ready() {
+    return Boolean(this.saved);
+  }
+
+  // Runs a tool of an app's, on the account asked for, and settles with what
+  // it answers. Composio's client never asks twice for it.
+  async run(
+    tool: string,
+    args: Record<string, unknown>,
+    account?: string,
+  ): Promise<Record<string, unknown>> {
+    const session = await asked(() => this.current());
+    const result = await session
+      .execute(tool, args, account ? { account } : undefined)
+      .catch((error: unknown) => {
+        const { cause, status } = error as {
+          cause?: { code?: string };
+          status?: unknown;
+        };
+        const { message } = failure(error);
+        throw (typeof status === "number" && status < 500 && status !== 408) ||
+          unreached.has(cause?.code ?? "")
+          ? new Error(message)
+          : new MaybeSent(message);
+      });
+    if (result.resultType !== "completed")
+      throw new Error(result.error || `${tool} failed.`);
+    return result.data;
+  }
+
+  // Has Composio hold a file for a tool of an app's: what the tool takes in
+  // its place.
+  upload(
+    file: { data: Buffer; name: string; type: string },
+    at: { app: string; tool: string },
+  ) {
+    return asked(() =>
+      this.composio().composio.files.upload({
+        file: new File([new Uint8Array(file.data)], file.name, {
+          type: file.type,
+        }),
+        toolSlug: at.tool,
+        toolkitSlug: at.app,
+      }),
+    );
   }
 
   // What a bot's run takes from its plugins: Composio's tools, which find

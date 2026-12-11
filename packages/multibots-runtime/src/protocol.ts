@@ -540,11 +540,17 @@ export type Commands = {
     result: null;
   };
   // A command of a feature's, by the feature's name and its own: about a
-  // bot, which goes to the server writing it, or about none, which any
-  // server that knows the feature answers. Each feature types its own
-  // (`FeatureCommands`).
+  // bot, which goes to the server writing it, or about none, which the server
+  // `hostId` names answers, else any that knows the feature. Each feature
+  // types its own (`FeatureCommands`).
   feature: {
-    args: { feature: string; name: string; botId?: string; input?: unknown };
+    args: {
+      feature: string;
+      name: string;
+      botId?: string;
+      hostId?: string;
+      input?: unknown;
+    };
     result: unknown;
   };
   // A voice chat: on ChatGPT, the bot's host places the call for the

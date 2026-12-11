@@ -548,7 +548,7 @@ export class Bots {
         Imessage,
         "conversations" | "reads" | "recipient" | "state" | "texts"
       >;
-      plugins: Pick<Plugins, "forBots">;
+      plugins: Pick<Plugins, "forBots" | "ready" | "run" | "upload">;
       // Listens to the webhooks of the bots this server writes.
       webhooks: Pick<
         Webhooks,
@@ -585,6 +585,8 @@ export class Bots {
     },
   ) {
     this.features = featureSet(options.features ?? everyFeature, {
+      askServer: (hostId, feature, name, input) =>
+        options.ask({ feature, hostId, input, name, type: "feature" }),
       bots: {
         create: async (bot) => {
           if (this.closed) throw new Error("This server is stopping.");
@@ -613,6 +615,7 @@ export class Bots {
       disk: options.disk,
       id: options.hostId,
       name: options.hostName,
+      plugins: options.plugins,
       replica: options.replica,
       reserved: [
         ...Object.values(files).map((file) => file.split(".")[0]!),

@@ -102,6 +102,16 @@ export const router =
       if (!bots || !imessage) throw new Error("This computer isn't a server.");
       return imessage.send(messageId, bots.approved(botId, messageId));
     }
+    // What a feature asks of a server of its choice.
+    if (command.type === "feature" && command.hostId) {
+      const { hostId: asked } = command;
+      if (asked !== hostId) {
+        const server = peers.servers().find(({ id }) => id === asked);
+        if (!server) throw new Error("That computer isn't online.");
+        if (!takes(server)) throw tooOld(server);
+        return peers.call(asked, command);
+      }
+    }
     const here = options.bots();
     if (!here) {
       if (handedOn) throw new Error(moved);

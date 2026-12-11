@@ -498,6 +498,8 @@ export const notesWindow: WindowFeature = {
   bot's turn, so nothing else changes the bot meanwhile; one about none is
   answered by a server that has the feature. They answer at once: what takes
   long wakes the bot with `host.wake(botId, text)` and is done in its run.
+  A feature asks one of a server of its choice with
+  `host.askServer(hostId, command, input)`, for what that computer alone has.
   `host.changed(botId?)` has the windows that asked ask again; a file written
   says so itself.
 - **Cards** are what a bot shows for the user to decide. `run.card(kind,
@@ -515,6 +517,9 @@ export const notesWindow: WindowFeature = {
 - **A tool the bot already has**, its own or an app's, is stood in for by
   `wrap(tools, run)`, given every tool of the run and answering with those it
   has in their place: to ask the user first, or keep what was done.
+- **The user's apps** are reached with `host.plugins`: `run` runs a tool of
+  Composio's, once, and `upload` holds a file for one. Each computer has its
+  own Composio key or none (`ready`), and Multibots Cloud has none.
 - **A message to someone**, such as an email or a chat message, goes out with
   `run.send(message)`, never by a tool of the feature's own: it waits in the
   conversation as a draft the user can change and send, or goes out at once

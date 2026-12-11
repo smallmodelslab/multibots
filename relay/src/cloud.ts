@@ -244,7 +244,12 @@ export class Cloud extends DurableObject<Env> {
         this.later();
       },
       own: { voice: () => [] },
-      plugins: { forBots: async () => ({ about: "", tools: {} }) },
+      plugins: {
+        forBots: async () => ({ about: "", tools: {} }),
+        ready: () => false,
+        run: () => Promise.reject(new Error("There are no plugins here.")),
+        upload: () => Promise.reject(new Error("There are no plugins here.")),
+      },
       reach: `Your shell runs in a Linux machine in the cloud that is yours alone and sleeps while you don't use it, where you may install what you need. A file over ${largest / (1024 * 1024)} MB stays there, out of your library. From here you can't reach the user's computers, their screens or their browser: a run on one of them can.`,
       renderBoard: () =>
         Promise.reject(new Error("There's no image of the board here.")),

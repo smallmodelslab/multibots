@@ -11,6 +11,7 @@ import {
   type Routine,
 } from "@wrkrsh/multibots-runtime";
 import type { Disk } from "./disk";
+import type { Plugins } from "./plugins";
 import type { Replica } from "./replica";
 
 // What a feature adds to the runtime, in a file of its own under ./features,
@@ -90,12 +91,12 @@ export type Sent = Omit<Outgoing, "files" | "replaces"> & {
 
 // Sends one, and settles once it is sent, with what the bot is told of it
 // when nobody reviewed it. Failing, it was not sent, for the reason the user
-// is shown; unless it fails with `MaybeSent`, when it can't tell.
+// is shown; unless it fails with `MaybeSent` (./plugins.ts), when it can't
+// tell.
 export type Sender = (
   message: Sent,
   at: { botId: string; host: FeatureHost },
 ) => Promise<unknown>;
-export class MaybeSent extends Error {}
 
 // What a feature has of the server it is on.
 export type FeatureHost = {
@@ -145,6 +146,16 @@ export type FeatureHost = {
       change: (card: Card<D>) => Partial<Pick<Card<D>, "data" | "state">>,
     ) => Promise<void>;
   };
+  // The apps the user connected in Plugins, on this server: each has a
+  // Composio key of its own, or none.
+  plugins: Pick<Plugins, "ready" | "run" | "upload">;
+  // Asks a server, by its id, one of the feature's commands about no bot,
+  // for what that server alone has, as its plugins.
+  askServer: (
+    hostId: string,
+    command: string,
+    input: unknown,
+  ) => Promise<unknown>;
   // Sends a message by its sender, whichever feature has it.
   send: (botId: string, message: Sent) => Promise<unknown>;
   // Wakes a bot this server writes with what happened, as a routine does:
@@ -275,8 +286,15 @@ export const featureOf = (path: string) =>
 // What the features need of the server's bots (./bots.ts).
 type Base = Omit<
   FeatureHost,
-  "bot" | "shared" | "cards" | "changed" | "send"
+  "askServer" | "bot" | "shared" | "cards" | "changed" | "send"
 > & {
+  // Asks a server a feature's command about no bot.
+  askServer: (
+    hostId: string,
+    feature: string,
+    command: string,
+    input: unknown,
+  ) => Promise<unknown>;
   // What failed in the background for a bot.
   failed: (botId: string, error: unknown) => void;
   dir: string;
@@ -387,6 +405,8 @@ export const featureSet = (features: Feature[], base: Base) => {
     if (!made) {
       const turns: Turns = new Map();
       made = {
+        askServer: (hostId, command, input) =>
+          base.askServer(hostId, feature, command, input),
         bot: (botId) => ({
           ...kept(base, botId, feature, turns),
           folder: join(base.dir, botId, "files"),
@@ -397,6 +417,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         disk: base.disk,
         id: base.id,
         name: base.name,
+        plugins: base.plugins,
         send: async (botId, message) => {
           const sender = senders.get(message.by);
           if (!sender)
