@@ -67,7 +67,12 @@ export const handoffs = defineFeature({
     return [
       `The user's other bots: ${entries(bots)}. The user writes @ and a name to mean one of them.`,
       "message_bot hands one of them work. It sees neither your conversation nor your folder, so say all it needs and send the files with it. It wakes, does the work and may message you back later: never wait for it, end your turn and tell the user what you handed on.",
-      "Only the user reads your reply. When one of them asks you for something, call message_bot with what came of it, done or not, and the files it needs, before you reply to the user.",
+      // In a group chat the bots there read it too.
+      ...(run.bot.workingOn
+        ? []
+        : [
+            "Only the user reads your reply. When one of them asks you for something, call message_bot with what came of it, done or not, and the files it needs, before you reply to the user.",
+          ]),
       "Give each piece of work to one bot, and message another only when there is work to hand on or an answer it needs, never to thank it or say you got its message. When the user says not to message other bots, don't: ask them first.",
     ].join(" ");
   },

@@ -186,6 +186,16 @@ detail:
   hour and all of them 300, and scheduled ones are five minutes apart; a run
   past that fails and isn't tried again. Each routine keeps its last 20 runs,
   and how each ended, in the write the run itself is saved in.
+- **Group chats** (`src/runtime/features/groups.ts`, `src/features/groups`)
+  are two to six of the user's bots in one conversation with them. The
+  messages are in the folder the bots share, not in any bot's conversation,
+  and a bot reads one in its own context, told what the group said lately. A
+  message goes to the bots it names with `@`, or all with `@everyone`, and to
+  the one it replies to. One that names nobody goes to the bot it calls by
+  name, or that spoke last, which answers or hands it on with `pass_on`. A bot
+  hands another work by naming it with `@` in what it says; after 24 messages
+  of theirs with none of the user's, they stop until the user writes. The
+  first to answer names the group, until the user does.
 - **Webhooks** wake routines from elsewhere, such as admin.wrkrsh.com's
   alerts. With nothing of its own on the internet, Multibots takes them at a
   relay, a Cloudflare Worker and Durable Object at hooks.wrkrsh.com

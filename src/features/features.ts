@@ -1,5 +1,6 @@
 import { draftsWindow } from "./drafts/window";
 import type { WindowFeature } from "./feature";
+import { groupsWindow } from "./groups/window";
 import { handoffsWindow } from "./handoffs/window";
 import { memoryWindow } from "./memory/window";
 import { newbotsWindow } from "./newbots/window";
@@ -10,6 +11,7 @@ import { triggersWindow } from "./triggers/window";
 // each, for a file of the feature's own (README, "Adding a feature").
 export const features: WindowFeature[] = [
   draftsWindow,
+  groupsWindow,
   handoffsWindow,
   memoryWindow,
   newbotsWindow,

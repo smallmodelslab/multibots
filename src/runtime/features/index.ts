@@ -1,5 +1,6 @@
 import type { Feature } from "../features";
 import { draftsFeature } from "./drafts";
+import { groups } from "./groups";
 import { handoffs } from "./handoffs";
 import { memory } from "./memory";
 import { newbots } from "./newbots";
@@ -10,6 +11,7 @@ import { triggers } from "./triggers";
 // line each, for a file beside this one (README, "Adding a feature").
 export const features: Feature[] = [
   draftsFeature,
+  groups,
   handoffs,
   memory,
   newbots,

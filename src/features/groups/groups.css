@@ -1,0 +1,196 @@
+/* Group chats: a group's avatar, who wrote what in one, its bots in its
+   details, and who a new one is to. */
+.group-avatar {
+  display: block;
+  flex-shrink: 0;
+  position: relative;
+}
+
+/* Its bots were deleted. */
+.group-avatar:empty {
+  background: color-mix(in oklab, var(--text) 8%, transparent);
+  border-radius: 50%;
+}
+
+.group-avatar > span {
+  line-height: 0;
+  position: absolute;
+}
+
+/* Over the top of its chat, clear of its name's pill, which would cover the
+   lower ones. */
+.profile-float .group-avatar {
+  margin-bottom: 6px;
+}
+
+/* A bot's messages in a row say who wrote them once: its name over the
+   first, lined up with the words, and its avatar beside the last. */
+.group-from {
+  color: var(--text-muted);
+  display: block;
+  font-size: 11.5px;
+  padding: 2px 0 2px 46px;
+}
+
+.group-writer {
+  flex: 0 0 26px;
+  height: 26px;
+}
+
+.group-writer button {
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  display: block;
+  line-height: 0;
+  padding: 0;
+}
+
+.message-group[data-joins-before] .group-from {
+  display: none;
+}
+
+.message-group[data-joins-after] .group-writer {
+  visibility: hidden;
+}
+
+.group-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 0 auto;
+  max-width: 80%;
+  padding: 2px 0;
+  text-align: center;
+}
+
+/* Its bots, in one box with a line between them. */
+.group-members {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.group-member {
+  align-items: center;
+  background: var(--background-0);
+  display: flex;
+  padding-right: 6px;
+}
+
+.group-member + .group-member {
+  border-top: 1px solid var(--border);
+}
+
+.group-member:hover {
+  background: color-mix(in oklab, var(--text) 5%, var(--background-0));
+}
+
+.group-member .details-row {
+  background: transparent;
+  border-radius: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+}
+
+.group-member .details-row:focus-visible {
+  border-radius: 9px;
+  outline-offset: -3px;
+}
+
+.group-member .icon-button.hover-action:not(:hover, :focus-visible) {
+  opacity: 0;
+}
+
+.group-member:hover .icon-button.hover-action:not([aria-disabled="true"]) {
+  opacity: 1;
+}
+
+.group-member:hover .icon-button.hover-action[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+/* Who a new group is to: a line along its top, that bots are added to as
+   recipients to a message. */
+.new-group-to {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: var(--titlebar);
+  padding: 9px 20px;
+}
+
+.new-group-label {
+  color: var(--text-muted);
+}
+
+.new-group-chip {
+  align-items: center;
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+  border-radius: 999px;
+  display: flex;
+  gap: 6px;
+  height: 28px;
+  max-width: 220px;
+  outline: none;
+  padding: 0 4px 0 6px;
+}
+
+.new-group-chip:focus-within,
+.new-group-chip[data-highlighted] {
+  background: color-mix(in oklab, var(--focus) 22%, transparent);
+}
+
+.new-group-chip-remove {
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  color: var(--text-muted);
+  display: inline-flex;
+  padding: 3px;
+}
+
+.new-group-chip-remove:hover {
+  color: var(--text);
+}
+
+.new-group-chip-remove .icon {
+  height: 12px;
+  width: 12px;
+}
+
+.new-group-input {
+  background: transparent;
+  border: 0;
+  flex: 1;
+  height: 28px;
+  min-width: 120px;
+  outline: none !important;
+  padding: 0;
+}
+
+.new-group-input::placeholder {
+  color: var(--text-muted);
+}
+
+.new-group-option[data-highlighted] {
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+
+.new-group-option[data-disabled] {
+  opacity: 0.5;
+}
+
+.new-group-picked {
+  margin-left: auto;
+}
+
+.new-group-note,
+.new-group-empty:not(:empty) {
+  color: var(--text-muted);
+  margin: 0;
+  padding: 6px 8px;
+}
