@@ -160,16 +160,18 @@ export const useWhiteboard = (botId: string) =>
   useEntry<ResultOf<"whiteboard.get">>(whiteboardKey(botId));
 
 // A feature's commands, as its window asks them, about a bot or about none:
-// `call` asks one now, and `use` shows what one answers, asked again whenever
-// its server says that changed; undefined until it is known. `useFailure`
-// says why it could not be read the last time.
+// `call` asks one now, of the server `hostId` names when given, and `use`
+// shows what one answers, asked again whenever its server says that changed;
+// undefined until it is known. `useFailure` says why it could not be read the
+// last time.
 export const featureClient = <C extends FeatureCommands>(feature: string) => ({
   call: <K extends keyof C & string>(
     name: K,
     input: C[K]["input"],
     botId?: string,
+    hostId?: string,
   ) =>
-    call({ botId, feature, input, name, type: "feature" }) as Promise<
+    call({ botId, feature, hostId, input, name, type: "feature" }) as Promise<
       C[K]["result"]
     >,
   use: <K extends keyof C & string>(
