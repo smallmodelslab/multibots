@@ -350,6 +350,16 @@ const rendezvous = (botId: string, servers: string[]) =>
     }))
     .sort((a, b) => (a.rank < b.rank ? 1 : -1))[0]?.id;
 
+// The one of these servers picked for something, such as a bot: one of the
+// user's computers while any is online, else Multibots Cloud.
+const picked = (what: string, servers: Server[]) => {
+  const computers = servers.filter(({ cloud }) => !cloud);
+  return rendezvous(
+    what,
+    (computers.length ? computers : servers).map(({ id }) => id),
+  );
+};
+
 // An image the user sent stands in the context as its path in the bot's
 // folder, read in only for the newest few the model sees.
 // Stored in saved model contexts, including conversations from before the rename.
@@ -810,6 +820,7 @@ export class Bots {
           id,
         );
       },
+      leads: (feature) => this.leads(feature),
       dir: options.dir,
       disk: options.disk,
       id: options.hostId,
@@ -1572,13 +1583,16 @@ export class Bots {
     if (held) return held;
     const pin = online(bot?.saved.runsOn?.id);
     if (pin && servers.every(({ pins }) => pins)) return pin;
-    const computers = servers.filter(({ cloud }) => !cloud);
-    return (
-      rendezvous(
-        botId,
-        (computers.length ? computers : servers).map(({ id }) => id),
-      ) ?? this.options.hostId
-    );
+    return picked(botId, servers) ?? this.options.hostId;
+  }
+
+  // Whether this server is the one that does what one alone should for a
+  // feature.
+  private leads(feature: string) {
+    const able = this.options
+      .servers()
+      .filter(({ can }) => can.includes(feature));
+    return picked(feature, able) === this.options.hostId;
   }
 
   private mine(botId: string) {

@@ -825,7 +825,8 @@ export const notesWindow: WindowFeature = {
   the thread a message answers.
 - **What it keeps** is JSON named for it: `<name>.json`, `<name>.sealed`,
   sealed with each server's own key, or `<name>.<key>.sealed` where each of
-  several secrets changes on its own, and files under `<name>/`.
+  several secrets changes on its own, and files under `<name>/`, which `list`
+  names.
   `host.bot(botId)` keeps them in the bot's folder, which the server writing
   the bot writes, and `host.shared` in the folder all the bots share, which
   any server writes. Every server keeps both, as it keeps a bot's folder. The
@@ -837,6 +838,9 @@ export const notesWindow: WindowFeature = {
   no JSON, such as a skill's, go in `host.shared.folder`, sent on by
   `host.shared.scan()` and once a minute. Features run in Multibots Cloud
   too: reach files through `host.disk`, never `node:fs`.
+- **What one server does for them all**, such as keeping a connection, is done
+  where `host.leads()` says so: every server asks, and one is told yes, the
+  user's computers before Multibots Cloud. It changes as servers come and go.
 - **In the background**, `start` keeps something going on every server that
   runs the bots, such as a connection, and answers what ends it; `tick` looks
   at what is due every 15 seconds. Multibots Cloud sleeps between, and wakes by

@@ -48,9 +48,12 @@ import type { ServerVoice } from "./voice";
 export type Kept = {
   // What a file holds, or `fallback` when the feature has yet to write it.
   read: <T>(file: string, fallback: T) => Promise<T>;
-  write: (file: string, value: unknown) => Promise<void>;
+  // Settles with whether every other server online has it.
+  write: (file: string, value: unknown) => Promise<boolean>;
   // Writes what `change` makes of what it holds, one change at a time here.
   update: <T>(file: string, fallback: T, change: (value: T) => T) => Promise<T>;
+  // The files it holds under `<name>/`.
+  list: () => string[];
 };
 
 // A bot a feature makes.
@@ -247,6 +250,11 @@ export type FeatureHost = {
     botId: string,
     failed?: (error: unknown) => unknown,
   ) => Promise<void>;
+  // Whether this server is the one that does what one alone should for them
+  // all, such as keeping a connection: the same one to every server that sees
+  // the same servers with the feature, and Multibots Cloud only while no
+  // computer is online. It changes as servers come and go.
+  leads: () => boolean;
   // Whether this server writes a bot now.
   writes: (botId: string) => boolean;
   // Changes what is kept of a bot this server writes in the bot's turn, for
@@ -595,6 +603,7 @@ type Base = Omit<
   | "cards"
   | "changed"
   | "fire"
+  | "leads"
   | "look"
   | "routines"
   | "send"
@@ -604,6 +613,7 @@ type Base = Omit<
 > & {
   servers: () => Server[];
   add: (botId: string, path: string, data: Uint8Array) => Promise<Attachment>;
+  leads: (feature: string) => boolean;
   // Asks a server a feature's command about no bot.
   askServer: (
     hostId: string,
@@ -634,7 +644,7 @@ type Base = Omit<
   dir: string;
   // The names a bot's own files have, which no feature takes.
   reserved: string[];
-  replica: Pick<Replica, "has" | "scan" | "write">;
+  replica: Pick<Replica, "has" | "paths" | "scan" | "write">;
   // A feature's file of a bot's, or of the folder they share, changed; or
   // a bot of a feature's elsewhere did.
   changed: (id: string, extra: { feature?: string; whiteboard?: true }) => void;
@@ -669,13 +679,18 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
   };
   const write = async (file: string, value: unknown) => {
     pathOf(file);
-    const { wrote } = await base.replica.write(id, file, () => ({
+    const { reached, wrote } = await base.replica.write(id, file, () => ({
       data: value,
     }));
     if (!wrote) throw new Error("That bot is gone.");
     base.changed(id, { feature });
+    return reached;
   };
   return {
+    list: () =>
+      base.replica
+        .paths(id)
+        .flatMap(([path]) => (path.startsWith(`${feature}/`) ? [path] : [])),
     read,
     update: <T>(file: string, fallback: T, change: (value: T) => T) => {
       const turn = `${id}/${file}`;
@@ -801,6 +816,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         },
         id: base.id,
         largest: base.largest,
+        leads: () => base.leads(feature),
         look: (botId, text) => base.look(feature, botId, text),
         makers: base.makers,
         name: base.name,
