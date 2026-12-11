@@ -1,6 +1,7 @@
 import type { WindowFeature } from "./feature";
+import { newbotsWindow } from "./newbots/window";
 import { skillsWindow } from "./skills/window";
 
 // The features the window has, by name in the order of the alphabet: one line
 // each, for a file of the feature's own (README, "Adding a feature").
-export const features: WindowFeature[] = [skillsWindow];
+export const features: WindowFeature[] = [newbotsWindow, skillsWindow];

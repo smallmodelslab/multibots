@@ -8,6 +8,7 @@ import { Bots } from "./bots";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
 import { largestFile, Replica } from "./replica";
+import { makeWebhook, viewWebhook } from "./webhook";
 
 // Servers for tests and measurements (README, "Adding a feature"): the
 // runtime's own bots and copies in folders of their own, but for the model,
@@ -180,12 +181,8 @@ export const server = ({
       change: () => null,
       delete: () => {},
       listen: () => {},
-      make: () => {
-        throw new Error("no webhooks");
-      },
-      view: () => {
-        throw new Error("no webhooks");
-      },
+      make: makeWebhook,
+      view: viewWebhook,
     },
   });
   return { bots, changes, heard, replica };

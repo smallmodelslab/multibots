@@ -1,0 +1,28 @@
+/* A bot another one suggests, on its card: how it looks beside its name and
+   its job. */
+.suggested-bot {
+  display: flex;
+  gap: 12px;
+}
+
+.card.is-muted .suggested-bot [data-slot="avatar"] {
+  opacity: 0.5;
+}
+
+.suggested-bot-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.suggested-bot-name {
+  align-items: baseline;
+  display: flex;
+  font-weight: 600;
+  gap: 8px;
+}
+
+.suggested-bot-outcome {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}

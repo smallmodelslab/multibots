@@ -319,6 +319,15 @@ detail:
   with the rest of what it remembers; on its first run the bot sets up its routines,
   whose schedules Grok Bot gives in words, paused until the user turns them
   on, and links the apps it used.
+- **Bots make new bots** (`src/runtime/features/newbots.ts`). One suggests
+  another, when the user asks for it or a job should have a bot of its own,
+  with a card: its name, look and job, and Dismiss and Add. Nothing exists
+  until Add, which makes the bot with that job as its instructions and sends
+  it a first message from the bot that suggested it, so it starts at once; the
+  one that suggested it is told. Duplicate, in a bot's menu in the sidebar,
+  copies its look, instructions, voice, the server it runs on and its
+  routines, not its conversation or files. The copy's routines are off, as the
+  bot copied still runs them, until the user turns them on.
 - **Peers** (`src/runtime/peers.ts`) come from `tailscale status`: the online
   devices of the same Tailscale user, not tagged devices such as shared
   servers. Each client listens on its own tailnet
