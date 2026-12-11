@@ -185,6 +185,24 @@ export const skills = defineFeature<SkillsCommands>({
   },
   // A copy of a bot has the skills turned on and off as they are for it.
   copied: ["skills.json"],
+  // Those the bot has, whichever bot saved them.
+  onShare: async ({ botId, host }) => {
+    const [all, choices] = await Promise.all([
+      library(host),
+      choicesOf(host, botId),
+    ]);
+    return {
+      skills: await Promise.all(
+        all
+          .filter((skill) => hasSkill(skill, choices))
+          .map(async (skill) => ({
+            content: (await says(host, skill)).trim(),
+            description: skill.description,
+            name: skill.name,
+          })),
+      ),
+    };
+  },
   // Each of the bot's skills, on for it: one the library has already as it
   // is, or else as a new one, named for the bot when another has its name.
   onImport: async ({ profile, skills: brought }, { botId, host }) => {

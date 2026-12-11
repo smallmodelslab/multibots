@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#fafaf8"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#121212"
+    />
+    <!-- What people share is theirs, and not for search engines. -->
+    <meta name="robots" content="noindex" />
+    <!-- The Worker fills in the title and the bot (template.ts). -->
+    <title>%TITLE%</title>
+    <meta property="og:title" content="%TITLE%" />
+    <meta property="og:site_name" content="Multibots" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="../../branding/multibots/multibots.svg"
+      media="(prefers-color-scheme: light)"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="../../branding/multibots/multibots-dark.svg"
+      media="(prefers-color-scheme: dark)"
+    />
+    <script type="module" src="./bots.ts"></script>
+  </head>
+  <body>
+    <header><a class="brand" href="/">Multibots</a></header>
+    <main>%BOT%</main>
+  </body>
+</html>

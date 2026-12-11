@@ -24,6 +24,10 @@ const pages = [
   path: `/${page.source.replace(/index\.html$/, "")}`,
 }));
 
+// What the Worker fills in with a bot someone shares (template.ts): no page to
+// find by itself.
+const shared = "bots/index.html";
+
 // The sitemap search and answer engines' crawlers find in robots.txt.
 const sitemap: Plugin = {
   name: "sitemap",
@@ -122,6 +126,6 @@ export default defineConfig({
   plugins: [platform, sitemap, header, answer],
   build: {
     emptyOutDir: true,
-    rollupOptions: { input: pages.map(({ source }) => source) },
+    rollupOptions: { input: [...pages.map(({ source }) => source), shared] },
   },
 });

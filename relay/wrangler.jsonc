@@ -1,7 +1,8 @@
 // hooks.wrkrsh.com, where webhook routines' requests wait for their
 // computers (src/index.ts), Multibots Cloud (src/cloud.ts), the pages
-// users share (src/pages.ts) and team bots (src/team.ts). Secrets:
-// CLOUD_INVITES, CLOUD_KEY and E2B_API_KEY (src/env.ts).
+// users share (src/pages.ts), team bots (src/team.ts) and bots shared as
+// copies (src/template.ts). Secrets: CLOUD_INVITES, CLOUD_KEY and
+// E2B_API_KEY (src/env.ts).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "openbots-relay",
@@ -19,6 +20,7 @@
       { "name": "CLOUDS", "class_name": "Cloud" },
       { "name": "PAGES", "class_name": "Page" },
       { "name": "TEAMS", "class_name": "Team" },
+      { "name": "TEMPLATES", "class_name": "Template" },
     ],
   },
   "migrations": [
@@ -26,6 +28,7 @@
     { "tag": "v2", "new_sqlite_classes": ["Cloud"] },
     { "tag": "v3", "new_sqlite_classes": ["Page"] },
     { "tag": "v4", "new_sqlite_classes": ["Team"] },
+    { "tag": "v5", "new_sqlite_classes": ["Template"] },
   ],
   // Hashing and packing a bot's files takes more than the usual 30 seconds
   // when a computer first hands over every bot.

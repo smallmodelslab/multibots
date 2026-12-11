@@ -1,0 +1,150 @@
+/* What a shared bot holds (Contents.tsx), in the card it is shared from and
+   in the dialog that adds it. */
+.template {
+  white-space: normal;
+}
+
+.template-head {
+  align-items: center;
+  display: flex;
+  font-weight: 600;
+  gap: 10px;
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+
+/* All of it is there to read, however long, with the answers in sight; it
+   fades out where there is more. */
+.template-scroll {
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  mask-image: linear-gradient(#000 calc(100% - 24px), transparent);
+  max-height: 300px;
+  outline: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 20px;
+}
+
+.template-scroll:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.template-part {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.template-part h4 {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  margin: 0 0 -8px;
+}
+
+.template-part strong {
+  display: block;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.template-part p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.template-part summary {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.template-note {
+  color: var(--text-muted);
+  display: block;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.template + .template-note {
+  margin-top: 4px;
+  white-space: normal;
+}
+
+/* What looks like it should not be shared. */
+.template-leaks {
+  background: var(--warning-bg);
+  border-radius: 8px;
+  color: var(--warning-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  margin-top: 4px;
+  padding: 8px 10px;
+  white-space: normal;
+}
+
+.template-leaks strong {
+  font-weight: 600;
+}
+
+.template-leaks ul {
+  margin: 2px 0 0;
+  padding-left: 16px;
+}
+
+.template-leaks code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.template-link {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.template-link a {
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.template-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  position: relative;
+  width: min(440px, calc(100vw - 32px));
+}
+
+.template-dialog h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 32px 0 0;
+}
+
+.template-dialog .template + .template-note {
+  margin-top: 0;
+}
+
+.template-dialog .template-scroll {
+  max-height: min(400px, calc(100vh - 300px));
+}
+
+.template-missing,
+.template-failed {
+  margin: 0;
+}
+
+.template-failed {
+  color: var(--red);
+}

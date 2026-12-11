@@ -1,8 +1,16 @@
 // multibots.ca serves the built pages from its assets. The Worker proxies
 // PostHog, reached through the site so blocklists that name PostHog's hosts
 // still let visits through, and answers "/" with llms.txt for clients that
-// ask for Markdown, as answer engines' agents do.
-type Env = { ASSETS: { fetch(request: Request): Promise<Response> } };
+// ask for Markdown, as answer engines' agents do. It also fills in the pages
+// of the bots people share (template.ts).
+import { templatePage } from "./template";
+
+type Fetcher = { fetch(request: Request): Promise<Response> };
+type Env = {
+  ASSETS: Fetcher;
+  // The relay (../relay), which keeps the bots people share.
+  RELAY: Fetcher;
+};
 
 const ANALYTICS_PATH = "/antenna";
 
@@ -60,6 +68,18 @@ export default {
       return new Response(`google-site-verification: ${GOOGLE_VERIFICATION}`, {
         headers: { "Content-Type": "text/html; charset=utf-8" },
       });
+    const bot = /^\/bots(?:\/([^/]*)\/?)?$/.exec(url.pathname);
+    if (bot) {
+      const page = await env.ASSETS.fetch(
+        new Request(new URL("/bots/", request.url)),
+      );
+      return templatePage(
+        await page.text(),
+        /^[0-9a-f]{32}$/.exec(bot[1] ?? "")?.[0],
+        (path) =>
+          env.RELAY.fetch(new Request(`https://hooks.wrkrsh.com${path}`)),
+      );
+    }
     if (!url.pathname.startsWith(`${ANALYTICS_PATH}/`))
       return env.ASSETS.fetch(request);
     const path = url.pathname.slice(ANALYTICS_PATH.length) + url.search;

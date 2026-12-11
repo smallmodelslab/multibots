@@ -426,8 +426,8 @@ detail:
   file in the folder they share. Each run, a bot is told only the names and
   one-line descriptions of those it has, and reads one with `read_skill` when
   it uses it. The user reads, deletes and turns skills on or off for a bot
-  under Skills in its details. One brought over with a Grok Bot is off for the
-  other bots until then.
+  under Skills in its details. One brought over with a Grok Bot, or with a bot
+  someone shared, is off for the other bots until then.
 - **Drafts** (`src/runtime/features/drafts.ts`): an email or a chat message a
   bot sends through an app waits as a card in its conversation, marked Needs
   approval, with whom it goes to, what it says and its files, all of which the
@@ -467,6 +467,20 @@ detail:
   Nobody asked for it, so a message it writes to someone waits as a draft. A
   routine it thinks of is a card the user adds or dismisses, and it tells them
   once of each app that signed them out.
+- **Sharing a bot** (`src/runtime/features/templates.ts`) gives others a copy
+  that starts as it does: its look, name, instructions, skills and routines,
+  but for those at a date, and never its conversation, files, logins or
+  computer. Share, in its details, shows all of that in a card, with what
+  looks like a secret or personal in it (`templateLeaks.ts`), and what the
+  card shows is what is shared: a template, kept at the relay
+  ([`relay/src/template.ts`](relay/src/template.ts)) and shown on its page,
+  `multibots.ca/bots/<id>` ([`site/template.ts`](site/template.ts)). Its id
+  is the hash of a secret kept sealed with the bot, so only the user's
+  servers update it, or take it down when the user stops sharing it or
+  deletes the bot, trying until the relay has let go. Add to Multibots, on
+  its page, opens the app, which shows what it holds and makes a bot of the
+  user's own, with its routines paused, in their time zone, and webhooks of
+  its own.
 - **Peers** (`src/runtime/peers.ts`) come from `tailscale status`: the online
   devices of the same Tailscale user, not tagged devices such as shared
   servers. Each client listens on its own tailnet
@@ -536,6 +550,10 @@ Your primary bot also reads without being asked: when it checks in, what it
 finds in your connected apps goes to its model. It then has no shell, browser
 or computer, and only those tools of your apps that say they change nothing;
 iMessage is not among them.
+
+A bot someone shares is told what they wrote, which can steer it the same way.
+Read what it holds before you add it. A bot you share is public to anyone with
+its link.
 
 Multibots Cloud, when you turn it on, keeps a copy of every bot, with its
 conversation and files, and your pairing code, which lets it run commands on your
@@ -919,6 +937,10 @@ cloud is reached at is the one it is asked at, so run `wrangler dev` with
 `--local-upstream` set to its own. `bun run test` in `relay/` starts one for
 itself, with an Anthropic of its own, and asks it things as the runtime does.
 
+`MULTIBOTS_SITE` is where the links of shared bots lead in place of
+https://multibots.ca, such as `wrangler dev --host multibots.ca` in `site/`,
+which reads them from a relay run the same way beside it.
+
 `MULTIWORK_APP_URL` links to another Multiwork, such as a local one, in place
 of multiwork.app.
 
@@ -947,8 +969,8 @@ package beside the app: the bot from `src/features/avatars` wakes up, greets
 the visitor and says what it does as they scroll. `bun run dev` there serves
 it. Its download buttons are wrkrsh.com's links to the current installers
 (`wrkrsh.com/download/multibots/<platform>`), and a Cloudflare Worker
-(`site/worker.ts`) serves the build and proxies PostHog, for the site and for
-the app. Beside the install guide, a few pages each answer one question people
+(`site/worker.ts`) serves the build, fills in the pages of the bots people
+share, and proxies PostHog, for the site and for the app. Beside the install guide, a few pages each answer one question people
 ask search and answer engines. `site/public/llms.txt` sums Multibots up for
 the agents that read it, and is served for `/` to clients that ask for
 Markdown; the build makes the sitemap from the pages in `site/vite.config.ts`.

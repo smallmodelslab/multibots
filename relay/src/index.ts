@@ -1,5 +1,6 @@
 import { isSender } from "@wrkrsh/webhooks";
 
+import { templateLimit } from "../../src/shared/features/templates";
 import { codeLength } from "../../src/shared/peer";
 import type { Env } from "./env";
 import { requestLimit } from "./hosted";
@@ -11,6 +12,7 @@ export { Cloud } from "./cloud";
 export { Hook } from "./hook";
 export { Page } from "./pages";
 export { Team } from "./team";
+export { Template } from "./template";
 
 // Webhooks for Multibots, which has no server: a sender POSTs to a webhook's
 // URL here, and the relay holds each request until the computer whose bot it
@@ -49,9 +51,18 @@ export { Team } from "./team";
 //
 // /page/<id>    A page shared from Multibots (./pages.ts).
 //
-// Listening and deleting answer 429 past 60 a minute from one address. A
-// POST is limited only per webhook, as senders such as GitHub, Stripe and
-// Slack post for all their customers from shared addresses.
+// PUT /templates/<id>     A bot its user shares as a copy (./template.ts), as
+//               JSON of at most 256 KiB, kept in place of the one before:
+//               204; 400 when it is no template; and 413 for a larger one.
+//               Its id comes from a secret as a webhook's does, sent as
+//               Authorization: Bearer <secret>.
+// GET /templates/<id>     What anyone with its link reads: {"template",
+//               "avatar", "when"}; 404 when it is shared no more.
+// DELETE /templates/<id>  Authorization: Bearer <secret>: 204, forgotten.
+//
+// Listening, sharing and deleting answer 429 past 60 a minute from one
+// address. A POST is limited only per webhook, as senders such as GitHub,
+// Stripe and Slack post for all their customers from shared addresses.
 //
 // A webhook nothing listened to for 30 days is forgotten too, and registered
 // again when its computer next listens.
@@ -115,6 +126,41 @@ const holds = async (request: Request, id: string) => {
   return Boolean(bearer && (await sha256(bearer)).slice(0, 32) === id);
 };
 
+// Why a request for what `id` names is not its owner's to make, or null: it
+// carries the secret the id comes from, and not too often from one address.
+const refused = async (request: Request, env: Env, id: string) => {
+  if (!(await holds(request, id))) return answer(401);
+  const from = request.headers.get("cf-connecting-ip") ?? "";
+  return (await env.COMPUTERS.limit({ key: from })).success
+    ? null
+    : answer(429);
+};
+
+const shared = async (request: Request, env: Env, id: string) => {
+  const template = env.TEMPLATES.getByName(id);
+  if (request.method === "GET") {
+    const read = await template.read();
+    return read === null
+      ? answer(404)
+      : new Response(read, {
+          headers: {
+            "cache-control": "no-store",
+            "content-type": "application/json",
+          },
+        });
+  }
+  const refusal = await refused(request, env, id);
+  if (refusal) return refusal;
+  if (request.method === "DELETE") {
+    await template.forget();
+    return answer(204);
+  }
+  if (request.method !== "PUT") return answer(400);
+  const body = await readBody(request, templateLimit);
+  if (body === null) return answer(413);
+  return answer((await template.put(body)) ? 204 : 400);
+};
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
@@ -141,6 +187,8 @@ export default {
       );
     if (pathname === "/join" || /^\/team(\/|$)/.test(pathname))
       return teamRequest(request, env);
+    const template = /^\/templates\/([0-9a-f]{32})$/.exec(pathname)?.[1];
+    if (template) return shared(request, env, template);
     const id = pathname.slice(1);
     if (!/^[0-9a-f]{32}$/.test(id)) return answer(404);
     const hook = env.HOOKS.getByName(id);
@@ -152,9 +200,8 @@ export default {
       return answer(status, text);
     }
     // What only the webhook's computer does.
-    if (!(await holds(request, id))) return answer(401);
-    const from = request.headers.get("cf-connecting-ip") ?? "";
-    if (!(await env.COMPUTERS.limit({ key: from })).success) return answer(429);
+    const refusal = await refused(request, env, id);
+    if (refusal) return refusal;
     if (request.method === "DELETE") {
       await hook.forget();
       return answer(204);

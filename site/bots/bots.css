@@ -1,0 +1,110 @@
+/* A shared bot's page (../template.ts): its face and what to do with it, then
+   all it holds. */
+header {
+  padding: 1.5rem;
+}
+
+.brand {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+main {
+  max-width: 45rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 8rem;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+.face {
+  width: 7.5rem;
+  margin: 0 0 1rem -0.4rem;
+}
+
+.face svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+h1 {
+  font-size: clamp(2.2rem, 6vw, 3.2rem);
+}
+
+h2 {
+  margin: 3.5rem 0 0.9rem;
+  font-size: 1.6rem;
+}
+
+h3 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+p {
+  margin: 0.75rem 0 0;
+}
+
+a {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.add {
+  display: inline-block;
+  margin: 1.75rem 0 0.5rem;
+  padding: 0.8em 1.5em;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.add:hover {
+  background: color-mix(in srgb, var(--ink) 85%, var(--paper));
+}
+
+/* What the bot is told, as it was written. */
+.told {
+  margin: 0.4rem 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.part + .part {
+  margin-top: 1.75rem;
+}
+
+.part .muted {
+  margin: 0.1rem 0 0;
+}
+
+summary {
+  margin-top: 0.4rem;
+  color: var(--muted);
+  cursor: pointer;
+}

@@ -2,15 +2,17 @@ import type { Cloud } from "./cloud";
 import type { Hook } from "./hook";
 import type { Page } from "./pages";
 import type { Team } from "./team";
+import type { Template } from "./template";
 
 export type Env = {
   HOOKS: DurableObjectNamespace<Hook>;
   CLOUDS: DurableObjectNamespace<Cloud>;
   PAGES: DurableObjectNamespace<Page>;
   TEAMS: DurableObjectNamespace<Team>;
-  // Listens and deletes a minute from one address, which bounds how fast it
-  // makes webhooks and wakes their objects to forget them; turning clouds on;
-  // sharing pages; and making and joining team bots.
+  TEMPLATES: DurableObjectNamespace<Template>;
+  // Listens, shares and deletes a minute from one address, which bounds how
+  // fast it makes webhooks and wakes their objects to forget them; turning
+  // clouds on; sharing pages; and making and joining team bots.
   COMPUTERS: RateLimit;
   // Requests a minute to one webhook, refused before its object wakes.
   POSTS: RateLimit;
