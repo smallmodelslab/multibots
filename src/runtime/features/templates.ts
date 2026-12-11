@@ -310,8 +310,9 @@ export const templates = defineFeature<TemplatesCommands>({
     },
   },
   // A link that is gone stays gone, and one only the older knows of is taken
-  // down too.
-  merge: (_file, older, newer) => {
+  // down too. A bot's own link is as it was last left.
+  merge: (file, older, newer) => {
+    if (file !== leavingFile) return undefined;
     const both: Leaving = { ...(newer as Leaving) };
     for (const [id, each] of Object.entries(older as Leaving))
       if (!both[id] || "gone" in each) both[id] = each;
