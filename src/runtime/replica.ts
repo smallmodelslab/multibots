@@ -230,6 +230,14 @@ export class Replica {
         () => null,
       );
       if (saved) {
+        // A write cut short once it was recorded is finished.
+        for (const [path, entry] of Object.entries(saved))
+          if (!("gone" in entry) && !path.includes("/")) {
+            const file = this.file(botId, path);
+            const ready = await this.disk.lstat(`${file}.tmp`).catch(absent);
+            if (ready?.size === entry.size && ready.mtimeMs === entry.mtime)
+              await this.disk.rename(`${file}.tmp`, file);
+          }
         // A bot's own file that is lost isn't listed, so a server that has
         // it hands it back; its library's count as removed, by a scan.
         for (const [path, entry] of Object.entries(saved))
@@ -376,6 +384,7 @@ export class Replica {
   ) {
     const manifest = this.manifests.get(botId) ?? {};
     this.manifests.set(botId, manifest);
+    const before = manifest[path];
     const info =
       found === undefined
         ? await this.disk
@@ -385,7 +394,20 @@ export class Replica {
     manifest[path] = info
       ? { mtime: info.mtimeMs, size: info.size, v }
       : { gone: true, v };
-    await this.saveManifest(botId);
+    try {
+      await this.saveManifest(botId);
+    } catch (error) {
+      // As it is on the disk still.
+      if (before) manifest[path] = before;
+      else delete manifest[path];
+      throw error;
+    }
+    // Takes the record back, for a file that couldn't be put in its place.
+    return () => {
+      if (before) manifest[path] = before;
+      else delete manifest[path];
+      return this.saveManifest(botId);
+    };
   }
 
   // A file as it travels, or null when it does not: too large, or gone
@@ -536,7 +558,10 @@ export class Replica {
   // the data `value` gives when the change is made, in its term, or nothing
   // when it gives nothing or the bot was deleted meanwhile. `kept` is called
   // once it is written here, before any other change of the bot. Settles with
-  // whether it wrote, and whether every other server online has it.
+  // whether it wrote, and whether every other server online has it. It is
+  // written once it is recorded: what is ready beside the file then takes its
+  // place, at the next start if not now (`load`), and one that failed before
+  // that leaves the file as it was.
   async write(
     botId: string,
     path: string,
@@ -550,14 +575,30 @@ export class Replica {
         return { sent: null };
       const file = this.file(botId, path);
       await this.disk.mkdir(dirname(file), { recursive: true });
-      if (sealed(path)) await this.disk.writeSealed(file, made.data);
-      else {
-        await this.disk.writeFile(`${file}.tmp`, JSON.stringify(made.data));
-        await this.disk.rename(`${file}.tmp`, file);
+      if (sealed(path)) {
+        await this.disk.writeSealed(file, made.data);
+        await this.record(botId, path, this.next(botId, path, made.term));
+      } else {
+        const ready = `${file}.tmp`;
+        await this.disk.writeFile(ready, JSON.stringify(made.data));
+        const undo = await this.record(
+          botId,
+          path,
+          this.next(botId, path, made.term),
+          await this.disk.lstat(ready),
+        );
+        try {
+          await this.disk.rename(ready, file);
+        } catch (error) {
+          await Promise.allSettled([
+            undo(),
+            this.disk.rm(ready, { force: true }),
+          ]);
+          throw error;
+        }
       }
-      const written = await this.mine(botId, path, made.term);
       made.kept?.();
-      return written;
+      return { sent: this.send(botId, path) };
     });
     return sent === null
       ? { reached: false, wrote: false }

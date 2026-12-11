@@ -246,15 +246,17 @@ detail:
   ends without waiting for it, the bot's avatar shows a mark until it is
   decided, and the bot's next run is told what came of it. Nothing leaves
   before Send, and it goes over iMessage alone: someone whose newest text was
-  over SMS is texted at their address, and a group over SMS can't be. The
-  draft names the Mac that wrote it, and only that Mac sends
-  it, whichever server writes the bot by then; it keeps each text it sends in
-  `imessage.json`, claimed first, so pressed twice, or stopped in the middle,
-  one goes once. One it cannot tell went says so, for the user to look in
-  Messages. A Mac that was away for 10 minutes after Send no longer sends it.
-  While the server writing the bot is of a release before drafts, or can't be
-  reached, the buttons are disabled; Send alone is while the draft's Mac is
-  away or has server mode off.
+  over SMS is texted at their address, and a group over SMS, or whose name or
+  people changed since the draft, isn't. A number without its country's code
+  that may be two people's is refused, and who Contacts has only such a number
+  for shows with the number it goes to. The draft names the Mac that wrote it,
+  and only that Mac sends it, whichever server writes the bot by then; it
+  keeps each text it sends in `imessage.json`, claimed first, so pressed
+  twice, or stopped in the middle, one goes once. One it cannot tell went says
+  so, for the user to look in Messages. A Mac that was away for 10 minutes
+  after Send no longer sends it. While the server writing the bot is of a
+  release before drafts, or can't be reached, the buttons are disabled; Send
+  alone is while the draft's Mac is away or has server mode off.
   What macOS asks for, Full Disk Access to read Messages and leave to use
   Messages to send, goes to an app of its own in the runtime's release,
   Multibots Messages ([`src/messages-app`](src/messages-app/main.swift)), and

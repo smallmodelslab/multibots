@@ -40,6 +40,7 @@ import { defaultVoice } from "../shared/voice";
 import {
   quickReactions,
   toggleReaction,
+  furtherDraft,
   undecided,
   uploadLimits,
   type Attachment,
@@ -220,12 +221,6 @@ export const mergeConversations = (older: string, newer: string) => {
     recap: b.recap,
   } satisfies Conversation);
 };
-
-// Whether one copy of a draft says more than another: one sent was sent, else
-// the one that changed last. Never both of each other, so two servers that
-// merge their copies end with the same.
-const furtherDraft = (a: Draft, b: Draft | undefined) =>
-  !b || (b.state !== "sent" && (a.state === "sent" || a.at > b.at));
 
 // What a draft says in plain words, for a GUI that doesn't know drafts, and
 // in the bot's own list of them.
@@ -886,18 +881,24 @@ export class Bots {
     bot: Record,
     noted: (draft: Draft, id: string) => Partial<DraftMail> | null,
   ) {
-    let changed = false;
-    bot.messages = bot.messages.map((message) => {
-      const { draft, id } = message;
-      const note = draft?.multiwork && noted(draft, id);
-      if (!note) return message;
-      changed = true;
-      return {
-        ...message,
-        draft: { ...draft, multiwork: { ...draft.multiwork!, ...note } },
-      };
-    });
-    if (changed) await this.saveConversation(botId, bot);
+    if (
+      !bot.messages.some(
+        ({ draft, id }) => draft?.multiwork && noted(draft, id),
+      )
+    )
+      return;
+    await this.saveConversation(botId, bot, ({ messages }) => ({
+      messages: messages.map((message) => {
+        const { draft, id } = message;
+        const note = draft?.multiwork && noted(draft, id);
+        return note
+          ? {
+              ...message,
+              draft: { ...draft, multiwork: { ...draft.multiwork!, ...note } },
+            }
+          : message;
+      }),
+    }));
   }
 
   // The drafts the user sent, each asked of its Mac, again until it says how
@@ -950,10 +951,8 @@ export class Bots {
     const bot = this.bot(botId);
     const { draft: before } = this.message(bot, messageId);
     const draft = { ...changed, at: Math.max(changed.at, before!.at + 1) };
-    await this.saveConversation(botId, bot, (message) =>
-      message.id === messageId && furtherDraft(draft, message.draft)
-        ? withDraft(message, draft)
-        : message,
+    await this.changeMessage(botId, bot, messageId, (message) =>
+      furtherDraft(draft, message.draft) ? withDraft(message, draft) : message,
     );
   }
 
@@ -981,53 +980,61 @@ export class Bots {
     const told = (where: string) =>
       `It waits for the user to send it to ${recipient.to}, ${where}in your conversation with them in Multibots.`;
     const underReply = "under your reply in Multiwork and ";
-    if (fenced()) throw new Error("This run is over.");
-    const alike = bot.messages.find(
-      ({ draft }) =>
-        undecided(draft) &&
-        draft!.hostId === this.options.hostId &&
-        draft!.text === text &&
-        draft!.chat === recipient.chat &&
-        draft!.address === recipient.address,
-    )?.draft;
-    // It stays where it was first written.
-    if (alike)
-      return told(
-        !alike.multiwork
-          ? ""
-          : alike.multiwork.wake === wakeId
-            ? underReply
-            : "under an earlier reply of yours in Multiwork and ",
-      );
-    const wake = wakeId === null ? undefined : bot.wakes[wakeId];
-    if (
-      wake &&
-      bot.messages.filter(({ draft }) => draft?.multiwork?.wake === wakeId)
-        .length >= maxMailDrafts
-    )
-      throw new Error(
-        `A reply in Multiwork carries at most ${maxMailDrafts} texts. Say which are left.`,
-      );
-    const at = Date.now();
-    await this.show(
-      botId,
-      bot,
-      withDraft(
-        { at, id: randomUUID(), role: "bot", text: "" },
-        {
-          ...recipient,
-          at,
-          hostId: this.options.hostId,
-          kind: "imessage",
-          ...(wake
-            ? { multiwork: { account: wake.account, wake: wakeId! } }
-            : {}),
-          state: "waiting",
-          text,
-        },
-      ),
-    );
-    return told(wake ? underReply : "");
+    let answer = "";
+    const kept = await this.saveConversation(botId, bot, ({ messages }) => {
+      if (fenced()) throw new Error("This run is over.");
+      const alike = messages.find(
+        ({ draft }) =>
+          undecided(draft) &&
+          draft!.hostId === this.options.hostId &&
+          draft!.text === text &&
+          draft!.chat === recipient.chat &&
+          draft!.address === recipient.address,
+      )?.draft;
+      // It stays where it was first written.
+      if (alike) {
+        answer = told(
+          !alike.multiwork
+            ? ""
+            : alike.multiwork.wake === wakeId
+              ? underReply
+              : "under an earlier reply of yours in Multiwork and ",
+        );
+        return {};
+      }
+      const wake = wakeId === null ? undefined : bot.wakes[wakeId];
+      if (
+        wake &&
+        messages.filter(({ draft }) => draft?.multiwork?.wake === wakeId)
+          .length >= maxMailDrafts
+      )
+        throw new Error(
+          `A reply in Multiwork carries at most ${maxMailDrafts} texts. Say which are left.`,
+        );
+      answer = told(wake ? underReply : "");
+      const at = Date.now();
+      return {
+        messages: [
+          ...messages,
+          withDraft(
+            { at, id: randomUUID(), role: "bot", text: "" },
+            {
+              ...recipient,
+              at,
+              hostId: this.options.hostId,
+              kind: "imessage",
+              ...(wake
+                ? { multiwork: { account: wake.account, wake: wakeId! } }
+                : {}),
+              state: "waiting",
+              text,
+            },
+          ),
+        ],
+      };
+    });
+    if (!kept) throw new Error("It couldn't be kept for the user to send.");
+    return answer;
   }
 
   // The server that writes a bot now: the one holding it, else the one the
@@ -1516,8 +1523,10 @@ export class Bots {
         const message = this.message(bot, command.messageId);
         if (!quickReactions.includes(command.emoji))
           throw new Error("Pick one of the quick reactions.");
-        message.reactions = toggleReaction(message.reactions, command.emoji);
-        await this.saveConversation(command.botId, bot);
+        await this.changeMessage(command.botId, bot, message.id, (message) => ({
+          ...message,
+          reactions: toggleReaction(message.reactions, command.emoji),
+        }));
         return null;
       }
       // The bot hears of a change to what it was told, as Multiwork's agents
@@ -1529,9 +1538,11 @@ export class Bots {
         if (!text) throw new Error("A message must not be empty.");
         if (text === message.text) return null;
         const before = message.text;
-        message.text = text;
-        message.edited = true;
-        await this.saveConversation(command.botId, bot);
+        await this.changeMessage(command.botId, bot, message.id, (message) => ({
+          ...message,
+          edited: true,
+          text,
+        }));
         await this.wake(
           command.botId,
           bot,
@@ -1542,9 +1553,14 @@ export class Bots {
       case "message.delete": {
         const bot = this.bot(command.botId);
         const message = this.message(bot, command.messageId, "user");
-        bot.messages = bot.messages.filter((each) => each !== message);
-        bot.deleted = [...bot.deleted, message.id];
-        await this.saveConversation(command.botId, bot);
+        await this.saveConversation(
+          command.botId,
+          bot,
+          ({ deleted, messages }) => ({
+            deleted: [...deleted, message.id],
+            messages: messages.filter(({ id }) => id !== message.id),
+          }),
+        );
         await this.wake(
           command.botId,
           bot,
@@ -1863,27 +1879,44 @@ export class Bots {
     return message;
   }
 
-  // Saves the conversation as it is when its turn comes, so no save undoes
-  // one before it; with a change to its messages, which the bot has only once
-  // that is saved.
+  // Makes a change to the conversation as it is when its turn comes, after
+  // what another server wrote of it that came before, which the bot has only
+  // once it is saved. Settles with whether it was, as a bot deleted meanwhile
+  // has none.
   private async saveConversation(
     botId: string,
     bot: Record,
-    change?: (message: Message) => Message,
+    change: (now: Conversation) => Partial<Conversation>,
   ) {
-    const changed = () => (change ? bot.messages.map(change) : bot.messages);
-    await this.options.replica.write(botId, files.conversation, () => ({
-      data: {
-        deleted: bot.deleted,
-        messages: changed(),
-        recap: bot.recap,
-      } satisfies Conversation,
-      // With what came meanwhile.
-      kept: () => {
-        bot.messages = changed();
+    const { wrote } = await this.options.replica.write(
+      botId,
+      files.conversation,
+      () => {
+        const { deleted, messages, recap } = bot;
+        const data: Conversation = {
+          deleted,
+          messages,
+          recap,
+          ...change(bot),
+        };
+        return { data, kept: () => Object.assign(bot, data) };
       },
-    }));
+    );
     this.options.onChange(botId);
+    return wrote;
+  }
+
+  private changeMessage(
+    botId: string,
+    bot: Record,
+    messageId: string,
+    change: (message: Message) => Message,
+  ) {
+    return this.saveConversation(botId, bot, ({ messages }) => ({
+      messages: messages.map((message) =>
+        message.id === messageId ? change(message) : message,
+      ),
+    }));
   }
 
   private async say(
@@ -1906,8 +1939,11 @@ export class Bots {
   // Shows a message in the conversation, once.
   private async show(botId: string, bot: Record, message: Message) {
     if (bot.messages.some(({ id }) => id === message.id)) return;
-    bot.messages.push(message);
-    await this.saveConversation(botId, bot);
+    await this.saveConversation(botId, bot, ({ messages }) =>
+      messages.some(({ id }) => id === message.id)
+        ? {}
+        : { messages: [...messages, message] },
+    );
     if (message.role !== "user") bot.call?.speak(message.text);
   }
 
@@ -2637,9 +2673,8 @@ export class Bots {
                 bot.commands = [...bot.commands, command].slice(-20);
                 setWorking(`Running ${command.split("\n")[0]}`);
               },
-              onRecap: (recap) => {
-                bot.recap = recap;
-                return this.saveConversation(botId, bot);
+              onRecap: async (recap) => {
+                await this.saveConversation(botId, bot, () => ({ recap }));
               },
               onRoutines: (routines) => {
                 bot.routines = routines;

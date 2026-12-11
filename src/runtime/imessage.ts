@@ -39,6 +39,8 @@ const programOf = (app: string) =>
 
 const notImessage =
   "That group isn't on iMessage, and Multibots sends only over iMessage.";
+const groupChanged =
+  "That group's name or who is in it changed since this was written. Have it written again.";
 const allowFirst =
   "Multibots isn't allowed to send from Messages. Allow it in Settings on that Mac.";
 // How long after the user pressed Send a Mac that was away still sends it.
@@ -87,8 +89,9 @@ type Saved = {
   };
 };
 // A text being handed to Messages since `at`, whose newest message then was
-// `after`.
-type Claim = { state: "sending"; at: number; after: number };
+// `after`, for a conversation or an address.
+type Claim = { state: "sending"; at: number; after: number; route: Route };
+type Route = { chat: string } | { address: string };
 
 type Contact = { name: string; address: string };
 
@@ -113,27 +116,28 @@ export type Text = {
 // Who a text goes to.
 export type Recipient = Pick<Draft, "address" | "chat" | "to">;
 
-const digits = (address: string) => address.replace(/\D/g, "");
 const isPhone = (address: string) => /^\+?[\d\s().-]{3,}$/.test(address.trim());
 const isEmail = (address: string) => /^\S+@\S+\.\S+$/.test(address.trim());
+// Written with its country's code.
 const hasCountry = (phone: string) => /^\s*(\+|00)/.test(phone);
-// A number written with its country's code and one without are the same; two
-// written with theirs only when they are the same whole.
-const samePhone = (a: string, b: string) => {
-  const [short, long] = [digits(a), digits(b)]
-    .map((number) => number.replace(/^0+/, ""))
-    .sort((x, y) => x.length - y.length) as [string, string];
-  return (
-    short === long ||
-    (!(hasCountry(a) && hasCountry(b)) &&
-      short.length >= 8 &&
-      long.endsWith(short))
-  );
-};
-const sameAddress = (a: string, b: string) =>
-  isPhone(a) && isPhone(b)
-    ? samePhone(a, b)
-    : a.trim().toLowerCase() === b.trim().toLowerCase();
+// An address however it is written: a number's digits, without the zeros it
+// is dialled with.
+const bare = (address: string) =>
+  isPhone(address)
+    ? address.replace(/\D/g, "").replace(/^0+/, "")
+    : address.trim().toLowerCase();
+const same = (a: string, b: string) => bare(a) === bare(b);
+// Whether a number may be another one written without its country's code.
+// Numbers of two countries may end alike, so only may.
+const mayBe = (long: string, short: string) =>
+  isPhone(long) &&
+  isPhone(short) &&
+  !hasCountry(short) &&
+  bare(short).length >= 8 &&
+  bare(long).length > bare(short).length &&
+  bare(long).endsWith(bare(short));
+const alike = (a: string, b: string) =>
+  same(a, b) || mayBe(a, b) || mayBe(b, a);
 const listed = (names: string[]) => new Intl.ListFormat("en").format(names);
 const plain = (text: string) =>
   text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -211,28 +215,39 @@ const textsSql = `
     AND (?3 IS NULL OR holds(said(message.text, message.attributedBody), ?3))
   ORDER BY message.date DESC LIMIT ?4`;
 
-// What the newest message of a conversation, by its id, went over: iMessage,
-// SMS or RCS.
-const serviceSql = `
-  SELECT message.service AS service
+// What the newest message of a conversation, by any of its ids, went over:
+// iMessage, SMS or RCS; and the id that has it.
+const newestSql = `
+  SELECT chat.guid AS id, message.service AS service
   FROM chat
     JOIN chat_message_join ON chat_message_join.chat_id = chat.ROWID
     JOIN message ON message.ROWID = chat_message_join.message_id
-  WHERE chat.guid = ?1
+  WHERE chat.chat_identifier = (SELECT chat_identifier FROM chat WHERE guid = ?1)
   ORDER BY chat_message_join.message_date DESC LIMIT 1`;
 
-// The texts of the user's own that came after a message, between two times,
-// that say what was sent to who it was sent to.
+// The user's own messages that came after one, between two times, and say
+// what was sent, each with where it went; and the conversation of an id.
 const sentSql = `
   SELECT DISTINCT message.ROWID AS row, message.error AS error,
-    message.is_sent AS sent, message.is_delivered AS delivered
+    message.is_sent AS sent, message.is_delivered AS delivered,
+    message.service AS service, chat.chat_identifier AS identifier,
+    chat.style AS style,
+    (SELECT chat_identifier FROM chat WHERE guid = ?5) AS routed
   FROM message
     JOIN chat_message_join ON chat_message_join.message_id = message.ROWID
     JOIN chat ON chat.ROWID = chat_message_join.chat_id
   WHERE message.is_from_me = 1 AND message.ROWID > ?1
     AND message.date BETWEEN ?2 AND ?3
-    AND said(message.text, message.attributedBody) = ?4
-    AND (chat.guid = ?5 OR chat.chat_identifier = ?6)`;
+    AND said(message.text, message.attributedBody) = ?4`;
+type SentRow = {
+  error: number;
+  sent: number;
+  delivered: number;
+  service: string | null;
+  identifier: string;
+  style: number;
+  routed: string | null;
+};
 
 export class Imessage {
   private saved: Saved = { on: false, sends: false, texts: {} };
@@ -504,14 +519,17 @@ export class Imessage {
     return this.people.contacts;
   }
 
-  // Who an address is in Contacts: no one when it may be two people's.
+  // Who an address is in Contacts: whoever has that very one, else who has
+  // one it may be, and no one when that is two people.
   private async names() {
     const contacts = await this.contacts();
     return (address: string) => {
+      const exact = contacts.filter((each) => same(each.address, address));
       const found = new Set(
-        contacts
-          .filter((contact) => sameAddress(contact.address, address))
-          .map(({ name }) => name),
+        (exact.length
+          ? exact
+          : contacts.filter((each) => alike(each.address, address))
+        ).map(({ name }) => name),
       );
       return found.size === 1 ? [...found][0]! : address;
     };
@@ -566,7 +584,7 @@ export class Imessage {
     if (person === null)
       return { contacts: [], conversations: all.slice(0, limit) };
     const is = ({ address, name }: Contact) =>
-      plain(name).includes(plain(person)) || sameAddress(address, person);
+      plain(name).includes(plain(person)) || alike(address, person);
     return {
       contacts: (await this.contacts()).filter(is).slice(0, limit),
       conversations: all
@@ -609,41 +627,68 @@ export class Imessage {
     }));
   }
 
-  // Whether a conversation goes over iMessage, as its newest message did.
+  // The id a conversation goes by now, when it goes over iMessage, as its
+  // newest message did.
   private async overImessage(chat: string) {
-    const [newest] = await this.query<{ service: string | null }>(
+    const [newest] = await this.query<{ id: string; service: string | null }>(
       "messages",
-      serviceSql,
+      newestSql,
       [chat],
     );
-    return newest?.service === "iMessage";
+    return newest?.service === "iMessage" ? newest.id : null;
   }
 
   // Who a conversation's id, a number or an email address is, as the user is
   // told it: the conversation they have with them, when there is one. A group
-  // over SMS is no one a text can go to.
+  // over SMS is no one a text can go to, nor is a number without its
+  // country's code that may be two people's.
   async recipient(to: string): Promise<Recipient> {
-    const all = await this.all();
-    const found =
-      all.find(({ id }) => id === to) ??
-      all.find(
-        ({ group, people }) =>
-          !group && people.some(({ address }) => sameAddress(address, to)),
-      );
-    if (found?.group && !(await this.overImessage(found.id)))
-      throw new Error(notImessage);
-    if (found)
-      return {
-        address: found.group ? null : (found.people[0]?.address ?? null),
-        chat: found.id,
-        to: found.name,
-      };
-    if (!isPhone(to) && !isEmail(to))
+    const [all, contacts, name] = await Promise.all([
+      this.all(),
+      this.contacts(),
+      this.names(),
+    ]);
+    const given = all.find(({ id }) => id === to);
+    if (given?.group) {
+      if (!(await this.overImessage(given.id))) throw new Error(notImessage);
+      return { address: null, chat: given.id, to: given.name };
+    }
+    if (!given && !isPhone(to) && !isEmail(to))
       throw new Error(
         `${to} is neither a conversation's id, a phone number nor an email address. Find theirs with read_imessages.`,
       );
-    const address = isPhone(to) ? to.replace(/[^\d+]/g, "") : to.trim();
-    return { address, chat: null, to: (await this.names())(address) };
+    const people = all.flatMap(({ group, id, people: [person] }) =>
+      group || !person ? [] : [{ address: person.address, chat: id }],
+    );
+    const having = (address: string) =>
+      people.find((person) => same(person.address, address));
+    const one = given
+      ? people.find(({ chat }) => chat === given.id)
+      : having(to);
+    // The numbers it may be, each once, as first written.
+    const whole = new Map<string, string>();
+    for (const { address } of [...people, ...contacts])
+      if (mayBe(address, to) && !whole.has(bare(address)))
+        whole.set(bare(address), address);
+    if (!one && whole.size > 1)
+      throw new Error(
+        `${to} may be ${new Intl.ListFormat("en", { type: "disjunction" }).format(whole.values())}. Give the whole number.`,
+      );
+    const address =
+      one?.address ??
+      [...whole.values()][0] ??
+      (isPhone(to) ? to.replace(/[^\d+]/g, "") : to.trim());
+    const called = name(address);
+    return {
+      address,
+      chat: (one ?? having(address))?.chat ?? null,
+      // With the address when Contacts only has one it may be.
+      to:
+        called === address ||
+        contacts.some((each) => same(each.address, address))
+          ? called
+          : `${called} (${address})`,
+    };
   }
 
   // Sends a draft the user approved, once: asked again for the same approval,
@@ -667,12 +712,14 @@ export class Imessage {
       return outcome;
     };
     const ended = async (claim: Claim, taken: boolean) => {
-      const { error, state } = await this.became(draft, claim, taken);
+      const { error, state } = await this.became(draft.text, claim, taken);
       return end(state, error);
     };
     const known = this.saved.texts[id];
     // It stopped in the middle of sending it: Messages has it, or may.
-    if (known?.state === "sending") return ended(known, false);
+    // Released versions didn't keep where it went.
+    if (known?.state === "sending")
+      return known.route ? ended(known, false) : end("unsure");
     if (
       known &&
       (known.state !== "failed" || known.approvedAt === approvedAt)
@@ -691,24 +738,39 @@ export class Imessage {
         "messages",
         "SELECT ifnull(max(ROWID), 0) AS row FROM message",
       ),
-      draft.chat !== null && this.overImessage(draft.chat),
+      draft.chat && this.overImessage(draft.chat),
+      draft.address ? null : this.all(),
     ]).catch(() => null);
     if (!found) {
       void this.poll();
       return end("failed", allowFirst);
     }
-    const [newest, imessage] = found;
-    // Someone last texted over SMS is texted at their address, over iMessage.
-    const chat = imessage ? draft.chat : null;
-    if (!chat && !draft.address) return end("failed", notImessage);
-    const claim: Claim = {
-      after: newest[0]!.row,
-      at: Date.now(),
-      state: "sending",
+    const [newest, chat, all] = found;
+    if (all) {
+      if (!chat) return end("failed", notImessage);
+      // It goes to who the user was told, or not at all.
+      if (all.find(({ id }) => id === chat)?.name !== draft.to)
+        return end("failed", groupChanged);
+    }
+    // Where it goes is kept before it goes there.
+    const hand = async (route: Route) => {
+      const claim: Claim = {
+        after: newest[0]!.row,
+        at: Date.now(),
+        route,
+        state: "sending",
+      };
+      this.saved.texts[id] = { ...claim, approvedAt };
+      await this.save();
+      return { claim, failure: await this.hand(route, draft.text) };
     };
-    this.saved.texts[id] = { ...claim, approvedAt };
-    await this.save();
-    const failure = await this.hand({ ...draft, chat });
+    // Someone last texted over SMS is texted at their address, over iMessage.
+    let { claim, failure } = await hand(
+      chat ? { chat } : { address: draft.address! },
+    );
+    // A conversation Messages no longer opens by its id still has someone.
+    if (failure?.code === noSuchObject && chat && draft.address)
+      ({ claim, failure } = await hand({ address: draft.address }));
     if (failure?.code === notAllowed) {
       void this.poll();
       return end("failed", allowFirst);
@@ -719,67 +781,65 @@ export class Imessage {
 
   // What became of a text handed to Messages, looked for a moment, as
   // Messages says it took one (`taken`) before it knows, and may have one it
-  // failed to say so of. One it may or may not have sent is `unsure`, as when
-  // it has several alike that went differently.
+  // failed to say so of. It failed only when Messages says so of what went
+  // there over iMessage, and has nothing like it that went over SMS or to a
+  // number that may be the same. One it may or may not have sent is `unsure`.
   private async became(
-    { address, chat, text }: Draft,
-    { after, at }: Claim,
+    text: string,
+    { after, at, route }: Claim,
     taken: boolean,
   ): Promise<Pick<DraftOutcome, "state" | "error">> {
+    const address = "address" in route ? route.address : null;
+    const chat = "chat" in route ? route.chat : null;
+    const to = (row: SentRow, is: typeof same) =>
+      address === null
+        ? row.identifier === row.routed
+        : row.style !== groupStyle && is(row.identifier, address);
     for (let tries = 1; ; tries += 1) {
-      const found = await this.query<{
-        error: number;
-        sent: number;
-        delivered: number;
-      }>("messages", sentSql, [
+      const rows = await this.query<SentRow>("messages", sentSql, [
         after,
         toApple(at - 2_000),
         toApple(at + attemptMs),
         text,
         chat,
-        address,
       ]).catch(() => []);
-      if (found.length) {
-        const failed = found.filter(({ error }) => error !== 0);
-        if (failed.length === found.length)
-          return {
-            error: `Messages couldn't deliver it (${failed[0]!.error}).`,
-            state: "failed",
-          };
-        if (failed.length) return { state: "unsure" };
-        if (found.every(({ delivered }) => delivered)) return { state: "sent" };
+      const there = rows.filter(
+        (row) => row.service === "iMessage" && to(row, same),
+      );
+      const near = rows.filter((row) => !there.includes(row) && to(row, alike));
+      const failed = there.filter(({ error }) => error !== 0);
+      if (failed.length)
+        return failed.length === there.length && !near.length
+          ? {
+              error: `Messages couldn't deliver it (${failed[0]!.error}).`,
+              state: "failed",
+            }
+          : { state: "unsure" };
+      if (there.length && there.every(({ delivered }) => delivered))
+        return { state: "sent" };
+      if (tries === 8) {
+        const sent = there.length
+          ? taken || there.every((row) => row.sent)
+          : taken && near.every(({ error }) => error === 0);
+        return { state: sent ? "sent" : "unsure" };
       }
-      if (tries === 8)
-        return {
-          state:
-            taken || (found.length && found.every(({ sent }) => sent))
-              ? "sent"
-              : "unsure",
-        };
       await new Promise((wait) => setTimeout(wait, 500));
     }
   }
 
   // Hands a text to Messages. What it fails with says whether it surely
   // didn't go.
-  private async hand(draft: Draft) {
-    const { address, chat, text } = draft;
-    const give = (to: { chat: string } | { address: string }) =>
-      this.ask({ ...to, text, type: "send" }, 60_000).then(
-        () => null,
-        (error: Error & { answered?: true; code?: number | null }) => ({
-          code: error.code,
-          message: error.message,
-          unsent:
-            error.answered === true &&
-            (error.code === null || unsentCodes.has(error.code!)),
-        }),
-      );
-    const failure = await give(chat ? { chat } : { address: address! });
-    // A conversation Messages no longer opens by its id still has someone.
-    return failure?.code === noSuchObject && chat && address
-      ? give({ address })
-      : failure;
+  private hand(route: Route, text: string) {
+    return this.ask({ ...route, text, type: "send" }, 60_000).then(
+      () => null,
+      (error: Error & { answered?: true; code?: number | null }) => ({
+        code: error.code,
+        message: error.message,
+        unsent:
+          error.answered === true &&
+          (error.code === null || unsentCodes.has(error.code!)),
+      }),
+    );
   }
 }
 

@@ -192,6 +192,14 @@ export type DraftOutcome = {
 export const undecided = (draft: Pick<Draft, "state"> | undefined) =>
   draft?.state === "waiting" || draft?.state === "failed";
 
+// Whether one copy of a draft says more than another: one sent was sent, else
+// the one that changed last. Never both of each other, so two servers that
+// merge their copies end with the same, and so does an app that has two.
+export const furtherDraft = (
+  a: Pick<Draft, "at" | "state">,
+  b: Pick<Draft, "at" | "state"> | undefined,
+) => !b || (b.state !== "sent" && (a.state === "sent" || a.at > b.at));
+
 // Whether a computer's runtime knows drafts: one that doesn't drops what the
 // user decides of one.
 export const knowsDrafts = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
