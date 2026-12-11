@@ -86,7 +86,7 @@ export const newbots = defineFeature<NewbotsCommands>({
       const { accessories, hue, instructions, name, runsOn, voice } = bots.find(
         ({ id }) => id === botId,
       )!;
-      const routines = host.bots.routines(botId!);
+      const routines = host.routines.of(botId!);
       const bot = await host.bots.create({
         accessories,
         copyOf: botId,
@@ -96,19 +96,22 @@ export const newbots = defineFeature<NewbotsCommands>({
           name,
           bots.map((each) => each.name),
         ),
-        routines: routines.map(({ instructions, schedule, title }) => ({
-          enabled: false,
-          instructions,
-          schedule,
-          title,
-        })),
+        routines: routines.map(
+          ({ instructions, schedule, title, triggers }) => ({
+            enabled: false,
+            instructions,
+            schedule,
+            title,
+            ...(triggers && { triggers }),
+          }),
+        ),
         runsOn,
         voice,
       });
       return {
         bot,
-        paused: host.bots
-          .routines(bot.id)
+        paused: host.routines
+          .of(bot.id)
           .flatMap(({ id }, index) => (routines[index]?.enabled ? [id] : [])),
       };
     },

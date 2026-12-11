@@ -1,5 +1,6 @@
 import type { ToolSet } from "ai";
 import { join } from "node:path";
+import type { z } from "zod";
 
 import {
   sharedId,
@@ -11,11 +12,15 @@ import {
   type GrokRecipe,
   type Routine,
   type Upload,
+  type Trigger,
 } from "@wrkrsh/multibots-runtime";
 import type { Written } from "../shared/features/drafts";
 import type { Disk } from "./disk";
 import type { Plugins } from "./plugins";
 import type { Replica } from "./replica";
+import { matched } from "./routines";
+import { triggersOf } from "../shared/routines";
+import type { Shell } from "./tools";
 
 // What a feature adds to the runtime, in a file of its own under ./features,
 // named in ./features/index.ts: the tools it gives a bot and what it tells
@@ -50,7 +55,7 @@ export type NewBot = Commands["bot.create"]["args"] &
     // of its own.
     routines?: Pick<
       Routine,
-      "enabled" | "instructions" | "schedule" | "title"
+      "enabled" | "instructions" | "schedule" | "title" | "triggers"
     >[];
     // The bot it is a copy of, whose settings the features keep in its folder
     // (`Feature.copied`) go with it.
@@ -126,8 +131,6 @@ export type FeatureHost = {
     ) => Promise<void>;
     // A new bot, whole on every server online once it settles.
     create: (bot: NewBot) => Promise<Bot>;
-    // A bot's routines.
-    routines: (botId: string) => Routine[];
   };
   cards: {
     // Shows a card of one of the feature's kinds in a bot's conversation,
@@ -155,6 +158,42 @@ export type FeatureHost = {
   // Wakes a bot this server writes with what happened, as a routine does:
   // from a command about the bot, one of its cards or its tools.
   wake: (botId: string, text: string) => Promise<void>;
+  // Whether this server writes a bot now.
+  writes: (botId: string) => boolean;
+  // Changes what is kept of a bot this server writes in the bot's turn, for
+  // what runs in the background; fails once another server writes it.
+  turn: <T>(botId: string, act: () => Promise<T>) => Promise<T>;
+  // Starts the routines that wait for something that happened, of one of the
+  // feature's kinds of trigger, with what there is of it in `items`, on the
+  // servers writing their bots. Any one server says it, outside a bot's turn.
+  // It settles once every server online has it, and else fails, to be said
+  // again: a routine takes what has one `id` once.
+  fire: (event: RoutineEvent) => Promise<void>;
+  routines: {
+    of: (botId: string) => Routine[];
+    // Every bot's, by the bot's id.
+    all: () => [botId: string, routines: Routine[]][];
+    // Keeps a bot's routines as `change` makes them, from its run or turn.
+    change: (
+      botId: string,
+      change: (routines: Routine[]) => Routine[],
+    ) => Promise<void>;
+    // Starts one now for the user to see what it does, in the bot's turn.
+    test: (botId: string, routineId: string) => Promise<void>;
+    // Keeps that one could not start, with why, in the bot's turn.
+    failed: (botId: string, routineId: string, why: string) => Promise<void>;
+    // The kinds of trigger every feature adds, by name.
+    kinds: ReadonlyMap<string, TriggerKind>;
+  };
+  // What a bot does outside a run, as a routine's check does, with no model:
+  // a command in its shell, and the tools its plugins and the other features
+  // give it.
+  shell: (
+    botId: string,
+    command: string,
+    options: Omit<Parameters<Shell["run"]>[1], "folder">,
+  ) => ReturnType<Shell["run"]>;
+  tools: (botId: string, signal: AbortSignal) => Promise<ToolSet>;
   // Whether a window open on this computer can do something, by name.
   window: (name: string) => boolean;
   // Says what the feature answers about a bot, or with none about them all,
@@ -181,6 +220,9 @@ export type Run = {
   host: FeatureHost;
   // Says what the bot is doing, under its name, until its next step.
   working: (what: string) => void;
+  // Whether it sets up what it brought over from Grok Bot, once it reads:
+  // the routines it sets then stay paused.
+  importing: () => boolean;
   // Shows a card in the bot's conversation, unless the run is over.
   card: <D>(kind: string, data: D) => Promise<Card<D>>;
   // Has the user send a message: it waits in the bot's conversation as a
@@ -204,6 +246,38 @@ export type CardKind<D = unknown> = {
     decision: { choice: string; input: unknown },
     at: { botId: string; host: FeatureHost },
   ) => Promise<{ data?: D; state?: Card["state"]; wake?: string } | void>;
+};
+
+// Something that happened, of a feature's kind of trigger (`on`): what there
+// is of it, such as the mail that came, each with fields by name, which a
+// routine may be narrowed by and the bot reads as data.
+export type RoutineEvent = {
+  on: string;
+  id: string;
+  at: number;
+  items: { [field: string]: unknown }[];
+};
+
+// A kind of thing a routine can wait for: what it is, for the bot, with the
+// fields its items have; what the bot says of one, which the routine keeps;
+// and that in words, as the user reads it under When to run ("Mail from
+// *@example.com"). `matches` says whether something that happened is what one
+// waits for, all of the kind without it. `check` tries one before the routine
+// is kept, failing with why it can't be, and answers what to tell the bot.
+export type TriggerKind<S = unknown> = {
+  about: string;
+  input: z.ZodType<S>;
+  text: (spec: S) => string;
+  matches?: (spec: S, event: RoutineEvent) => boolean;
+  check?: (
+    spec: S,
+    at: {
+      botId: string;
+      routineId: string;
+      host: FeatureHost;
+      signal: AbortSignal;
+    },
+  ) => Promise<string | void>;
 };
 
 export type Feature<C extends FeatureCommands = FeatureCommands> = {
@@ -252,6 +326,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // Takes what every feature's `run.send` sends, as one feature does
   // (./features/drafts.ts).
   drafts?: (message: Outgoing, run: Run) => Promise<unknown>;
+  // The kinds of thing it has routines wait for, by name; it says when one
+  // happens (`host.fire`).
+  triggers?: { [on: string]: TriggerKind<never> };
   // What it keeps going on a server while that runs the bots, such as a
   // connection: begun once the server has caught up with the others, and
   // ended by what it answers as the server stops.
@@ -274,10 +351,17 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
 export const defineCard = <D>(kind: CardKind<D>) =>
   kind as unknown as CardKind<never>;
 
+// A kind of trigger, with what a routine keeps of one typed.
+export const defineTrigger = <S>(kind: TriggerKind<S>) =>
+  kind as unknown as TriggerKind<never>;
+
 // A feature, with its commands typed.
 export const defineFeature = <C extends FeatureCommands = Record<never, never>>(
   feature: Feature<C>,
 ) => feature as unknown as Feature;
+
+// What takes something that happened for a bot, beside a feature's commands.
+export const fireCommand = "fire";
 
 const named = /^[a-z][a-z0-9]*$/;
 
@@ -289,7 +373,15 @@ export const featureOf = (path: string) =>
 // What the features need of the server's bots (./bots.ts).
 type Base = Omit<
   FeatureHost,
-  "askServer" | "bot" | "shared" | "cards" | "changed" | "send"
+  | "askServer"
+  | "bot"
+  | "shared"
+  | "cards"
+  | "changed"
+  | "fire"
+  | "routines"
+  | "send"
+  | "tools"
 > & {
   // Asks a server a feature's command about no bot.
   askServer: (
@@ -300,6 +392,17 @@ type Base = Omit<
   ) => Promise<unknown>;
   // Files the user gives a bot, kept in its folder.
   keep: (botId: string, uploads: Upload[]) => Promise<Attachment[]>;
+  // Says something happened to the bots whose routines wait for it, and takes
+  // it for one of them, in its turn.
+  fire: (feature: string, event: RoutineEvent) => Promise<void>;
+  take: (botId: string, event: RoutineEvent) => Promise<void>;
+  routines: Omit<FeatureHost["routines"], "kinds">;
+  // The tools a bot has from its plugins and the features but one.
+  tools: (
+    feature: string,
+    botId: string,
+    signal: AbortSignal,
+  ) => Promise<ToolSet>;
   // What failed in the background for a bot.
   failed: (botId: string, error: unknown) => void;
   dir: string;
@@ -378,6 +481,8 @@ export const featureSet = (features: Feature[], base: Base) => {
   const byName = new Map<string, Feature>();
   const kinds = new Map<string, { feature: string; kind: CardKind }>();
   const senders = new Map<string, { feature: string; send: Sender }>();
+  const triggers = new Map<string, TriggerKind>();
+  const firing = new Map<string, string>();
   for (const feature of features) {
     if (
       !named.test(feature.name) ||
@@ -398,6 +503,12 @@ export const featureSet = (features: Feature[], base: Base) => {
       if (senders.has(name))
         throw new Error(`Two features send messages by ${name}.`);
       senders.set(name, { feature: feature.name, send });
+    }
+    for (const [on, kind] of Object.entries(feature.triggers ?? {})) {
+      if (triggers.has(on))
+        throw new Error(`Two features have a trigger of the kind ${on}.`);
+      triggers.set(on, kind as unknown as TriggerKind);
+      firing.set(on, feature.name);
     }
   }
   const drafter = features.find(({ drafts }) => drafts);
@@ -421,6 +532,11 @@ export const featureSet = (features: Feature[], base: Base) => {
         cards: base.cards(feature),
         changed: (botId) => base.changed(botId ?? sharedId, feature),
         disk: base.disk,
+        fire: (event) => {
+          if (firing.get(event.on) !== feature)
+            throw new Error(`${feature} has no trigger ${event.on}.`);
+          return base.fire(feature, event);
+        },
         id: base.id,
         name: base.name,
         plugins: base.plugins,
@@ -432,7 +548,12 @@ export const featureSet = (features: Feature[], base: Base) => {
             );
           return sender.send(message, { botId, host: host(sender.feature) });
         },
+        routines: { ...base.routines, kinds: triggers },
+        shell: base.shell,
+        tools: (botId, signal) => base.tools(feature, botId, signal),
+        turn: base.turn,
         wake: base.wake,
+        writes: base.writes,
         shared: {
           ...kept(base, sharedId, feature, turns),
           folder: join(base.dir, sharedId, "files", feature),
@@ -452,8 +573,14 @@ export const featureSet = (features: Feature[], base: Base) => {
   const inTurn = (feature: string, botId: string | undefined): FeatureHost => {
     const whole = host(feature);
     if (botId === undefined) return whole;
+    // Either would wait for the turn it is in, for good.
+    const outside = (what: string) => async () => {
+      throw new Error(`${what} waits for a bot's turn: not from one.`);
+    };
     return {
       ...whole,
+      fire: outside("fire"),
+      turn: outside("turn"),
       bots: {
         ...whole.bots,
         send: async (from, to, text, files) => {
@@ -523,6 +650,13 @@ export const featureSet = (features: Feature[], base: Base) => {
       input: unknown,
       botId: string | undefined,
     ) => {
+      // Every feature with triggers takes what it fired for a bot.
+      if (
+        command === fireCommand &&
+        botId !== undefined &&
+        byName.get(name)?.triggers
+      )
+        return base.take(botId, input as RoutineEvent).then(() => null);
       const commands = byName.get(name)?.commands;
       if (!commands || !Object.hasOwn(commands, command))
         throw new Error(
@@ -541,6 +675,28 @@ export const featureSet = (features: Feature[], base: Base) => {
         } catch (error) {
           base.failed(botId, error);
         }
+    },
+    // What of something that happened starts a routine (./routines.ts).
+    waiting: (routine: Routine, event: RoutineEvent) => {
+      if (!routine.enabled) return null;
+      const kind = triggers.get(event.on);
+      const met = triggersOf(routine).filter(
+        (trigger): trigger is Extract<Trigger, { kind: "event" }> =>
+          trigger.kind === "event" &&
+          trigger.on === event.on &&
+          Boolean(
+            kind &&
+            (!kind.matches ||
+              guarded(() => kind.matches!(trigger.spec, event))),
+          ),
+      );
+      const found = met.length ? matched(met, event.items) : null;
+      return (
+        found && {
+          ...found,
+          what: `started, ${[...new Set(met.map(({ words }) => words))].join("; ")}`,
+        }
+      );
     },
     // What a feature makes of the version of its file here and a newer one
     // come over it, or null for the newer: so too when it makes the newer, or
@@ -566,6 +722,9 @@ export const featureSet = (features: Feature[], base: Base) => {
       begun: () => Omit<Run, "host" | "card" | "send">,
       card: (feature: string) => Run["card"],
       onError: (error: unknown) => void,
+      // One whose tools are left out, and what any tells the bot, as outside
+      // a run.
+      without?: string,
     ): Promise<typeof nothing> => {
       if (!tooled.length && !prompted.length && !wrapping.length)
         return nothing;
@@ -590,6 +749,7 @@ export const featureSet = (features: Feature[], base: Base) => {
       const [gave, said] = await Promise.all([
         Promise.all(
           tooled.map(async (feature) => {
+            if (feature.name === without) return { feature, tools: {} };
             try {
               return { feature, tools: await feature.tools!(of(feature)) };
             } catch (error) {
@@ -598,7 +758,7 @@ export const featureSet = (features: Feature[], base: Base) => {
           }),
         ),
         Promise.all(
-          prompted.map(async (feature) => {
+          (without === undefined ? prompted : []).map(async (feature) => {
             try {
               return await feature.prompt!(of(feature));
             } catch (error) {

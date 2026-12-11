@@ -560,6 +560,21 @@ export const notesWindow: WindowFeature = {
   runs the bots, such as a connection, and answers what ends it; `tick` looks
   at what is due every 15 seconds. Multibots Cloud sleeps between, and wakes by
   when `next` says. What changes a bot does so only on the server writing it.
+- **What routines wait for**: `triggers` declares the kinds of thing that
+  happen in what the feature brings, such as mail: what the bot says of one
+  (`input`), and that in words for the user (`text`). `set_routine` then takes
+  it beside times and a webhook, with conditions on the fields of its items
+  and a description, which every kind has without doing a thing. When one
+  happens, any one server, the one that heard of it, says so with
+  `host.fire({ on, id, at, items })`: it goes to the servers writing the bots
+  whose routines wait for it, each routine takes one `id` once, and it
+  settles once every server online has that, or fails, to be fired again. The
+  runs kept of a routine and the hour's limits are the bots' own
+  (`src/runtime/routines.ts`), as for a time. `host.routines` reads and
+  changes a bot's routines.
+- **Outside a run**, in the background, `host.writes(botId)` says whether this
+  server writes a bot, `host.turn(botId, act)` takes the bot's turn to change
+  it, and `host.shell` and `host.tools` do what its run would with no model.
 - **One bot reaches another** through `host.bots`: `send(from, to, text,
   files?)` puts a message in the other's conversation, shown and told to its
   model as from the bot (`Message.from`), and wakes it, and shows it in the
@@ -567,7 +582,7 @@ export const notesWindow: WindowFeature = {
   paths in the sender's folder. `create` makes a bot, with the
   files its folder starts with, its routines, and a first message from another
   bot, and answers the one there is for an `id` made before, such as a card's;
-  `list` is every bot as a window lists them, and `routines` a bot's. A copy of
+  `list` is every bot as a window lists them. A copy of
   a bot (`copyOf`) starts with the JSON files a feature names in `copied`.
   In a bot's turn, which a command about it and its cards' `decide` hold,
   `send` settles once the message is on its way rather than there, and to

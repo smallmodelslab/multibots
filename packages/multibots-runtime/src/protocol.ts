@@ -50,6 +50,47 @@ export type Schedule =
     }
   | { kind: "webhook" };
 
+// One of the things that start a routine: a time; a call of its webhook; or
+// something that happens, of a kind a feature declares (`on`), such as mail
+// that comes in, with what it waits for in words and, for that feature alone,
+// as it keeps it. One of the last two may be narrowed: to what meets every
+// condition of `where` on its fields, and then to what fits a description
+// (`only`), which a model checks before a run starts.
+export type Trigger =
+  | { kind: "schedule"; schedule: Exclude<Schedule, { kind: "webhook" }> }
+  | ({ kind: "webhook" } & Narrowed)
+  | ({ kind: "event"; on: string; words: string; spec: unknown } & Narrowed);
+export type Narrowed = { where?: Condition[]; only?: string };
+// A field, by its path ("body.action"), that is one of some values, or holds
+// one of them, whatever their case; or that does neither.
+export type Condition = {
+  field: string;
+  is: "is" | "isNot" | "contains" | "lacks";
+  values: string[];
+};
+
+// A run of a routine: what started it, which may be the user's test; and once
+// it ended, when, and why it failed if it did. It runs until then.
+export type RoutineRun = {
+  id: string;
+  at: number;
+  by: "schedule" | "webhook" | "event" | "test";
+  endedAt?: number;
+  error?: string;
+};
+
+// What routines are held to, so a busy trigger can't run away with the user's
+// model: how many a bot has, and the triggers of each; the runs kept of each;
+// the minutes between scheduled runs; and the runs started within an hour, of
+// one and of them all.
+export const routineLimits = {
+  hourly: { all: 300, one: 200 },
+  minutes: 5,
+  routines: 50,
+  runs: 20,
+  triggers: 8,
+};
+
 // How a bot sounds in a voice chat. On ChatGPT the voices are those of
 // Codex's voice mode (gpt-live-1-codex); its calls take nothing but the
 // voice, so the pace and the language are asked of the voice in words.
@@ -419,6 +460,9 @@ export type Routine = {
   title: string;
   instructions: string;
   schedule: Schedule;
+  // What starts it, when `schedule` alone doesn't say: that is then the first
+  // time among them, or a webhook, for a GUI that doesn't know them.
+  triggers?: Trigger[];
   enabled: boolean;
   nextRunAt: number | null;
 };
@@ -445,6 +489,9 @@ export type BotDetail = {
   // Its webhook routines' webhooks, by routine, for the user to copy: never
   // in what the bot sees.
   webhooks: Record<string, Webhook>;
+  // Its routines' newest runs, newest first, by routine; left out by a server
+  // of before them, and with none.
+  runs?: Record<string, RoutineRun[]>;
   // What is in its folder.
   files: BotFile[];
   // The shell commands it ran most recently, newest last.
