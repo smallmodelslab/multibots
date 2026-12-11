@@ -78,16 +78,16 @@ const asOwner = (secret: string, request: RequestInit) =>
   });
 const takeDown = (secret: string) => asOwner(secret, { method: "DELETE" });
 
-const letGo = (host: FeatureHost, secret: string) =>
-  host.shared.update<Leaving>(leavingFile, {}, (leaving) => ({
-    ...leaving,
-    [hookId(secret)]: { secret },
-  }));
+// The servers here, by the folder the feature keeps its files in, with a link
+// the relay has yet to let go of: they look again soon.
+const left = new Set<string>();
 
 // Turns off the links let go of, unless the relay can't be reached, which the
 // next look tries again.
 const clear = async (host: FeatureHost) => {
-  const leaving = await host.shared.read<Leaving>(leavingFile, {});
+  const { changed, shared } = host;
+  const leaving = await shared.read<Leaving>(leavingFile, {});
+  let all = true;
   for (const [id, each] of Object.entries(leaving)) {
     if ("gone" in each) continue;
     const down = await takeDown(each.secret).then(
@@ -95,11 +95,27 @@ const clear = async (host: FeatureHost) => {
       () => false,
     );
     if (down)
-      await host.shared.update<Leaving>(leavingFile, {}, (now) => ({
+      await shared.update<Leaving>(leavingFile, {}, (now) => ({
         ...now,
         [id]: { gone: true },
       }));
+    else all = false;
   }
+  if (all) left.delete(shared.folder);
+  else if (!left.has(shared.folder)) {
+    left.add(shared.folder);
+    // A server that sleeps sets when to wake by what changes.
+    changed();
+  }
+};
+
+const letGo = async (host: FeatureHost, secret: string) => {
+  await host.shared.update<Leaving>(leavingFile, {}, (leaving) => ({
+    ...leaving,
+    [hookId(secret)]: { secret },
+  }));
+  // At once, and without whoever lets it go waiting for the relay.
+  void clear(host).catch(() => {});
 };
 
 // What the bot is now, as a template.
@@ -133,8 +149,16 @@ const cardOf = async (
   update: boolean,
 ): Promise<TemplateCard> => {
   const template = await templateOf(host, botId);
-  return { leaks: leaksIn(template), template, update };
+  return { leaks: leaksIn(template), name: template.name, template, update };
 };
+
+// What a card that no longer waits still shows, so what it held, secrets among
+// it, doesn't stay in the conversation.
+const settled = ({
+  leaks: _leaks,
+  template: _template,
+  ...shown
+}: TemplateCard): TemplateCard => shown;
 
 // Changes a card, unless its message went.
 const changeCard = (
@@ -163,7 +187,7 @@ export const templates = defineFeature<TemplatesCommands>({
             await letGo(host, kept.secret);
             await keep(host, botId, {});
           }
-          return;
+          return { data: settled(card.data) };
         }
         // The secret is kept first, so whatever the relay has can be taken down.
         const secret = kept.secret ?? randomBytes(32).toString("base64url");
@@ -180,12 +204,12 @@ export const templates = defineFeature<TemplatesCommands>({
           secret,
           shared: true,
         });
-        return { data: { ...card.data, link: linkOf(secret) } };
+        return { data: { ...settled(card.data), link: linkOf(secret) } };
       },
       text: ({ choice, data, state }) => {
-        const { link, off, template, update } = data;
-        const { name, routines, skills } = template;
-        if (state === "waiting") {
+        const { link, name, off, template, update } = data;
+        if (state === "waiting" && template) {
+          const { routines, skills } = template;
           const holds = [
             "its instructions",
             ...counted(routines.length, "routine"),
@@ -247,8 +271,8 @@ export const templates = defineFeature<TemplatesCommands>({
       );
       // One at a time waits.
       if (kept.waiting)
-        await changeCard(host, botId!, kept.waiting, ({ state }) =>
-          state === "waiting" ? { state: "done" } : {},
+        await changeCard(host, botId!, kept.waiting, ({ data, state }) =>
+          state === "waiting" ? { data: settled(data), state: "done" } : {},
         );
       await keep(host, botId!, { ...kept, waiting: id });
       return null;
@@ -294,6 +318,7 @@ export const templates = defineFeature<TemplatesCommands>({
     return both;
   },
   name: "templates",
+  next: ({ shared }, now) => (left.has(shared.folder) ? now + 15_000 : null),
   onDelete: async ({ botId, host }) => {
     const { secret } = await keptOf(host, botId);
     if (secret) await letGo(host, secret);

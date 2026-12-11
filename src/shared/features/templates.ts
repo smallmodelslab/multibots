@@ -75,8 +75,10 @@ export type Leak = { what: string; where: string; excerpt: string };
 
 // What a card that asks whether to share a bot holds.
 export type TemplateCard = {
-  template: Template;
-  leaks: Leak[];
+  name: string;
+  // Until it is answered.
+  template?: Template;
+  leaks?: Leak[];
   // Whether there is a link, whose copy this one replaces.
   update: boolean;
   // Where it is shared, once it is, and whether it still is.

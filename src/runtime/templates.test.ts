@@ -142,12 +142,12 @@ test("a bot is shared as a copy, updated, and its link turned off", async () => 
     const { card } = (await cards()).at(-1)!;
     assert.equal(card.state, "waiting");
     assert.deepEqual(
-      card.data.template.routines.map(({ title }) => title),
+      card.data.template!.routines.map(({ title }) => title),
       ["Morning news"],
     );
-    assert.deepEqual(card.data.template.skills, [skill]);
+    assert.deepEqual(card.data.template!.skills, [skill]);
     assert.deepEqual(
-      card.data.leaks.map(({ what, where }) => [what, where]),
+      card.data.leaks!.map(({ what, where }) => [what, where]),
       [["An API key", "its instructions"]],
     );
     assert.equal(kept.size, 0);
@@ -160,7 +160,9 @@ test("a bot is shared as a copy, updated, and its link turned off", async () => 
     });
     const checked = await decide("check");
     assert.deepEqual([checked.state, checked.data.leaks], ["waiting", []]);
-    const { link } = (await decide("publish")).data;
+    // Once shared, what it held is not kept in the conversation too.
+    const { link, template } = (await decide("publish")).data;
+    assert.equal(template, undefined);
     assert.deepEqual(await mine("shared", null, botId), { link });
     const id = link!.split("/").at(-1)!;
     const read = (await theirs("read", { id }))!;
@@ -188,7 +190,8 @@ test("a bot is shared as a copy, updated, and its link turned off", async () => 
       type: "bot.get",
     }))!;
     assert.deepEqual(
-      (messages.at(-1)!.cards as Card<TemplateCard>[])[0]!.data.template.skills,
+      (messages.at(-1)!.cards as Card<TemplateCard>[])[0]!.data.template!
+        .skills,
       [skill],
     );
 

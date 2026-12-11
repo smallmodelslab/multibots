@@ -16,8 +16,10 @@ const templates = featureClient<TemplatesCommands>("templates");
 // shows first, and once it is, its link, updating what it holds and ending it.
 export default function ShareSection({ bot }: { bot: Bot }) {
   const hosts = useAppState()?.hosts ?? [];
-  const hold = cardHold("templates", bot, hosts);
   const shared = templates.use("shared", null, bot.id);
+  const hold =
+    cardHold("templates", bot, hosts) ??
+    (shared === undefined ? "Checking if it's shared" : null);
   const [asking, setAsking] = useState(false);
   const ask = async (name: "build" | "remove") => {
     setAsking(true);
@@ -28,6 +30,12 @@ export default function ShareSection({ bot }: { bot: Bot }) {
     } finally {
       setAsking(false);
     }
+  };
+  const build = () => {
+    // At its end, the conversation follows to the card.
+    const conversation = document.querySelector(".conversation-scroll");
+    conversation?.scrollTo({ top: conversation.scrollHeight });
+    void ask("build");
   };
   const stop = async () => {
     if (
@@ -45,9 +53,9 @@ export default function ShareSection({ bot }: { bot: Bot }) {
       <div className="-ml-2.5 flex gap-1">
         <Hint label={hold}>
           <Button
-            disabled={asking || hold !== null || shared === undefined}
+            disabled={asking || hold !== null}
             focusableWhenDisabled
-            onClick={() => void ask("build")}
+            onClick={build}
             size="sm"
             variant="ghost"
           >

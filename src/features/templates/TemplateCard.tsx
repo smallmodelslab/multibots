@@ -12,18 +12,16 @@ export default function TemplateCard({
   deciding,
   hold,
 }: CardProps<Shown>) {
-  const { leaks, link, off, template, update } = data;
-  if (state !== "waiting")
+  const { leaks = [], link, name, off, template, update } = data;
+  if (state !== "waiting" || !template)
     return link && !off ? (
-      <CardFrame
-        head={update ? "Shared copy updated" : `${template.name} is shared`}
-      >
+      <CardFrame head={update ? "Shared copy updated" : `${name} is shared`}>
         <LinkRow link={link} />
       </CardFrame>
     ) : (
       <CardFrame muted>
         {off
-          ? `A copy of ${template.name} was shared. Its link no longer works.`
+          ? `A copy of ${name} was shared. Its link no longer works.`
           : choice
             ? `Not ${update ? "updated" : "shared"}`
             : "A newer card asks this."}
@@ -62,9 +60,7 @@ export default function TemplateCard({
         </>
       }
       head={
-        update
-          ? `Update the shared copy of ${template.name}`
-          : `Share a copy of ${template.name}`
+        update ? `Update the shared copy of ${name}` : `Share a copy of ${name}`
       }
     >
       <Contents template={template} />

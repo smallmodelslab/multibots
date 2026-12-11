@@ -44,11 +44,11 @@ const kinds: { what: string; find: RegExp; show: (text: string) => string }[] =
     {
       // "password: hunter2", "the API key is abc123", "Authorization: Bearer …".
       // What names one without saying it, as "your password", is none.
-      find: /\b(?:password|passwd|passcode|passphrase|pwd|secret|token|api[ _-]?key|access[ _-]?key|bearer)\b(?:\s+(?:is|are)\s+|\s*[:=]\s*(?:bearer\s+)?|\s+(?=\S*\d)(?=\S{16}))["'`]?(?!(?:in|on|at|the|your|my|a|an|not|from|with|kept|stored|saved|required|needed)\b)[^\s"'`,;]{4,}/gi,
-      show: (text) => {
-        const at = text.search(/\S+$/);
-        return `${text.slice(0, at)}•••`;
-      },
+      // As an environment or JSON has them too, quoted or in bold.
+      find: /(?<![A-Za-z0-9])(?:password|passwd|passcode|passphrase|pwd|secret|token|api[ _-]?key|access[ _-]?key|bearer)\b(?:\s+(?:is|are)\s+|["'`*_]*\s*[:=]["'`*_]*\s*(?:bearer\s+)?|\s+(?=\S*\d)(?=\S{16}))["'`*_]*(?!(?:in|on|at|the|your|my|a|an|not|from|with|kept|stored|saved|required|needed)\b)[^\s"'`,;*]{4,}/gi,
+      // All but the value, which is one word.
+      show: (text) =>
+        `${/^.*\s["'`*_]*|^.*?[:=]["'`*_]*/s.exec(text)?.[0] ?? ""}•••`,
       what: "A password or key",
     },
     {

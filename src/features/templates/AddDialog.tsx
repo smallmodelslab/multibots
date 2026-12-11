@@ -7,7 +7,13 @@ import type {
   Template,
   TemplatesCommands,
 } from "../../shared/features/templates";
-import { featureClient, messageOf, useAppState } from "../data";
+import {
+  botsKey,
+  featureClient,
+  messageOf,
+  refresh,
+  useAppState,
+} from "../data";
 import { Hint } from "../shell/Hint";
 import { WizardTop } from "../shell/WizardTop";
 import { Button } from "../ui/button";
@@ -51,7 +57,12 @@ const Add = ({
     // Asked again after failing, it makes no second bot.
     templates
       .call("add", { id: botId, template: shown })
-      .then((bot) => onMultibot(bot.id), fail)
+      .then(async (bot) => {
+        // Opened once the list has it, as no other is meanwhile.
+        await refresh(botsKey);
+        onMultibot(bot.id);
+      })
+      .catch(fail)
       .finally(() => {
         if (still.current) setAdding(false);
       });

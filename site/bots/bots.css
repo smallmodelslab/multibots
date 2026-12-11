@@ -10,6 +10,15 @@ header {
   font-weight: 600;
   letter-spacing: -0.01em;
   text-decoration: none;
+  transition: color 150ms;
+}
+
+.brand:hover {
+  color: color-mix(in srgb, var(--ink) 78%, var(--paper));
+}
+
+.brand:active {
+  color: var(--muted);
 }
 
 main {
@@ -82,10 +91,15 @@ a {
   color: var(--paper);
   font-weight: 550;
   text-decoration: none;
+  transition: background 150ms;
 }
 
 .add:hover {
   background: color-mix(in srgb, var(--ink) 85%, var(--paper));
+}
+
+.add:active {
+  background: color-mix(in srgb, var(--ink) 72%, var(--paper));
 }
 
 /* What the bot is told, as it was written. */
@@ -107,4 +121,13 @@ summary {
   margin-top: 0.4rem;
   color: var(--muted);
   cursor: pointer;
+  transition: color 150ms;
+}
+
+summary:hover {
+  color: var(--ink);
+}
+
+summary:active {
+  color: color-mix(in srgb, var(--ink) 78%, var(--paper));
 }
