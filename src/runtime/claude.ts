@@ -20,9 +20,6 @@ import { streamed } from "./streamed";
 const modelId = "claude-opus-5-5";
 const name = "Claude";
 
-const refused =
-  "Anthropic turned down your API key. Give Multibots Cloud another in Settings.";
-
 // Whether Anthropic takes a key for the bots' model, and why not.
 export const checkKey = async (key: string, baseUrl: string) => {
   const answer = await fetch(`${baseUrl}/models/${modelId}`, {
@@ -140,7 +137,7 @@ const portable = (messages: ModelMessage[]) =>
     () => true,
   );
 
-const middleware: LanguageModelMiddleware = {
+const middleware = (refused: string): LanguageModelMiddleware => ({
   transformParams: async ({ params }) => ({
     ...params,
     // A prompt's messages are the AI SDK's own, put one way.
@@ -165,19 +162,28 @@ const middleware: LanguageModelMiddleware = {
       throw error;
     }
   },
-};
+});
 
+// `whose` key it is, as the bot is told, and what is said when Anthropic
+// turns it down.
 export const claudeModel = (
   key: string,
   baseUrl: string,
   timeZone: string,
+  {
+    refused = "Anthropic turned down your API key. Give Multibots Cloud another in Settings.",
+    whose = "the user's",
+  } = {},
 ): CallableModel => {
   const anthropic = createAnthropic({ apiKey: key, baseURL: baseUrl });
   return {
-    about: "Claude Opus 5.5, on the user's Anthropic API key",
+    about: `Claude Opus 5.5, on ${whose} Anthropic API key`,
     contextWindow: 1_000_000,
     keep: portable,
-    model: wrapLanguageModel({ middleware, model: anthropic(modelId) }),
+    model: wrapLanguageModel({
+      middleware: middleware(refused),
+      model: anthropic(modelId),
+    }),
     providerOptions: {
       anthropic: {
         cacheControl: { type: "ephemeral" },

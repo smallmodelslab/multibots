@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { basename, dirname } from "node:path";
 
 import {
   featuresName,
@@ -20,13 +21,6 @@ import {
 import { answerer, router } from "../../src/runtime/route";
 import { openWith, sealWith } from "../../src/runtime/sealed";
 import {
-  changeWebhook,
-  hookId,
-  makeWebhook,
-  viewWebhook,
-  type SavedWebhook,
-} from "../../src/runtime/webhook";
-import {
   beat,
   goneStatus,
   urlOf,
@@ -37,6 +31,7 @@ import {
 } from "../../src/shared/peer";
 import { storedDisk } from "./disk";
 import type { Env } from "./env";
+import { home, hookListener, hosted, largest } from "./hosted";
 import { json, messageOf, signed } from "./http";
 import worker from "./index";
 import { endSandbox, sandboxShell } from "./shell";
@@ -66,10 +61,6 @@ const canDo = [
   looksName,
   ...features.map((feature) => feature.name),
 ];
-const home = "/home/user/bots";
-// An object has 128 MB of memory, and a file crosses it several times over,
-// in base64.
-const largest = 10 * 1024 * 1024;
 // How long a computer may say nothing, its beats every 25 seconds included.
 const quietMs = 75_000;
 
@@ -184,44 +175,11 @@ export class Cloud extends DurableObject<Env> {
       servers: () => peers.servers().map(({ id }) => id),
     });
     const bots: Bots = new Bots({
-      analytics: {
-        capture: () => {},
-        captureError: () => {},
-      },
+      ...hosted,
       ask: (command) => route(command),
-      browser: {
-        send: () => Promise.reject(new Error("There is no Chrome here.")),
-        state: () => ({ connected: false, setUp: false }),
-      },
-      chatgpt: {
-        state: () => ({ email: null, pending: null, signedIn: false }),
-        voiceCall: () =>
-          Promise.reject(new Error("Voice chats run on your computers.")),
-      },
-      computer: {
-        edits: () => false,
-        others: () => [],
-        reads: () => false,
-        regions: () => false,
-        repls: () => {
-          throw new Error("There is no screen here.");
-        },
-        screen: () => null,
-      },
-      dir: home,
       disk,
       hostId: place.id,
       hostName: name,
-      imessage: {
-        conversations: () =>
-          Promise.reject(new Error("There is no Messages here.")),
-        reads: () => false,
-        recipient: () =>
-          Promise.reject(new Error("There is no Messages here.")),
-        state: () => "none",
-        texts: () => Promise.reject(new Error("There is no Messages here.")),
-      },
-      largest,
       models: () => [
         {
           model: () =>
@@ -229,13 +187,6 @@ export class Cloud extends DurableObject<Env> {
           name: "Claude",
         },
       ],
-      multiwork: {
-        answer: () => Promise.reject(new Error("There is no Multiwork here.")),
-        answers: () => false,
-        forBot: async () => ({ about: "", tools: {} }),
-        showDrafts: () =>
-          Promise.reject(new Error("There is no Multiwork here.")),
-      },
       onChange: (botId, extra) => {
         this.tell({ botId, ...extra });
         this.later();
@@ -244,14 +195,6 @@ export class Cloud extends DurableObject<Env> {
       onRunning: () => {
         this.tell({ host: self() });
         this.later();
-      },
-      own: { voice: () => [] },
-      plugins: {
-        apps: async () => null,
-        forBots: async () => ({ about: "", tools: {} }),
-        ready: () => false,
-        run: () => Promise.reject(new Error("There are no plugins here.")),
-        upload: () => Promise.reject(new Error("There are no plugins here.")),
       },
       reach: `Your shell runs in a Linux machine in the cloud that is yours alone and sleeps while you don't use it, where you may install what you need. A file over ${largest / (1024 * 1024)} MB stays there, out of your library. From here you can't reach the user's computers, their screens or their browser: a run on one of them can.`,
       // This very Worker, which it can't reach by its address.
@@ -264,10 +207,7 @@ export class Cloud extends DurableObject<Env> {
           this.env,
         );
       },
-      renderBoard: () =>
-        Promise.reject(new Error("There's no image of the board here.")),
       replica,
-      awaited: () => null,
       servers: () => [
         {
           can: canDo,
@@ -288,18 +228,11 @@ export class Cloud extends DurableObject<Env> {
           running: server.running,
         })),
       ],
-      shell: sandboxShell(this.ctx, this.env, disk, largest),
-      system: "Linux",
+      shell: sandboxShell(this.ctx, this.env, disk, largest, (folder) =>
+        replica.has(basename(dirname(folder)), "bot.json"),
+      ),
       timeZone: () => setup.timeZone,
-      timers: false,
-      webhooks: {
-        change: changeWebhook,
-        delete: (_routineId, { listen }) =>
-          this.ctx.waitUntil(this.env.HOOKS.getByName(hookId(listen)).forget()),
-        listen: (webhooks) => this.listen(place.id, webhooks),
-        make: makeWebhook,
-        view: viewWebhook,
-      },
+      webhooks: this.hooks.webhooks,
     });
     const route = router({
       bots: () => bots,
@@ -642,38 +575,12 @@ export class Cloud extends DurableObject<Env> {
     this.webSocketClose(socket);
   }
 
-  // Listens to these webhooks here, as the computers do over the relay: each
-  // is told to call this cloud.
-  private listen(id: string, webhooks: Map<string, SavedWebhook>) {
-    this.webhooks = webhooks;
-    for (const [routineId, saved] of webhooks) {
-      const as = JSON.stringify([saved.listen, saved.sender, saved.secret]);
-      if (this.listening.get(routineId) === as) continue;
-      this.listening.set(routineId, as);
-      this.ctx.waitUntil(
-        this.env.HOOKS.getByName(hookId(saved.listen))
-          .listenFor(
-            { id, listen: saved.listen, routineId },
-            { secret: saved.secret, sender: saved.sender },
-          )
-          .then(
-            () => this.server?.bots.registered(routineId, saved),
-            (error: unknown) => {
-              this.listening.delete(routineId);
-              this.listenAgainAt ??= Date.now() + 60_000;
-              this.later();
-              console.error("A webhook wasn't registered.", messageOf(error));
-            },
-          ),
-      );
-    }
-    for (const routineId of [...this.listening.keys()])
-      if (!webhooks.has(routineId)) this.listening.delete(routineId);
-  }
-  private readonly listening = new Map<string, string>();
-  private webhooks = new Map<string, SavedWebhook>();
-  // When those that couldn't be registered are tried again.
-  private listenAgainAt: number | null = null;
+  private readonly hooks = hookListener(this.ctx, this.env, {
+    later: () => this.later(),
+    of: () => ({ id: this.server!.place.id }),
+    registered: (routineId, saved) =>
+      this.server?.bots.registered(routineId, saved),
+  });
 
   // A request to a webhook this cloud listens to, settling once it is kept;
   // false once the cloud was turned off.
@@ -706,10 +613,7 @@ export class Cloud extends DurableObject<Env> {
     if (!server) return;
     this.sweep();
     server.bots.tick();
-    if (this.listenAgainAt !== null && this.listenAgainAt <= Date.now()) {
-      this.listenAgainAt = null;
-      this.listen(server.place.id, this.webhooks);
-    }
+    this.hooks.tick();
     await this.schedule();
   }
 
@@ -738,7 +642,7 @@ export class Cloud extends DurableObject<Env> {
     const next = Math.min(
       due ?? Infinity,
       pending ? now + 15_000 : Infinity,
-      this.listenAgainAt ?? Infinity,
+      this.hooks.next() ?? Infinity,
     );
     const set = await storage.getAlarm();
     if (next === Infinity) {

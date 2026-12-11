@@ -138,6 +138,11 @@ export const ask = async <A extends Answer = Response>(
   return answer;
 };
 
+// The largest file a server in a Durable Object at the relay takes, and all a
+// message to one brings (relay/src/hosted.ts): an object has 128 MB of memory,
+// and a file crosses it several times over, in base64.
+export const hostedLargest = 10 * 1024 * 1024;
+
 // What a computer says of itself, with the largest file it takes when that is
 // not every computer's, and the address of the user's Multibots Cloud, which
 // their other computers then reach too.

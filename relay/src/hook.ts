@@ -8,9 +8,14 @@ import type { Env } from "./env";
 // Who calls a webhook, and their secret, null until the user gives it.
 type Registered = { sender: Sender; secret: string | null };
 
-// A cloud that writes the bot a webhook wakes (./cloud.ts): its id, the
-// routine, and the secret it listens with.
-type Listener = { id: string; routineId: string; listen: string };
+// A cloud that writes the bot a webhook wakes (./cloud.ts), or a team bot
+// (./team.ts): its id, the routine, and the secret it listens with.
+export type Listener = {
+  id: string;
+  team?: true;
+  routineId: string;
+  listen: string;
+};
 
 const heldLimit = 100;
 const heldBytes = 1024 * 1024;

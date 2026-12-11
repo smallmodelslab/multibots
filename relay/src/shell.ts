@@ -4,8 +4,9 @@ import type { Disk } from "../../src/runtime/disk";
 import { clipped, type Shell } from "../../src/runtime/tools";
 import type { Env } from "./env";
 
-// A cloud's shell: a Linux machine at E2B that is this cloud's alone, made
-// when its first command runs, paused once nothing has for a while, and kept
+// A cloud's shell: a Linux machine at E2B that is this cloud's alone, or in a
+// team bot (./team.ts) each chat's, so nothing of one is in reach of another,
+// made when its first command runs, paused once nothing has for a while, and kept
 // then as it was. The bots' folders are in the cloud's own storage
 // (./disk.ts), so before a command the bot's is brought up to date there, and
 // after it what the command changed comes back. Packages a command installs
@@ -37,22 +38,50 @@ const batches = <T>(files: T[], sizeOf: (file: T) => number) => {
 // storage, and what the machine said of it.
 type Agreed = { path: string; size: number; at: number; seen: string };
 
-export const endSandbox = async (ctx: DurableObjectState, env: Env) => {
-  const id = await ctx.storage.get<string>("sandbox");
+// Where the id of a machine is kept: of the one for every folder, or of a
+// folder's own.
+export const sandboxes = "sandbox";
+const ownKey = (folder: string) => `${sandboxes} ${folder}`;
+
+export const endSandbox = async (
+  ctx: DurableObjectState,
+  env: Env,
+  folder?: string,
+) => {
+  const key = folder === undefined ? sandboxes : ownKey(folder);
+  const id = await ctx.storage.get<string>(key);
   if (id) await Sandbox.kill(id, { apiKey: env.E2B_API_KEY });
+  await ctx.storage.delete(key);
+  if (folder !== undefined)
+    ctx.storage.sql.exec("DELETE FROM agreed WHERE folder = ?", folder);
 };
+
+// The folders with a machine of their own.
+export const ownSandboxes = async (ctx: DurableObjectState) =>
+  [...(await ctx.storage.list({ prefix: ownKey("") })).keys()].map((key) =>
+    key.slice(ownKey("").length),
+  );
 
 export const sandboxShell = (
   ctx: DurableObjectState,
   env: Env,
   disk: Disk,
   largest: number,
+  // Whether a folder's bot is still there. A command may outlast it: nothing
+  // it changed is brought back then, and no machine is kept for it.
+  kept: (folder: string) => boolean,
+  // Whether each folder has a machine of its own.
+  apart = false,
 ): Shell => {
   const { sql } = ctx.storage;
   sql.exec(
     "CREATE TABLE IF NOT EXISTS agreed (folder TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL, seen TEXT NOT NULL, PRIMARY KEY (folder, path)) WITHOUT ROWID",
   );
-  const agree = (folder: string, { at, path, seen, size }: Agreed) =>
+  const stay = (folder: string) => {
+    if (!kept(folder)) throw new Error("That bot was deleted.");
+  };
+  const agree = (folder: string, { at, path, seen, size }: Agreed) => {
+    stay(folder);
     sql.exec(
       "INSERT OR REPLACE INTO agreed (folder, path, size, at, seen) VALUES (?, ?, ?, ?, ?)",
       folder,
@@ -61,6 +90,7 @@ export const sandboxShell = (
       at,
       seen,
     );
+  };
   const forget = (folder: string, path: string) =>
     sql.exec("DELETE FROM agreed WHERE folder = ? AND path = ?", folder, path);
   const agreed = (folder: string) =>
@@ -74,35 +104,40 @@ export const sandboxShell = (
         .map((file) => [file.path, file]),
     );
 
-  // The machine, awake, and for at least this long after: one command finds
-  // or makes it at a time, so they share one.
-  let waking: Promise<unknown> = Promise.resolve();
-  const machine = (timeoutMs: number) => {
-    const awake = waking.then(
-      () => wake(timeoutMs),
-      () => wake(timeoutMs),
-    );
-    waking = awake;
+  // A folder's machine, awake, and for at least this long after: one command
+  // finds or makes one at a time, so those that share it share one.
+  const waking = new Map<string, Promise<unknown>>();
+  const machine = (folder: string, timeoutMs: number) => {
+    const key = apart ? ownKey(folder) : sandboxes;
+    const turn = () => wake(folder, key, timeoutMs);
+    const awake = (waking.get(key) ?? Promise.resolve()).then(turn, turn);
+    waking.set(key, awake);
     return awake;
   };
-  const wake = async (timeoutMs: number) => {
+  const wake = async (folder: string, key: string, timeoutMs: number) => {
     const apiKey = env.E2B_API_KEY;
     if (!apiKey) throw new Error("Multibots Cloud has no shell yet.");
-    const id = await ctx.storage.get<string>("sandbox");
+    const id = await ctx.storage.get<string>(key);
     if (id)
       try {
         return await Sandbox.connect(id, { apiKey, timeoutMs });
       } catch (error) {
         if ((error as Error).name !== "SandboxNotFoundError") throw error;
         // Gone, with what was installed there.
-        sql.exec("DELETE FROM agreed");
       }
+    stay(folder);
+    if (apart) sql.exec("DELETE FROM agreed WHERE folder = ?", folder);
+    else sql.exec("DELETE FROM agreed");
     const made = await Sandbox.create({
       apiKey,
       lifecycle: { onTimeout: "pause" },
       timeoutMs,
     });
-    await ctx.storage.put("sandbox", made.sandboxId);
+    if (apart && !kept(folder)) {
+      await made.kill();
+      stay(folder);
+    }
+    await ctx.storage.put(key, made.sandboxId);
     return made;
   };
 
@@ -198,6 +233,7 @@ export const sandboxShell = (
     // gone.
     for (const path of before.keys())
       if (!now.has(path)) {
+        stay(folder);
         await disk.rm(`${folder}/${path}`, { force: true });
         forget(folder, path);
       }
@@ -226,6 +262,7 @@ export const sandboxShell = (
       let from = 0;
       for (const [path, { seen, size }] of batch) {
         const file = `${folder}/${path}`;
+        stay(folder);
         await disk.writeFile(file, all.subarray(from, (from += size)));
         const { mtimeMs } = await disk.lstat(file);
         agree(folder, { at: mtimeMs, path, seen, size });
@@ -245,7 +282,7 @@ export const sandboxShell = (
   return {
     name: "bash",
     run: async (command, { folder, signal, timeoutSeconds }) => {
-      const box = await machine(timeoutSeconds * 1000 + idleMs);
+      const box = await machine(folder, timeoutSeconds * 1000 + idleMs);
       await cross(folder, () => push(box, folder));
       signal?.throwIfAborted();
       const output = clipped();
