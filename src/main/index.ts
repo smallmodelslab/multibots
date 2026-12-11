@@ -46,6 +46,7 @@ import {
 } from "../shared/bridge";
 import type { AppCommands, AppHost } from "./feature";
 import { features } from "./features/index";
+import { allowFrames, savePdf, serveFrames } from "./frames";
 import { linkIn, links, takeLinks } from "./links";
 import appIconPath from "../../build/icon.png?asset";
 
@@ -399,7 +400,7 @@ const createWindow = () => {
   // The window only ever shows Multibots; a link opens in the browser.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    if (/^(https?:\/\/|mailto:)/.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   void load(window);
@@ -520,6 +521,15 @@ const start = () => {
         settingUpChrome = null;
       })),
   );
+  serveFrames(async (command) => (await connected()).call("call", command));
+  act("save-pdf", (url: string, title: string) =>
+    savePdf(
+      BrowserWindow.getFocusedWindow(),
+      url,
+      title,
+      app.getPath("downloads"),
+    ),
+  );
   act("open-folder", async (botId: string) =>
     openPath((await (await connected()).call("localPath", botId, null))!),
   );
@@ -585,6 +595,7 @@ else {
     void app.whenReady().then(show);
     openLink(linkIn(argv));
   });
+  allowFrames();
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });

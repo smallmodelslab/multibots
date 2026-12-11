@@ -72,9 +72,18 @@ export const runtimeMethods = [
   "windowCan",
 ] as const satisfies (keyof RuntimeMethods)[];
 
+// Where what a bot made is shown, in a frame of its own (src/main/frames.ts).
+export const frameScheme = "multibots-frame";
+
 export type Bridge = Remote<RuntimeMethods> & {
   // Node's name for the window's system, such as "darwin".
   platform: string;
+  // Where the frames of what a bot's features show are
+  // (`<frames><feature>/<bot>/<path>`).
+  frames: string;
+  // Asks where to keep what a frame shows, by its address, as a PDF, and
+  // keeps it there.
+  savePdf: (url: string, title: string) => Promise<void>;
   state: () => Promise<AppState>;
   call: <K extends CommandName>(
     command: { type: K } & Commands[K]["args"],

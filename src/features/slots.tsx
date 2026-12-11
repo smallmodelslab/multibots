@@ -18,6 +18,7 @@ import {
 import { serializeError } from "@wrkrsh/client-log";
 import type { AppState } from "../shared/bridge";
 import { readLink } from "../shared/links";
+import type { Beside } from "./beside";
 import { botKey, bridge, call, messageOf, refresh, useAppState } from "./data";
 import type {
   AlwaysProps,
@@ -198,18 +199,20 @@ export const MessageCards = ({
 export const useOffered = (bot: Bot) =>
   mentioned.flatMap((mentions) => mentions(bot));
 
-// The features' sections under a tab of a bot's details.
+// The features' sections under a tab of a bot's details, or over it.
 export const DetailsSections = ({
+  first = false,
   tab,
   ...bot
 }: {
+  first?: boolean;
   bot: Bot;
   detail: BotDetail;
   host: Host;
   tab: DetailsTab;
 }) =>
-  sections.map(({ Section, key, tab: under }) =>
-    under === tab ? (
+  sections.map(({ Section, first: over = false, key, tab: under }) =>
+    under === tab && over === first ? (
       <Part key={key}>
         <Section {...bot} />
       </Part>
@@ -247,6 +250,24 @@ export const BotMenuItems = (props: BotMenuProps) =>
   withMenu.map(({ name, menu: Items }) => (
     <Part key={name}>{Items ? <Items {...props} /> : null}</Part>
   ));
+
+// A feature's panel beside a bot's conversation.
+export const BesidePanel = ({
+  beside,
+  bot,
+  onClose,
+}: {
+  beside: Beside;
+  bot: Bot;
+  onClose: () => void;
+}) => {
+  const Panel = features.find(({ name }) => name === beside.feature)?.beside;
+  return Panel ? (
+    <Part key={`${bot.id}:${beside.feature}:${beside.input}`}>
+      <Panel bot={bot} input={beside.input} onClose={onClose} />
+    </Part>
+  ) : null;
+};
 
 // A feature's page, as the window names it, and the feature and place a name
 // says.

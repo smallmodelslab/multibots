@@ -186,6 +186,21 @@
   --glow-color: var(--focus);
 }
 
+/* What goes with the message, such as a comment, says itself in one line. */
+.bot-conversation .attachment-chip {
+  max-width: 100%;
+}
+
+.bot-conversation .attachment-chip > :is(button, .attachment-name) {
+  flex-shrink: 0;
+}
+
+.bot-conversation .attachment-size {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Separate bubbles share a tighter seam on their sender's side. */
 .message-group[data-joins-before] {
   margin-top: -6px;
@@ -506,8 +521,8 @@
 
 /* A card in a bot's conversation, such as a text it wrote for the user to
    send: what it is about, over what it says, and its answers until they
-   give one. */
-.card {
+   give one. Named with the bubble it is, whose own width is set elsewhere. */
+.agent-bubble.card {
   min-width: 220px;
 }
 

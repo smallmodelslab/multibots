@@ -6,12 +6,18 @@ import { Details } from "@/features/bots/Details";
 import { markRead } from "@/features/bots/seen";
 import { type Pane, Sidebar } from "@/features/bots/Sidebar";
 import { followVoiceChat } from "@/features/bots/voiceChat";
+import { showBeside, useBeside } from "@/features/beside";
 import { bridge, useAppState, useBots, useRuntime } from "@/features/data";
 import { followChannel } from "@/features/flags";
 import { onOpenBot } from "@/features/open";
 import { Plugins } from "@/features/plugins/Plugins";
 import { Settings } from "@/features/settings/Settings";
-import { AlwaysParts, featurePane, openLink } from "@/features/slots";
+import {
+  AlwaysParts,
+  BesidePanel,
+  featurePane,
+  openLink,
+} from "@/features/slots";
 import {
   SidebarResizer,
   useSidebarLayout,
@@ -96,6 +102,15 @@ export const App = () => {
     bots?.[0] ??
     null;
   const host = state?.hosts.find((each) => each.id === bot?.server);
+  const beside = useBeside(bot?.id);
+  // What was beside the conversation stays while its column closes.
+  const [closing, setClosing] = useState<{
+    beside: typeof beside;
+    botId: string | undefined;
+  }>({ beside: null, botId: undefined });
+  if (beside && (closing.beside !== beside || closing.botId !== bot?.id))
+    setClosing({ beside, botId: bot?.id });
+
   useEffect(() => {
     if (!link || !bots) return;
     setLink(null);
@@ -130,9 +145,13 @@ export const App = () => {
   // the connection comes and goes.
   if (!state || !self) return <RuntimeScreen status={runtime} />;
   const mac = window.multibots.platform === "darwin";
+  const shownBeside = Boolean(conversation && beside);
   const shownDetails = Boolean(
-    details && (conversation ? bot && host : onFeature?.details),
+    details && (conversation ? !beside && bot && host : onFeature?.details),
   );
+  const panel =
+    beside ??
+    (!shownDetails && closing.botId === bot?.id ? closing.beside : null);
   return (
     <div
       className={[
@@ -140,9 +159,15 @@ export const App = () => {
         mac && "is-mac",
         layout.resizing && "is-sidebar-resizing",
         shownDetails && "has-details",
+        shownBeside && "has-beside",
       ]
         .filter(Boolean)
         .join(" ")}
+      onTransitionEnd={({ currentTarget, target }) => {
+        // Its columns', which the column beside the conversation is.
+        if (target === currentTarget && !beside && closing.beside)
+          setClosing({ beside: null, botId: undefined });
+      }}
       style={{ "--sidebar-width": `${layout.width}px` } as CSSProperties}
     >
       <div className="sidebar-slot">
@@ -172,14 +197,23 @@ export const App = () => {
             bot={bot}
             host={host}
             key={bot.id}
-            onOpenDetails={() => setDetails(true)}
+            onOpenDetails={() => {
+              showBeside(bot.id, null);
+              setDetails(true);
+            }}
             onSettings={() => setPane("settings")}
           />
         ) : null}
       </main>
-      <div className="details-slot" inert={!shownDetails}>
+      <div className="details-slot" inert={!shownDetails && !shownBeside}>
         {onFeature?.details ??
-          (bot && host ? (
+          (panel && bot ? (
+            <BesidePanel
+              beside={panel}
+              bot={bot}
+              onClose={() => showBeside(bot.id, null)}
+            />
+          ) : bot && host ? (
             <Details
               bot={bot}
               host={host}

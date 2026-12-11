@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { bytes, cn } from "@/lib/utils";
 import {
+  commentsText,
   type Attachment,
   type Bot,
   type BotDetail,
@@ -52,6 +53,7 @@ import { BotAvatar } from "./BotAvatar";
 import { MessageCards, useOffered, WorkingOn } from "../slots";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
+import { changeComments, useComments } from "./comments";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
 import {
   keepReplying,
@@ -112,6 +114,11 @@ export const Sent = ({ at }: { at: number }) => (
 // Who wrote a message, by its role.
 type AuthorOf = (role: Message["role"]) => string;
 
+// The user's own words in a message: none in one sent with comments alone,
+// whose text says them.
+const wordsOf = ({ comments, text }: Message) =>
+  comments && text === commentsText(comments) ? "" : text;
+
 const Bubble = ({
   authorOf,
   bot,
@@ -142,7 +149,13 @@ const Bubble = ({
         />
       ) : null}
       {files}
-      <Mentioned mentions={mentions} text={message.text} />
+      <Mentioned mentions={mentions} text={wordsOf(message)} />
+      {message.comments?.map(({ on, text }, index) => (
+        <div className="message-comment" key={index}>
+          <span className="message-quote-author">{on}</span>
+          <span className="message-forwarded-text">{text}</span>
+        </div>
+      ))}
       {message.forwarded ? (
         <ForwardedBlock forwarded={message.forwarded} />
       ) : null}
@@ -338,6 +351,8 @@ export const Conversation = ({
     setDraft(null);
   };
   const { addFiles, chips, dropping, dropTarget, files, setFiles } = useFiles();
+  // What they said of parts of what the bot made, going out with it too.
+  const comments = useComments(id);
   const working = Boolean(bot.working);
   const voice = useVoiceChat();
   const chat = voice?.botId === bot.id ? voice : null;
@@ -367,17 +382,21 @@ export const Conversation = ({
       return;
     }
     const sending = files;
-    if (!body && !sending.length) return;
+    const said = comments;
+    if (!body && !sending.length && !said.length) return;
+    const commented = said.map(({ key: _key, ...comment }) => comment);
     const replied = draft?.message;
     setText("");
     setFiles([]);
     setDraft(null);
+    changeComments(id, () => []);
     cue(bot.id, "told");
     const pending: Message = {
       at: Date.now(),
       id: `pending-${Date.now()}`,
       role: "user",
-      text: body,
+      text: body || commentsText(commented),
+      ...(commented.length ? { comments: commented } : {}),
       ...(replied
         ? {
             replyTo: {
@@ -408,6 +427,7 @@ export const Conversation = ({
       .then((uploads) =>
         call({
           botId: bot.id,
+          ...(commented.length ? { comments: commented } : {}),
           replyTo: replied?.id,
           text: body,
           type: "bot.send",
@@ -418,6 +438,7 @@ export const Conversation = ({
         refresh(botKey(bot.id));
         setText(body);
         setFiles(sending);
+        changeComments(id, (since) => [...said, ...since]);
         if (replied) setDraft({ message: replied, mode: "reply" });
         toastError(messageOf(error));
       });
@@ -506,7 +527,7 @@ export const Conversation = ({
                   message={entry.message}
                   onEdit={() => {
                     setDraft({ message: entry.message, mode: "edit" });
-                    setText(entry.message.text);
+                    setText(wordsOf(entry.message));
                     writeOn();
                   }}
                   onReply={() => {
@@ -553,7 +574,8 @@ export const Conversation = ({
       <Composer
         autoFocus
         canSend={
-          Boolean(text.trim()) || (draft?.mode !== "edit" && files.length > 0)
+          Boolean(text.trim()) ||
+          (draft?.mode !== "edit" && (files.length > 0 || comments.length > 0))
         }
         chips={[
           ...(draft
@@ -569,6 +591,15 @@ export const Conversation = ({
                 },
               ]
             : []),
+          ...comments.map(({ key, on, text: said }) => ({
+            detail: excerpt(said),
+            key,
+            name: on,
+            onRemove: () =>
+              changeComments(id, (all) =>
+                all.filter((other) => other.key !== key),
+              ),
+          })),
           ...chips,
         ]}
         dropping={dropping}

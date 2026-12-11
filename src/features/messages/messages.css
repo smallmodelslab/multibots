@@ -107,9 +107,10 @@
   padding: 4px;
 }
 
-/* What a message replies to and what it forwards, set in from its text by
+/* What a message replies to, comments on and forwards, set in from its text by
    a drawn mark at the start. */
 .message-quote,
+.message-comment,
 .message-forwarded {
   border: 0;
   border-left: 2px solid currentColor;
@@ -123,7 +124,7 @@
   white-space: normal;
 }
 
-.message-forwarded:last-child {
+:is(.message-comment, .message-forwarded):last-child {
   margin-bottom: 2px;
 }
 

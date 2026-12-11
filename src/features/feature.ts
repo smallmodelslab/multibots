@@ -13,7 +13,8 @@ import type { Mention } from "./mentions/useMentions";
 
 // What a feature adds to the window, in a file of its own named in
 // ./features.ts: how its cards look, and its sections in a bot's details, in
-// Settings and in the sidebar, and its page (README, "Adding a feature").
+// Settings and in the sidebar, its page, and its panel beside a conversation
+// (README, "Adding a feature").
 // Each part is left out by a feature without it. A part that is more than a
 // few lines is loaded when it is first shown (React's `lazy`), so the window
 // starts as fast with the feature as without.
@@ -94,9 +95,11 @@ export type WindowFeature = {
   name: string;
   // How its cards look, by kind. A kind with no look shows as its text.
   cards?: { [kind: string]: ComponentType<CardProps<never>> };
-  // Its sections in a bot's details, each under a tab's own.
+  // Its sections in a bot's details, each under a tab's own, or over it when
+  // it comes `first`.
   details?: {
     tab: DetailsTab;
+    first?: true;
     Section: ComponentType<{ bot: Bot; detail: BotDetail; host: Host }>;
   }[];
   // What a bot is doing while it answers the feature, `about` as
@@ -105,6 +108,13 @@ export type WindowFeature = {
   // What `@` offers in a bot's composer, such as the user's other bots: a
   // hook, asked as the conversation is drawn.
   mentions?: (bot: Bot) => Mention[];
+  // Its panel beside a bot's conversation, in place of the bot's details,
+  // opened with `showBeside` (./beside.ts).
+  beside?: ComponentType<{
+    bot: Bot;
+    input: string;
+    onClose: () => void;
+  }>;
   // Its section in Settings (`SettingsSection`), above Updates; `onSelect`
   // opens a bot's conversation in place of Settings.
   settings?: ComponentType<SettingsProps>;

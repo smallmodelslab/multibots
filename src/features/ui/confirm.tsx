@@ -12,10 +12,12 @@ import {
 } from "./alert-dialog";
 
 type Ask = {
-  /** The red word that goes ahead, such as "Delete". */
+  /** The word that goes ahead, such as "Delete". */
   action: string;
   /** What else goes with it, when the title doesn't say. */
   detail?: string;
+  /** Nothing is lost by it, so its word isn't red. */
+  harmless?: true;
   title: string;
 };
 
@@ -23,9 +25,9 @@ type Question = Ask & { answer: (yes: boolean) => void };
 
 let ask: ((question: Question) => void) | null = null;
 
-/** Asks before something that can't be undone, in the app rather than the
-    browser's own dialog, which an iOS web view never shows. Resolves true
-    once the user picks `action`, drawn as red text. */
+/** Asks before something that can't be undone, or that does more than what was
+    pressed shows, in the app rather than the browser's own dialog, which an
+    iOS web view never shows. Resolves true once the user picks `action`. */
 export const confirm = (question: Ask) =>
   new Promise<boolean>((answer) => {
     if (ask) ask({ ...question, answer });
@@ -67,15 +69,17 @@ export function Confirmations() {
           <AlertDialogHeader className="place-items-start p-5 text-left">
             <AlertDialogTitle>{question.title}</AlertDialogTitle>
             {question.detail ? (
-              <AlertDialogDescription>{question.detail}</AlertDialogDescription>
+              <AlertDialogDescription className="max-h-48 overflow-y-auto wrap-anywhere">
+                {question.detail}
+              </AlertDialogDescription>
             ) : null}
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2 border-t border-border bg-(--background-1) px-5 py-3">
             <AlertDialogCancel variant="outline">Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="text-destructive"
+              className={question.harmless ? undefined : "text-destructive"}
               onClick={() => settle(true)}
-              variant="outline"
+              variant={question.harmless ? "default" : "outline"}
             >
               {question.action}
             </AlertDialogAction>

@@ -275,7 +275,7 @@ const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
       ))}
     </div>
   ) : (
-    <p className="m-0 text-muted-foreground">No files yet</p>
+    <p className="library-empty m-0 text-muted-foreground">No files yet</p>
   );
 
 const ComputerTab = ({
@@ -444,6 +444,13 @@ export const Details = ({
         />
         {detail ? (
           <>
+            <DetailsSections
+              bot={bot}
+              detail={detail}
+              first
+              host={host}
+              tab={tab}
+            />
             {tab === "details" ? (
               <DetailsTab bot={bot} detail={detail} host={host} key={bot.id} />
             ) : tab === "library" ? (

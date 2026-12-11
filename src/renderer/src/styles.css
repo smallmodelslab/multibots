@@ -112,6 +112,19 @@
     );
 }
 
+/* What a feature shows beside the conversation takes most of the window, and
+   leaves the conversation room to be read and written in. */
+.app {
+  --beside-width: min(
+    calc((100vw - var(--sidebar-width)) * 0.62),
+    calc(100vw - var(--sidebar-width) - 320px)
+  );
+}
+
+.app.has-beside {
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--beside-width);
+}
+
 .app.is-sidebar-resizing {
   transition: none;
 }
