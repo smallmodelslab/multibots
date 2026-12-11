@@ -43,7 +43,11 @@ const entries = (bots: Bot[]) => {
 // The bot a name or an id means.
 const find = (run: Run, named: string) => {
   const bots = others(run);
-  const wanted = named.trim().replace(/^@/, "");
+  const given = named.trim();
+  // Its own name may open with an @, so that is tried first.
+  const wanted = bots.some(({ name }) => key(name) === key(given))
+    ? given
+    : given.replace(/^@/, "");
   const found = bots.find(({ id }) => id === wanted);
   if (found) return found;
   const matches = bots.filter(({ name }) => key(name) === key(wanted));

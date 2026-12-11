@@ -210,10 +210,14 @@
   align-items: center;
   background: transparent;
   border: 0;
+  border-radius: 6px;
   display: flex;
   gap: 5px;
-  max-width: 100%;
-  padding: 0;
+  /* Its light has an edge around the words, which stay in line with the
+     message's. */
+  margin: -2px -6px 2px;
+  max-width: calc(100% + 12px);
+  padding: 2px 6px;
 }
 
 .bot-head-name {
@@ -223,5 +227,6 @@
 }
 
 .bot-head:hover {
+  background: color-mix(in oklab, var(--text) 6%, transparent);
   color: var(--text);
 }

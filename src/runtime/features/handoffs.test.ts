@@ -88,6 +88,18 @@ test("a bot hands another work with a file, and is woken by its answer", async (
       "from Bob: Drafted.",
       "bot: Done.",
     ]);
+
+    // A reply of the user's to it quotes Bob, not the user.
+    await bots.handle({
+      botId: ada.id,
+      replyTo: answered.messages.find(({ from }) => from)!.id,
+      text: "Shorter",
+      type: "bot.send",
+      uploads: [],
+    });
+    const replied = await rested(one, ada.id, 5);
+    assert.equal(replied.messages.at(-2)!.replyTo!.from, "Bob");
+    assert.ok(asked.at(-1)!.includes("(Replying to Bob's message:"));
   } finally {
     await bots.close();
     await rm(dir, { force: true, recursive: true });

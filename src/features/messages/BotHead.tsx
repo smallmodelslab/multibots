@@ -23,7 +23,7 @@ const Other = ({
   const bot = useBots()?.find(({ id }) => id === botId);
   return bot ? (
     <button
-      className="card-head bot-head"
+      className="card-head bot-head glow"
       onClick={() => openBot(botId)}
       type="button"
     >
