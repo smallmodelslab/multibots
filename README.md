@@ -355,6 +355,20 @@ detail:
   writes `@` and a name in the composer to say who a piece of work goes to.
   There is no switch: the user tells a bot not to message others, or to ask
   first.
+- **The vault** (`src/runtime/features/vault.ts`) holds the user's logins,
+  contact info and secrets, such as API keys, saved in Settings, from a
+  password manager's CSV file, or in a card a bot shows. Bots list it by name
+  and use what is in it without being told it. A login goes only into a page
+  of its own website, or one under it, in the bot's Chrome tab, and a password
+  only into a password field. The extension checks the frame's origin, fills
+  the fields and shows them as dots. It leaves passwords out of all it tells
+  bots, pictures too, until Chrome closes, and codes out of what it tells of
+  their tab. An app on the screen can't be told its site, so the user lets each
+  fill there, and a password goes only into a field that hides it. What isn't
+  saved the user types into a form card, which fills it on the server whose page or
+  screen it is. A secret goes into one command's environment
+  (`shell_with_secrets`) and reads as ••• in its output
+  (`src/shared/conceal.ts`).
 - **ChatGPT** (`src/runtime/chatgpt.ts`) signs in with Codex's device code. The
   tokens stay on this computer, sealed with a key the runtime keeps in the
   system keychain (Windows' DPAPI), or on Linux without a keyring in a file
@@ -634,6 +648,15 @@ you type there is in a screenshot they take. A bot has a shell on that
 computer too, which does not wait, and what you leave on the screen when you
 are done is there for it to see. Text you paste is typed rather than put on
 that computer's clipboard, unless it is long or has several lines.
+
+The vault keeps passwords and secrets out of what bots read, so out of their
+models, conversations and folders. Each of your servers keeps all of it, sealed
+with its own key, Multibots Cloud included. It stops mistakes and leaks, not a
+bot steered into working around it: a bot's shell runs as you, so it
+could send a secret out in a command, write it to a file and read that, or open
+the vault as the runtime does. A bot signs in with a saved login without
+asking you. It can read contact info once a page shows it back, and anything but
+a password that an app on the screen shows.
 
 Your bots answer only your computers and phone that hold your pairing code;
 other users of a computer, and other devices on your tailnet, cannot reach

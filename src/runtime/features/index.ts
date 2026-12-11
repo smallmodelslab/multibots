@@ -17,6 +17,7 @@ import { takeover } from "./takeover";
 import { team } from "./team";
 import { templates } from "./templates";
 import { triggers } from "./triggers";
+import { vault } from "./vault";
 import { voice } from "./voice";
 
 // The features every server has, by name in the order of the alphabet: one
@@ -40,5 +41,6 @@ export const features: Feature[] = [
   team,
   templates,
   triggers,
+  vault,
   voice,
 ];

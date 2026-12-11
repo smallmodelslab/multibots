@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +10,21 @@ import type { Writable } from "node:stream";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 
+import type { Card } from "@wrkrsh/multibots-runtime";
 import { Browser } from "../runtime/browser";
+import { vault } from "../runtime/features/vault";
+import {
+  bot as newBot,
+  folder as botsFolder,
+  rested,
+  server,
+  started,
+  type Said,
+} from "../runtime/rig";
 import { browserProtocol } from "../shared/browser";
+import type { FormCard, VaultCommands } from "../shared/features/vault";
 import { botTools, localShell } from "../runtime/tools";
 import { feedItems, members, serveFixtures } from "./fixtures";
 
@@ -199,6 +211,39 @@ const use = (bot: string, input: Partial<Input>) =>
     toolCallId: "test",
   }) as Promise<{ text: string; images: string[] }>;
 
+const outlineOf = (bot: string, tab: number) =>
+  // oxlint-disable-next-line react/rules-of-hooks -- this file's use, not React's
+  use(bot, { action: "snapshot", tab }).then(({ text }) => text);
+
+const navigate = (bot: string, tab: number, url: string) =>
+  // oxlint-disable-next-line react/rules-of-hooks -- this file's use, not React's
+  use(bot, { action: "navigate", tab, url });
+// The page a form was sent to, once it is there.
+const arrived = async (look: () => Promise<string>) => {
+  for (let tries = 0; tries < 100; tries += 1) {
+    const outline = await look();
+    if (/signed-in\?.*Signed in as/s.test(outline)) return outline;
+    await new Promise((wait) => setTimeout(wait, 50));
+  }
+  throw new Error("The form was sent nowhere.");
+};
+const pictureOf = (bot: string, tab: number) =>
+  // oxlint-disable-next-line react/rules-of-hooks -- this file's use, not React's
+  use(bot, { action: "screenshot", tab }).then(({ images }) => images[0]!);
+
+// A picture's first 600 rows. Its height changes while Chrome's bar about the
+// debugger slides in, and a PNG's row depends on those above it alone.
+const top = (png: string) => {
+  const bytes = Buffer.from(png, "base64");
+  const parts: Buffer[] = [];
+  for (let at = 8; at < bytes.length; at += bytes.readUInt32BE(at) + 12)
+    if (bytes.toString("latin1", at + 4, at + 8) === "IDAT")
+      parts.push(bytes.subarray(at + 8, at + 8 + bytes.readUInt32BE(at)));
+  const rows = inflateSync(Buffer.concat(parts));
+  const width = rows.length / bytes.readUInt32BE(20);
+  return rows.subarray(0, 600 * width).toString("base64");
+};
+
 const tabOf = (text: string) => Number(/^Tab (\d+)/.exec(text)![1]);
 // The ref of the outline's line that has the text.
 const refOf = (outline: string, text: string) => {
@@ -349,4 +394,276 @@ test("an extension Chrome loaded before Multibots updated it reloads into this o
   const [reply] = (await once(old.setEncoding("utf8"), "data")) as [string];
   old.destroy();
   assert.deepEqual(JSON.parse(reply.split("\n")[0]!), { reload: true });
+});
+
+// A vault on a server of its own, its model saying what `says` has, whose
+// Chrome is this one.
+const vaultServer = async (says: Said[], asked: string[]) => {
+  const dir = await botsFolder();
+  const one = await started(
+    server({ asked, browser, dir, features: [vault], says }),
+  );
+  const { id: botId } = await one.bots.handle(newBot("Ada"));
+  const ask = <K extends keyof VaultCommands>(
+    name: K,
+    input: VaultCommands[K]["input"],
+  ) =>
+    one.bots.handle({
+      feature: "vault",
+      input,
+      name,
+      type: "feature",
+    }) as Promise<VaultCommands[K]["result"]>;
+  let replies = 0;
+  // Has the bot do what `says` was given, and answers what its tools said.
+  const run = async (text: string, ...steps: Said[]) => {
+    says.push(...steps);
+    const before = asked.length;
+    await one.bots.handle({ botId, text, type: "bot.send", uploads: [] });
+    const detail = await rested(one, botId, (replies += 1), 60_000);
+    return { detail, read: asked.slice(before).join("\n") };
+  };
+  const close = async () => {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  };
+  return { ask, botId, close, one, run, shown: () => (replies += 1) };
+};
+
+test("a bot signs in with the vault, or a form the user fills in, and never sees what went in", async () => {
+  const asked: string[] = [];
+  const { ask, botId, close, one, run, shown } = await vaultServer([], asked);
+  const password = "correct horse battery";
+  const code = "open sesame 42";
+  try {
+    await ask("saveLogin", {
+      hint: "Use for tests",
+      password,
+      username: "ada@example.com",
+      website: fixtures.url,
+    });
+    await ask("saveLogin", {
+      hint: "",
+      password: "never to go there",
+      username: "ada",
+      website: "example.com",
+    });
+    const { contacts, logins } = await ask("list", null);
+    assert.deepEqual(contacts, []);
+    assert.doesNotMatch(JSON.stringify(logins), /correct horse/);
+    const login = logins.find(
+      ({ website }) => website !== "https://example.com",
+    )!;
+    const elsewhere = logins.find((each) => each !== login)!;
+
+    const opened = tabOf(
+      (await use(botId, { action: "open", url: `${fixtures.url}sign-in` }))
+        .text,
+    );
+    const look = () => outlineOf(botId, opened);
+    const picture = () => pictureOf(botId, opened);
+    const fields = (outline: string) => [
+      { kind: "username", ref: refOf(outline, 'textbox "Email"') },
+      { kind: "password", ref: refOf(outline, 'textbox "Password"') },
+    ];
+    const outline = await look();
+
+    // Not a login of another site.
+    const refused = await run("Sign in", {
+      input: { fields: fields(outline), item: elsewhere.id, tab: opened },
+      tool: "fill_from_vault",
+    });
+    assert.match(refused.read, /That login is for example\.com/);
+    assert.match(await look(), /textbox "Password"\n/);
+
+    // Nor a password where the page would show it.
+    const shows = await run("Sign in", {
+      input: {
+        fields: [{ ...fields(outline)[0], kind: "password" }],
+        item: login.id,
+        tab: opened,
+      },
+      tool: "fill_from_vault",
+    });
+    assert.match(shows.read, /is no password field/);
+
+    // Filled, and still hidden once the page shows its password field.
+    const filled = await run("Sign in", {
+      input: { fields: fields(outline), item: login.id, tab: opened },
+      tool: "fill_from_vault",
+    });
+    assert.match(filled.read, /Filled\./);
+    await use(botId, {
+      action: "click",
+      ref: refOf(outline, '"Show password"'),
+      tab: opened,
+    });
+    assert.match(await look(), /"Email" = "ada@example\.com"/);
+    assert.match(await look(), /textbox "Password" = "•••"/);
+    if (process.env.VAULT_SHOTS)
+      await writeFile(
+        join(process.env.VAULT_SHOTS, "filled-page.png"),
+        Buffer.from(await picture(), "base64"),
+      );
+
+    // Sent, it is in the page's text, title and address, but not to the bot.
+    await use(botId, {
+      action: "click",
+      ref: refOf(outline, 'button "Sign in"'),
+      tab: opened,
+    });
+    const after = await arrived(look);
+    assert.match(after, /Signed in as ada@example\.com with •••\./);
+    assert.match(after, /password=•••/);
+    if (process.env.VAULT_SHOTS)
+      await writeFile(
+        join(process.env.VAULT_SHOTS, "echoed-page.png"),
+        Buffer.from(await picture(), "base64"),
+      );
+
+    // A picture of it is one of any password as long, once it was filled.
+    const said = async (password: string) => {
+      const query = new URLSearchParams({ password, user: "ada" });
+      await navigate(botId, opened, `${fixtures.url}signed-in?${query}`);
+      return top(await picture());
+    };
+    const other = "another horse battery";
+    const [dots, words] = [await said(password), await said(other)];
+    assert.notEqual(words, dots);
+    await ask("saveLogin", {
+      hint: "",
+      password: other,
+      username: "other",
+      website: fixtures.url,
+    });
+    await navigate(botId, opened, `${fixtures.url}sign-in`);
+    const otherLogin = (await ask("list", null)).logins.find(
+      ({ username }) => username === "other",
+    )!;
+    await run("Sign in as the other", {
+      input: {
+        fields: fields(await look()).slice(1),
+        item: otherLogin.id,
+        tab: opened,
+      },
+      tool: "fill_from_vault",
+    });
+    assert.equal(await said(other), dots);
+
+    // What isn't saved, the user types into a card.
+    await navigate(botId, opened, `${fixtures.url}sign-in`);
+    shown();
+    const { detail } = await run("Sign in as Grace", {
+      input: {
+        fields: fields(await look()),
+        submit: true,
+        tab: opened,
+        why: "To read your orders.",
+      },
+      tool: "ask_to_fill",
+    });
+    const message = detail.messages.findLast(({ cards }) => cards)!;
+    const card = message.cards![0] as Card<FormCard>;
+    assert.equal(card.data.where, fixtures.url.slice(0, -1));
+    await one.bots.handle({
+      botId,
+      cardId: card.id,
+      choice: "fill",
+      input: { save: true, values: ["grace@example.com", code] },
+      messageId: message.id,
+      type: "card.decide",
+    });
+    const woken = await rested(one, botId, shown(), 60_000);
+    const answered = woken.messages.find(({ id }) => id === message.id)!
+      .cards![0] as Card<FormCard>;
+    assert.deepEqual(
+      [answered.state, answered.data.failure, answered.data.saved],
+      ["done", null, true],
+    );
+    assert.match(asked.at(-1)!, /The user's answers to your form are in/);
+    assert.match(await arrived(look), /with •••\./);
+    const saved = (await ask("list", null)).logins.find(
+      ({ username }) => username === "grace@example.com",
+    );
+    assert.equal(saved?.website, fixtures.url.slice(0, -1));
+
+    // A page that moved meanwhile is left alone, and the card says so.
+    await run("Sign in once more", {
+      input: {
+        fields: [{ kind: "code", ref: refOf(await look(), "Signed in as") }],
+        tab: opened,
+        why: "For the code.",
+      },
+      tool: "ask_to_fill",
+    });
+    assert.match(asked.at(-1)!, /is no field to fill/);
+
+    // Nothing of either is in what the bot keeps or was asked.
+    const kept = JSON.stringify(
+      await one.bots.handle({ botId, type: "bot.get" }),
+    );
+    for (const secret of [
+      password,
+      other,
+      code,
+      "correct+horse",
+      "correct%20horse",
+    ]) {
+      assert.ok(!asked.join("\n").includes(secret), secret);
+      assert.ok(!kept.includes(secret), secret);
+    }
+    await use(botId, { action: "close", tab: opened });
+  } finally {
+    await close();
+  }
+});
+
+test("contact info fills an address, lists included, and reads as dots", async () => {
+  const asked: string[] = [];
+  const { ask, botId, close, run } = await vaultServer([], asked);
+  try {
+    await ask("saveContact", {
+      address_line_1: "12 Analytical Row",
+      address_line_2: "",
+      city: "",
+      company: "",
+      country: "Canada",
+      email: "",
+      first_name: "Ada",
+      hint: "",
+      last_name: "Lovelace",
+      nickname: "Home",
+      phone: "",
+      postal_code: "",
+      region: "",
+    });
+    const [home] = (await ask("list", null)).contacts;
+    const tab = tabOf(
+      (await use(botId, { action: "open", url: `${fixtures.url}address` }))
+        .text,
+    );
+    const outline = (await use(botId, { action: "snapshot", tab })).text;
+    const { read } = await run(
+      "Fill in my address",
+      { input: {}, tool: "list_vault" },
+      {
+        input: {
+          fields: [
+            { kind: "full_name", ref: refOf(outline, 'textbox "Name"') },
+            { kind: "address_line_1", ref: refOf(outline, 'textbox "Street"') },
+            { kind: "country", ref: refOf(outline, 'combobox "Country"') },
+          ],
+          item: home!.id,
+          tab,
+        },
+        tool: "fill_from_vault",
+      },
+    );
+    assert.match(read, /Home, with first_name, last_name, address_line_1/);
+    const filled = (await use(botId, { action: "snapshot", tab })).text;
+    assert.equal(filled.match(/= "•••"/g)?.length, 3);
+    assert.doesNotMatch(filled + asked.join("\n"), /Analytical|Lovelace/);
+  } finally {
+    await close();
+  }
 });
