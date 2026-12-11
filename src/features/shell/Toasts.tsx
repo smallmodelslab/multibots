@@ -13,6 +13,12 @@ const manager = Toast.createToastManager<{ error?: string }>();
 export const toastError = (message: string) =>
   manager.add({ data: { error: message }, description: message, id: message });
 
+// Says what is under way, until what it answers is called.
+export const toastWorking = (message: string) => {
+  const id = manager.add({ description: message, timeout: 0 });
+  return () => manager.close(id);
+};
+
 export const toastAction = (
   message: string,
   label: string,
