@@ -556,6 +556,10 @@ export const notesWindow: WindowFeature = {
   no JSON, such as a skill's, go in `host.shared.folder`, sent on by
   `host.shared.scan()` and once a minute. Features run in Multibots Cloud
   too: reach files through `host.disk`, never `node:fs`.
+- **In the background**, `start` keeps something going on every server that
+  runs the bots, such as a connection, and answers what ends it; `tick` looks
+  at what is due every 15 seconds. Multibots Cloud sleeps between, and wakes by
+  when `next` says. What changes a bot does so only on the server writing it.
 - **One bot reaches another** through `host.bots`: `send(from, to, text,
   files?)` puts a message in the other's conversation, shown and told to its
   model as from the bot (`Message.from`), and wakes it, and shows it in the

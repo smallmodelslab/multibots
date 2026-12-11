@@ -252,6 +252,15 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // Takes what every feature's `run.send` sends, as one feature does
   // (./features/drafts.ts).
   drafts?: (message: Outgoing, run: Run) => Promise<unknown>;
+  // What it keeps going on a server while that runs the bots, such as a
+  // connection: begun once the server has caught up with the others, and
+  // ended by what it answers as the server stops.
+  start?: (host: FeatureHost) => () => void;
+  // Looks at what is due, every 15 seconds and not again before the last look
+  // has ended; on a server that sleeps between, as Multibots Cloud does,
+  // whenever it wakes, which it does by when `next` says, if not null.
+  tick?: (host: FeatureHost) => Promise<void> | void;
+  next?: (host: FeatureHost, now: number) => number | null;
   // What its `<name>.json`, in a bot's folder or the one they share, holds
   // once a newer version of it comes from another server over the one here:
   // the newer, with what it lacks of the older, or nothing when the newer has
@@ -459,12 +468,52 @@ export const featureSet = (features: Feature[], base: Base) => {
       },
     };
   };
+  const ticking = features.filter(({ tick }) => tick);
+  const sleeping = features.filter(({ next }) => next);
+  const looking = new Set<string>();
+  let stops: (() => void)[] = [];
+  // What a feature fails at by itself is logged, and the rest go on.
+  const guarded = <T>(act: () => T) => {
+    try {
+      return act();
+    } catch (error) {
+      base.failed(sharedId, error);
+      return undefined;
+    }
+  };
   return {
     // The files a copy of a bot starts with.
     copied: features.flatMap(({ copied = [] }) => copied),
     host,
     inTurn,
     kinds,
+    start: () => {
+      stops = features.flatMap(
+        ({ name, start }) => guarded(() => start?.(host(name))) ?? [],
+      );
+    },
+    stop: () => {
+      for (const stop of stops) guarded(stop);
+      stops = [];
+    },
+    // Each look, for the server to wait for as it stops.
+    tick: () =>
+      ticking.flatMap(({ name, tick }) => {
+        if (looking.has(name)) return [];
+        looking.add(name);
+        return [
+          (async () => tick!(host(name)))()
+            .catch((error: unknown) => base.failed(sharedId, error))
+            .finally(() => looking.delete(name)),
+        ];
+      }),
+    // When one that sleeps between looks next, if ever.
+    next: (now: number) =>
+      sleeping.reduce(
+        (soonest, { name, next }) =>
+          Math.min(soonest, guarded(() => next!(host(name), now)) ?? Infinity),
+        Infinity,
+      ),
     // What each server says it can do.
     names: features.map(({ name }) => name),
     // A feature's command, for a bot or for none.

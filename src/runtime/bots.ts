@@ -768,6 +768,7 @@ export class Bots {
         });
     }
     this.serversChanged();
+    this.features.start();
     if (!this.options.timers) return;
     this.timer = setInterval(() => this.tick(), tickMs);
     this.scanner = setInterval(() => {
@@ -790,13 +791,19 @@ export class Bots {
     this.wakeDue();
     this.sendMail();
     this.sendDrafts();
+    if (!this.started || this.closed) return;
+    for (const look of this.features.tick()) {
+      this.runs.add(look);
+      void look.finally(() => this.runs.delete(look));
+    }
   }
 
   // When to look again, for a server that sleeps until then: soon while it
   // runs a bot or is to, in a minute while another does, which may go without
-  // a word, and else once a routine is due; null with nothing to look for.
+  // a word, and else once a routine or a feature is due; null with nothing to
+  // look for.
   next(now: number) {
-    let next = Infinity;
+    let next = this.features.next(now);
     for (const [botId, bot] of this.bots) {
       const mine = this.mine(botId);
       if (
@@ -827,6 +834,7 @@ export class Bots {
     if (this.timer) clearInterval(this.timer);
     if (this.scanner) clearInterval(this.scanner);
     this.listen();
+    this.features.stop();
     for (const bot of this.bots.values()) {
       bot.abort?.abort();
       bot.calls += 1;
