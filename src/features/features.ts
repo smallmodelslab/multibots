@@ -9,6 +9,7 @@ import { notificationsWindow } from "./notifications/window";
 import { pagesWindow } from "./pages/window";
 import { primaryWindow } from "./primary/window";
 import { skillsWindow } from "./skills/window";
+import { takeoverWindow } from "./takeover/window";
 import { teamWindow } from "./team/window";
 import { triggersWindow } from "./triggers/window";
 
@@ -25,6 +26,7 @@ export const features: WindowFeature[] = [
   pagesWindow,
   primaryWindow,
   skillsWindow,
+  takeoverWindow,
   teamWindow,
   triggersWindow,
 ];

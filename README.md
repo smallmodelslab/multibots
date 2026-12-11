@@ -313,6 +313,15 @@ detail:
   computers watches the server's screen live there, over WebRTC, its offer
   handed to the desktop by that server's Multibots. A bot on this computer
   uses the screen the user sees, so nothing streams.
+- **Taking over** that screen (`src/runtime/features/takeover.ts`,
+  `src/features/takeover`) puts the user's mouse and keyboard on it, from its
+  live view in the Computer tab or a card a bot shows when it meets a step only
+  they can do, such as a passkey or a CAPTCHA. While they have it, what a bot
+  was doing there or in Chrome is stopped and what any bot on that server asks
+  of either waits. _I'm done_ gives it back and wakes the bot that asked;
+  closing the view, or losing it for 30 seconds, only gives it back. On the
+  computer itself the screen is already the user's, and one without Multibots is
+  used at that computer, so there the card only waits for _I'm done_.
 - **iMessage** (`src/runtime/imessage.ts`) lets bots on a Mac search and read
   the user's texts and write ones for them to send, once the user allows it
   under Messages in Settings. A text a bot writes is a draft in its
@@ -561,6 +570,12 @@ Once you share a page, anyone who has its link can read
 it, and the relay's Worker keeps a copy it can read, until you stop sharing it
 or delete it.
 
+While you have a bot's screen, its computer and Chrome tools wait, so nothing
+you type there is in a screenshot they take. A bot has a shell on that
+computer too, which does not wait, and what you leave on the screen when you
+are done is there for it to see. Text you paste is typed rather than put on
+that computer's clipboard, unless it is long or has several lines.
+
 Your bots answer only your computers and phone that hold your pairing code;
 other users of a computer, and other devices on your tailnet, cannot reach
 them, and the data folder is yours alone to read. Anything that runs as you
@@ -796,8 +811,8 @@ export const notesWindow: WindowFeature = {
   or the user's Chrome, and `take(session)`, by which the user takes the
   screen in a view of it: until that view closes, every bot's computer and
   Chrome tools there wait (`src/runtime/turns.ts`).
-- **In the window**, a card's look is a component given the card, why it is
-  held and `decide`; build it from `CardFrame` and `CardAction`
+- **In the window**, a card's look is a component given the card, why it is held
+  and `decide`; build it from `CardFrame` and `CardAction`
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint
   rather than hide it. A section in a bot's details names its tab, and
   renders a `Section`; one in Settings a `SettingsSection`, and may open a

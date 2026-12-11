@@ -9,6 +9,7 @@ import { notifications } from "./notifications";
 import { pages } from "./pages";
 import { primary } from "./primary";
 import { skills } from "./skills";
+import { takeover } from "./takeover";
 import { team } from "./team";
 import { triggers } from "./triggers";
 
@@ -25,6 +26,7 @@ export const features: Feature[] = [
   pages,
   primary,
   skills,
+  takeover,
   team,
   triggers,
 ];

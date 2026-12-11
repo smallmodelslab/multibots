@@ -1,0 +1,60 @@
+/* The computer's screen in the details of a bot there opens large. */
+.takeover-open {
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  grid-area: 1 / 1;
+  padding: 0;
+}
+
+/* The screen over the whole window, as a whiteboard is, as large as fits. */
+.takeover-screen {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  outline: none;
+  place-items: center;
+  width: 100%;
+}
+
+.takeover-screen > * {
+  grid-area: 1 / 1;
+}
+
+.takeover-screen video {
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  width: 100%;
+}
+
+.takeover-screen[data-live] video {
+  opacity: 1;
+}
+
+.takeover-notice {
+  align-items: center;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.takeover-bar {
+  align-items: center;
+  background: var(--float);
+  border-radius: 14px;
+  box-shadow: var(--float-shadow);
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  max-width: min(720px, 100%);
+  padding: 8px 8px 8px 16px;
+}
+
+.takeover-said {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
