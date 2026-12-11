@@ -67,7 +67,7 @@ const kinds: { what: string; find: RegExp; show: (text: string) => string }[] =
       what: "A phone number",
     },
     {
-      // As a bot brought over from Grok Bot has it (../grokBot.ts).
+      // As a bot brought over from Grok Bot before bots had memories has it.
       find: /^What you know of the user:/gm,
       show: whole,
       what: "What the bot knows about you",

@@ -469,9 +469,10 @@ detail:
   once of each app that signed them out.
 - **Sharing a bot** (`src/runtime/features/templates.ts`) gives others a copy
   that starts as it does: its look, name, instructions, skills and routines,
-  and never its conversation, files, logins or computer. A routine goes with
-  what starts it, but for a date, and for a watch that runs a command or a
-  tool; a feature's own trigger goes once it says how (`TriggerKind.shared`).
+  and never its conversation, memories, files, logins or computer. A routine
+  goes with what starts it, but for a date, and for a watch that runs a command
+  or a tool; a feature's own trigger goes once it says how
+  (`TriggerKind.shared`).
   Share, in its details, shows all of that in a card, with what
   looks like a secret or personal in it (`templateLeaks.ts`), and what the
   card shows is what is shared: a template, kept at the relay

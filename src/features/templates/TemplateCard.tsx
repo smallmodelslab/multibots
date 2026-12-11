@@ -78,7 +78,7 @@ export default function TemplateCard({
       ) : (
         <p className="template-note">
           Anyone with the link sees all of this, so look for secrets first. The
-          bot's conversation, files, logins and computer stay yours.
+          bot's conversation, memories, files, logins and computer stay yours.
         </p>
       )}
     </CardFrame>

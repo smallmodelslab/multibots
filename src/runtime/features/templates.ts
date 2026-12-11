@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 
-import type { GrokRecipe } from "@wrkrsh/multibots-runtime";
 import { appearanceOf } from "../../features/avatars/appearance";
 import { startedBy, triggersOf } from "../../shared/routines";
 import { templateLink } from "../../shared/templateLink";
@@ -22,7 +21,6 @@ import {
   type FeatureHost,
   type TriggerKind,
 } from "../features";
-import { fromRecipe } from "../grokBot";
 import { relay } from "../relay";
 import { hookId } from "../webhook";
 import { leaksIn } from "./templateLeaks";
@@ -283,25 +281,22 @@ export const templates = defineFeature<TemplatesCommands>({
         host,
         template,
       );
-      const recipe: GrokRecipe = {
-        memory: [],
-        plugins: [],
-        profile: { description: instructions, name },
-        routines: [],
-        skills,
-      };
-      const { files, instructions: told } = fromRecipe(recipe);
       const { hue, ...accessories } = appearance;
       const timeZone = host.timeZone();
       const { kinds } = host.routines;
       return host.bots.create({
         accessories,
-        files,
         hue,
         id: z.uuid().parse(id),
-        instructions: told,
+        instructions,
         name,
-        recipe,
+        recipe: {
+          memory: [],
+          plugins: [],
+          profile: { description: instructions, name },
+          routines: [],
+          skills,
+        },
         routines: routines.map(({ instructions, title, triggers }) => ({
           // Until the user turns it on.
           enabled: false,

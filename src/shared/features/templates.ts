@@ -10,8 +10,8 @@ import { describeOne } from "../routines";
 
 // A bot as its user shares it, for someone else to start from the same: how it
 // looks, its instructions, its routines and its skills; never its
-// conversation, files, logins or computer. The relay (relay/src/template.ts)
-// keeps it at a link while it is shared.
+// conversation, memories, files, logins or computer. The relay
+// (relay/src/template.ts) keeps it at a link while it is shared.
 
 const day = z.number().int().min(0).max(6);
 const minuteOfDay = z.number().int().min(0).max(1440);
