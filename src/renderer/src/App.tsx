@@ -88,6 +88,10 @@ export const App = () => {
   // the connection comes and goes.
   if (!state || !self) return <RuntimeScreen status={runtime} />;
   const mac = window.multibots.platform === "darwin";
+  const select = (next: Pick<Bot, "id">) => {
+    setChosen({ id: next.id });
+    setPane(null);
+  };
   const shownDetails = Boolean(!pane && details && bot && host);
   return (
     <div
@@ -107,10 +111,7 @@ export const App = () => {
           bots={bots}
           hosts={state.hosts}
           onPane={setPane}
-          onSelect={(next) => {
-            setChosen({ id: next.id });
-            setPane(null);
-          }}
+          onSelect={select}
           pane={pane}
           signedIn={state.chatgpt.signedIn}
           update={state.update}
@@ -121,7 +122,7 @@ export const App = () => {
         <Toasts />
         <RuntimeNotice status={runtime} />
         {pane === "settings" ? (
-          <Settings state={state} />
+          <Settings onSelect={select} state={state} />
         ) : pane === "plugins" ? (
           <Plugins plugins={state.plugins} />
         ) : pane ? (

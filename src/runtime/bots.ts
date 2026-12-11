@@ -37,6 +37,7 @@ import {
   accessoriesSchema,
   defaultAccessories,
 } from "../features/avatars/appearance";
+import { grokRecipeSchema } from "../shared/grokBot";
 import { defaultVoice } from "../shared/voice";
 import {
   featuresName,
@@ -607,6 +608,7 @@ export class Bots {
         deleted,
         featuresName,
       ],
+      timeZone: options.timeZone,
       window: options.window ?? (() => false),
     });
   }
@@ -1436,15 +1438,19 @@ export class Bots {
     this.options.onChange(botId);
   }
 
-  // A new bot, with the files its folder starts with, by path; one whose
-  // folder cannot be made leaves nothing behind.
-  private async create({
-    accessories,
-    files: starting = [],
-    hue,
-    instructions,
-    name,
-  }: Commands["bot.create"]["args"] & { files?: [string, string][] }) {
+  // A new bot, with the files its folder starts with, by path, and what the
+  // features keep of it (`begin`); one whose folder cannot be made leaves
+  // nothing behind.
+  private async create(
+    {
+      accessories,
+      files: starting = [],
+      hue,
+      instructions,
+      name,
+    }: Commands["bot.create"]["args"] & { files?: [string, string][] },
+    begin?: (botId: string) => Promise<void>,
+  ) {
     if (!Number.isFinite(hue) || hue < 0 || hue >= 360)
       throw new TypeError(
         `Bot hue must be between 0 and 360; received ${hue}.`,
@@ -1472,6 +1478,7 @@ export class Bots {
         recursive: true,
       });
       await this.options.replica.scan(id);
+      await begin?.(id);
       await this.write(id, files.saved, made);
     } catch (error) {
       await this.options.replica.delete(id);
@@ -1625,12 +1632,12 @@ export class Bots {
         return this.view(bot.saved.id, bot);
       }
       case "bot.import": {
-        const { setup, ...made } = fromRecipe(command.recipe);
-        const bot = await this.create({
-          ...made,
-          accessories: command.accessories,
-          hue: command.hue,
-        });
+        const recipe = grokRecipeSchema.parse(command.recipe);
+        const { setup, ...made } = fromRecipe(recipe);
+        const bot = await this.create(
+          { ...made, accessories: command.accessories, hue: command.hue },
+          (botId) => this.features.imported(botId, recipe),
+        );
         if (setup)
           await this.wake(
             bot.saved.id,
@@ -1683,6 +1690,7 @@ export class Bots {
           this.options.webhooks.delete(command.botId, bot.multiwork);
         this.bots.delete(command.botId);
         this.listen();
+        await this.features.deleted(command.botId);
         await this.options.replica.delete(command.botId);
         this.options.onChange(null);
         return null;

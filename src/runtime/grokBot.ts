@@ -90,9 +90,14 @@ export const localGrokBots = async (appData: string): Promise<GrokRecipe[]> => {
 // when nothing. Its skills and the log of its work become files, listed in
 // its instructions with the rest of what it remembers; it sets up its
 // routines, whose schedules Grok Bot says in words, and its apps itself.
-export const fromRecipe = (input: GrokRecipe) => {
-  const { gettingStarted, memory, plugins, profile, routines, ...recipe } =
-    grokRecipeSchema.parse(input);
+export const fromRecipe = ({
+  gettingStarted,
+  memory,
+  plugins,
+  profile,
+  routines,
+  ...recipe
+}: GrokRecipe) => {
   const taken = new Set<string>();
   const skills = recipe.skills.map((skill) => {
     const base =

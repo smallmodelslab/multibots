@@ -1,4 +1,4 @@
-import type { AppState } from "../../shared/bridge";
+import type { SettingsProps } from "../feature";
 import { useFlag } from "../flags";
 import { SettingsSections } from "../slots";
 import { AnalyticsSetting } from "./AnalyticsSetting";
@@ -32,7 +32,7 @@ const tailscaleNotes = {
 // user's Multiwork; then what the features set (../slots.tsx), the channel
 // updates follow, the flags of features in progress, and whether this computer
 // tells us how Multibots is used.
-export const Settings = ({ state }: { state: AppState }) => {
+export const Settings = ({ onSelect, state }: SettingsProps) => {
   const self = state.hosts[0]!;
   const cloud = useFlag("cloud") || state.cloud !== "off";
   return (
@@ -108,7 +108,7 @@ export const Settings = ({ state }: { state: AppState }) => {
               </SettingsSection>
             </>
           ) : null}
-          <SettingsSections state={state} />
+          <SettingsSections onSelect={onSelect} state={state} />
           <SettingsSection title="Updates">
             <ChannelSetting channel={state.channel} />
           </SettingsSection>

@@ -506,11 +506,16 @@ export const notesWindow: WindowFeature = {
   In a bot's turn, which a command about it and its cards' `decide` hold,
   `send` settles once the message is on its way rather than there, and to
   that bot it fails: wake it with `host.wake`, or `decide`'s `wake`.
+- **A bot's beginning and end**: `onImport` keeps what the feature takes of a
+  Grok Bot recipe in the new bot's folder before the bot is there, and
+  `onDelete` removes what it keeps of a deleted bot outside its folder, which
+  goes by itself.
 - **In the window**, a card's look is a component given the card, why it is
   held and `decide`; build it from `CardFrame` and `CardAction`
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint
   rather than hide it. A section in a bot's details names its tab, and
-  renders a `Section`; one in Settings a `SettingsSection`. `sidebar` is a
+  renders a `Section`; one in Settings a `SettingsSection`, and may open a
+  bot's conversation with `onSelect`. `sidebar` is a
   section above the list of bots, and `pane` a page with its button at the
   foot of the sidebar. `featureClient<Commands>(name)` asks the feature's
   commands: `use` shows what one answers, asked again when its server says it

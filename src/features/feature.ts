@@ -47,6 +47,12 @@ export type SidebarProps = {
   onSelect: (bot: Pick<Bot, "id">) => void;
 };
 
+// What a feature's section in Settings is given.
+export type SettingsProps = {
+  state: AppState;
+  onSelect: SidebarProps["onSelect"];
+};
+
 export type WindowFeature = {
   // The feature's name, as the runtime has it (src/runtime/features.ts),
   // which the window tells the runtime it can do.
@@ -58,8 +64,9 @@ export type WindowFeature = {
     tab: DetailsTab;
     Section: ComponentType<{ bot: Bot; detail: BotDetail; host: Host }>;
   }[];
-  // Its section in Settings (`SettingsSection`), above Updates.
-  settings?: ComponentType<{ state: AppState }>;
+  // Its section in Settings (`SettingsSection`), above Updates; `onSelect`
+  // opens a bot's conversation in place of Settings.
+  settings?: ComponentType<SettingsProps>;
   // Its section in the sidebar, above the list of bots.
   sidebar?: ComponentType<SidebarProps>;
   // Its page, opened by a button of its own at the foot of the sidebar.

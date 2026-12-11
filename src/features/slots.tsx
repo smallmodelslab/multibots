@@ -22,6 +22,7 @@ import type {
   CardProps,
   DetailsTab,
   FeaturePane,
+  SettingsProps,
   SidebarProps,
 } from "./feature";
 import { features } from "./features";
@@ -192,9 +193,9 @@ export const DetailsSections = ({
     ) : null,
   );
 
-export const SettingsSections = ({ state }: { state: AppState }) =>
+export const SettingsSections = (props: SettingsProps) =>
   withSettings.map(({ name, settings: Section }) => (
-    <Part key={name}>{Section ? <Section state={state} /> : null}</Part>
+    <Part key={name}>{Section ? <Section {...props} /> : null}</Part>
   ));
 
 export const SidebarSections = (props: SidebarProps) =>

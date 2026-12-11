@@ -7,6 +7,7 @@ import {
   type Card,
   type Commands,
   type FeatureCommands,
+  type GrokRecipe,
 } from "@wrkrsh/multibots-runtime";
 import type { Disk } from "./disk";
 import type { Replica } from "./replica";
@@ -36,6 +37,8 @@ export type FeatureHost = {
   // This server, by its id and name.
   id: string;
   name: string;
+  // The user's time zone, which what a bot is told of times is in.
+  timeZone: () => string;
   // Where this server keeps files (./disk.ts), for what is no JSON.
   disk: Disk;
   // The feature's files in a bot's folder.
@@ -135,6 +138,17 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   };
   // The kinds of card it shows, by kind.
   cards?: { [kind: string]: CardKind<never> };
+  // What it keeps of a bot brought over from Grok Bot, from its recipe, in
+  // the new bot's folder before the bot is there; failing, no bot is made.
+  onImport?: (
+    recipe: GrokRecipe,
+    at: { botId: string; host: FeatureHost },
+  ) => Promise<void>;
+  // What goes with a bot the user deletes beyond its folder, such as what the
+  // feature keeps of it in the folder the bots share, on the server deleting
+  // it, while its folder is still there. What fails is logged, and the bot is
+  // deleted all the same.
+  onDelete?: (at: { botId: string; host: FeatureHost }) => Promise<void>;
   // What its `<name>.json`, in a bot's folder or the one they share, holds
   // once a newer version of it comes from another server over the one here:
   // the newer, with what it lacks of the older, or nothing when the newer has
@@ -276,6 +290,7 @@ export const featureSet = (features: Feature[], base: Base) => {
               base.changed(sharedId, feature);
           },
         },
+        timeZone: base.timeZone,
         window: base.window,
       };
       hosts.set(feature, made);
@@ -321,6 +336,18 @@ export const featureSet = (features: Feature[], base: Base) => {
           `${base.name} has no ${name} ${command}. Update Multibots there.`,
         );
       return commands[command]!(input, { botId, host: inTurn(name, botId) });
+    },
+    imported: async (botId: string, recipe: GrokRecipe) => {
+      for (const { name, onImport } of features)
+        await onImport?.(recipe, { botId, host: host(name) });
+    },
+    deleted: async (botId: string) => {
+      for (const { name, onDelete } of features)
+        try {
+          await onDelete?.({ botId, host: host(name) });
+        } catch (error) {
+          base.failed(botId, error);
+        }
     },
     // What a feature makes of the version of its file here and a newer one
     // come over it, or null for the newer: so too when it makes the newer, or
