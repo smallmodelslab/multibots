@@ -164,8 +164,8 @@ export const botFiles = (
       protocol.handle(filesScheme, (request) =>
         serve(request).catch(() => new Response(null, { status: 404 })),
       ),
-    // Copied out of the memory small buffers share, which the page would get
-    // with it.
+    // In memory of its own: what goes to the window is all of the memory a
+    // view is on, which small buffers share.
     read: async (botId: string, path: string) =>
       new Uint8Array(
         Buffer.concat(await (await find(botId, path)).stream().toArray()),
