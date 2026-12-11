@@ -1,18 +1,14 @@
 import type { BotStatus } from "@wrkrsh/multibots-runtime";
 import {
   ask,
-  beat,
-  beatMs,
   goneStatus,
-  signRequest,
-  silentMs,
   Unpaired,
-  urlOf,
   type FromCloud,
   type HostEvent,
   type HostInfo,
   type ToCloud,
 } from "../shared/peer";
+import { signedSocket } from "./signedSocket";
 
 // This computer's connection to the user's Multibots Cloud
 // (src/shared/peer.ts), kept open until stopped, connecting again whenever it
@@ -34,13 +30,10 @@ export const linkCloud = (
   },
 ) => {
   let stopped = false;
-  let socket: WebSocket | null = null;
+  let socket: ReturnType<typeof signedSocket> | null = null;
   let retry: NodeJS.Timeout | undefined;
   let wait = 1000;
-  const send = (said: ToCloud) => {
-    if (socket?.readyState === WebSocket.OPEN)
-      socket.send(JSON.stringify(said));
-  };
+  const send = (said: ToCloud) => socket?.send(said);
   const again = () => {
     if (stopped) return;
     retry = setTimeout(() => void connect(), wait);
@@ -71,68 +64,37 @@ export const linkCloud = (
       return again();
     }
     if (stopped) return;
-    const at = String(Date.now());
-    const path = "/openbots/link";
-    // Node's and Bun's WebSocket take headers, which the DOM's type knows
-    // nothing of.
-    const opened = new WebSocket(
-      `${urlOf(address).replace(/^http/, "ws")}${path}`,
-      {
-        headers: {
-          "x-openbots-at": at,
-          "x-openbots-signature": signRequest(code, {
-            address,
-            at,
-            body: "",
-            method: "GET",
-            path,
-          }),
-        },
-      } as unknown as string[],
-    );
-    socket = opened;
     let online = false;
-    let heard = Date.now();
-    const beats = setInterval(() => {
-      if (Date.now() - heard > silentMs) drop();
-      else if (opened.readyState === WebSocket.OPEN) opened.send(beat.ask);
-    }, beatMs);
-    let dropped = false;
-    const drop = () => {
-      if (dropped) return;
-      dropped = true;
-      clearInterval(beats);
-      opened.close();
-      if (socket === opened) socket = null;
-      if (online) options.onOffline();
-      again();
-    };
-    opened.onopen = () => {
-      wait = 1000;
-      online = true;
-      send({ event: { host: options.self() } });
-      for (const [botId, status] of options.statuses())
-        send({ event: { botId, status } });
-      options.onOnline(info);
-    };
-    opened.onmessage = ({ data }) => {
-      heard = Date.now();
-      if (data === beat.answer) return;
-      const said = JSON.parse(String(data)) as FromCloud;
-      if ("event" in said) options.onEvent(said.event, said.from);
-      else if ("gone" in said) options.onGone(said.gone);
-      else
-        void options.answer(said.path, said.body).then(
-          (result) => send({ answer: said.ask, result: result ?? null }),
-          (error: unknown) =>
-            send({
-              answer: said.ask,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-        );
-    };
-    opened.onerror = () => drop();
-    opened.onclose = () => drop();
+    const opened = signedSocket(address, code, {
+      onDrop: () => {
+        if (socket === opened) socket = null;
+        if (online) options.onOffline();
+        again();
+      },
+      onOpen: () => {
+        wait = 1000;
+        online = true;
+        send({ event: { host: options.self() } });
+        for (const [botId, status] of options.statuses())
+          send({ event: { botId, status } });
+        options.onOnline(info);
+      },
+      onSaid: (said) => {
+        const from = said as FromCloud;
+        if ("event" in from) options.onEvent(from.event, from.from);
+        else if ("gone" in from) options.onGone(from.gone);
+        else
+          void options.answer(from.path, from.body).then(
+            (result) => send({ answer: from.ask, result: result ?? null }),
+            (error: unknown) =>
+              send({
+                answer: from.ask,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+          );
+      },
+    });
+    socket = opened;
   };
 
   const stop = () => {

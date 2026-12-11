@@ -769,6 +769,10 @@ export const notesWindow: WindowFeature = {
   and no way to the window (`src/shared/frame.ts`). What it sends with
   `postMessage` is a stranger's word: check each, and act only on what the
   user pressed. `window.multibots.savePdf(url, title)` saves a frame as a PDF.
+- **A bot of a feature's own**, which no server of the user's runs, such as
+  one someone else shares, has an id of `<name>-` and then the feature's own.
+  What a window asks of it goes to `elsewhere`, on any server, which answers
+  as a server does for its bots, and `host.changed(botId)` says it changed.
 - **In the window**, a card's look is a component given the card, why it is
   held and `decide`; build it from `CardFrame` and `CardAction`
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint

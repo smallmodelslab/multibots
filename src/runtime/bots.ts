@@ -84,6 +84,7 @@ import {
   featureOf,
   featureSet,
   fireCommand,
+  type BotCommand,
   type Feature,
   type Features,
   type NewBot,
@@ -588,6 +589,9 @@ export class Bots {
       // as their instructions say it.
       system: string;
       reach: string;
+      // Who a bot is told it is, on which model, and whose instructions it
+      // has: the user's own, unless told otherwise.
+      introduction?: (botId: string, model: string) => string;
       // The user's time zone.
       timeZone: () => string;
       // The largest file this server keeps.
@@ -674,7 +678,7 @@ export class Bots {
           this.changeCard(botId, feature, cardId, change as never),
         show: (botId, kind, data) => this.showCard(botId, feature, kind, data),
       }),
-      changed: (id, feature) => options.onChange(id, { feature }),
+      changed: (id, extra) => options.onChange(id, extra),
       fire: (feature, event) => this.fire(feature, event),
       take: (botId, event) => this.takeFired(botId, event),
       routines: {
@@ -784,6 +788,12 @@ export class Bots {
   // Whether a feature's command waits for no turn of the bot's.
   anytime(feature: string, command: string) {
     return this.features.anytime(feature, command);
+  }
+
+  // Whether a bot is a feature's own, elsewhere, which this server asks for
+  // it as any other would.
+  elsewhere(botId: string) {
+    return this.features.elsewhere(botId) !== null;
   }
 
   // The version here of a file of a bot's, or of the folder the bots share,
@@ -1869,6 +1879,14 @@ export class Bots {
   }
 
   private async act(command: Command): Promise<ResultOf<Command["type"]>> {
+    const elsewhere =
+      "botId" in command && command.botId !== undefined
+        ? this.features.elsewhere(command.botId)
+        : null;
+    if (elsewhere)
+      return (await elsewhere(command as BotCommand)) as ResultOf<
+        Command["type"]
+      >;
     switch (command.type) {
       case "bots.list":
         return this.list();
@@ -3898,10 +3916,14 @@ export class Bots {
     const drafts = messages.flatMap(({ draft }) => (draft ? [draft] : []));
     const cards = messages.flatMap(({ cards }) => cards ?? []);
     return [
-      `You are ${saved.name}, a bot in Multibots. This run is on ${this.options.hostName} (${this.options.system}), one of the user's Multibots servers, on ${model}; another run may be on another. Your conversation, routines, whiteboard and folder are the same on each.`,
-      saved.instructions.trim()
-        ? `The user's instructions for you:\n${saved.instructions.trim()}`
-        : "",
+      ...(this.options.introduction
+        ? [this.options.introduction(botId, model)]
+        : [
+            `You are ${saved.name}, a bot in Multibots. This run is on ${this.options.hostName} (${this.options.system}), one of the user's Multibots servers, on ${model}; another run may be on another. Your conversation, routines, whiteboard and folder are the same on each.`,
+            saved.instructions.trim()
+              ? `The user's instructions for you:\n${saved.instructions.trim()}`
+              : "",
+          ]),
       `Your folder is ${this.folder(botId, "files")} here. Your shell starts there, and what you keep there is your library, which the user sees; packages installed in node_modules stay on the server that installed them. ${this.options.reach}`,
       this.options.computer.screen() === "ready" ||
       this.options.computer.others().length

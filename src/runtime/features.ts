@@ -8,6 +8,7 @@ import {
   type Attachment,
   type Bot,
   type Card,
+  type Command,
   type Commands,
   type FeatureCommands,
   type GrokRecipe,
@@ -230,8 +231,9 @@ export type FeatureHost = {
   window: (name: string) => boolean;
   // Says what the feature answers about a bot, or with none about them all,
   // changed, so the windows that asked ask again. What it keeps says so
-  // itself.
-  changed: (botId?: string) => void;
+  // itself. Of a bot of its own elsewhere, the bot itself changed, or only
+  // its whiteboard.
+  changed: (botId?: string, only?: { whiteboard: true }) => void;
 };
 
 // A wake whose reply isn't for the bot's own conversation.
@@ -438,6 +440,13 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
     host: FeatureHost,
     now: number,
   ) => number | null | Promise<number | null>;
+  // What answers for the feature's own bots, which no server of the user's
+  // runs, such as one someone else shares: what a window asks of a bot whose
+  // id is `<name>-` and then the feature's own comes here, on any server.
+  elsewhere?: (
+    command: BotCommand,
+    at: { host: FeatureHost },
+  ) => Promise<unknown>;
   // What its `<name>.json`, JSON under `<name>/`, or a sealed file of its own
   // (`file`), in a bot's folder or the one they share, holds once a newer
   // version of it comes from another server over the one here: the newer, with
@@ -447,6 +456,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // removed is marked so, not left out.
   merge?: (file: string, older: unknown, newer: unknown) => unknown;
 };
+
+// What a window asks of one bot.
+export type BotCommand = Extract<Command, { botId: string }>;
 
 // A kind of card, with what its cards hold typed.
 export const defineCard = <D>(kind: CardKind<D>) =>
@@ -465,6 +477,13 @@ export const defineFeature = <C extends FeatureCommands = Record<never, never>>(
 export const fireCommand = "fire";
 
 const named = /^[a-z][a-z0-9]*$/;
+
+// The feature whose own bot elsewhere an id is (`Feature.elsewhere`), if it
+// is one's: every other bot's is a UUID.
+export const elsewhereOf = (botId: string) =>
+  /^[0-9a-f]{8}-/.test(botId)
+    ? undefined
+    : /^([a-z][a-z0-9]*)-/.exec(botId)?.[1];
 
 // The feature a file of a bot's folder, or of the folder the bots share, is
 // named for.
@@ -520,8 +539,9 @@ type Base = Omit<
   // The names a bot's own files have, which no feature takes.
   reserved: string[];
   replica: Pick<Replica, "has" | "scan" | "write">;
-  // A feature's file of a bot's, or of the folder they share, changed.
-  changed: (id: string, feature: string) => void;
+  // A feature's file of a bot's, or of the folder they share, changed; or
+  // a bot of a feature's elsewhere did.
+  changed: (id: string, extra: { feature?: string; whiteboard?: true }) => void;
   cards: (feature: string) => FeatureHost["cards"];
 };
 
@@ -556,7 +576,7 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
       data: value,
     }));
     if (!wrote) throw new Error("That bot is gone.");
-    base.changed(id, feature);
+    base.changed(id, { feature });
   };
   return {
     read,
@@ -634,6 +654,11 @@ export const featureSet = (features: Feature[], base: Base) => {
     }
   }
   const drafter = features.find(({ drafts }) => drafts);
+  // The feature that answers for a bot of its own elsewhere, by the bot's id.
+  const elsewhere = (botId: string) => {
+    const feature = byName.get(elsewhereOf(botId) ?? "");
+    return feature?.elsewhere ? feature : null;
+  };
   const tooled = features.filter(({ tools }) => tools);
   const prompted = features.filter(({ prompt }) => prompt);
   const wrapping = features.filter(({ wrap }) => wrap);
@@ -659,7 +684,11 @@ export const featureSet = (features: Feature[], base: Base) => {
         bots: base.bots,
         canLook: base.canLook,
         cards: base.cards(feature),
-        changed: (botId) => base.changed(botId ?? sharedId, feature),
+        changed: (botId, only = undefined) =>
+          base.changed(
+            botId ?? sharedId,
+            botId && elsewhere(botId) ? { ...only } : { feature },
+          ),
         disk: base.disk,
         fire: (event) => {
           if (firing.get(event.on) !== feature)
@@ -696,7 +725,7 @@ export const featureSet = (features: Feature[], base: Base) => {
           folder: join(base.dir, sharedId, "files", feature),
           scan: async () => {
             if (await base.replica.scan(sharedId))
-              base.changed(sharedId, feature);
+              base.changed(sharedId, { feature });
           },
         },
         window: base.window,
@@ -754,6 +783,16 @@ export const featureSet = (features: Feature[], base: Base) => {
     // The files a copy of a bot starts with.
     copied: features.flatMap(({ copied = [] }) => copied),
     anytime,
+    // Answers what is asked of a bot of a feature's elsewhere; null for any
+    // other.
+    elsewhere: (botId: string) => {
+      const feature = elsewhere(botId);
+      return (
+        feature &&
+        ((command: BotCommand) =>
+          feature.elsewhere!(command, { host: host(feature.name) }))
+      );
+    },
     host,
     inTurn,
     kinds,

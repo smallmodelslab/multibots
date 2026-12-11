@@ -420,6 +420,10 @@ test("a server of before a feature is asked nothing of it", async () => {
   assert.equal(await route([old, before, knows])(command), "answered");
   assert.equal(await route([old, before])(card), "answered");
   assert.deepEqual(asked, ["knows", "before"]);
+  // So is a bot of a feature's own elsewhere.
+  const own: Command = { botId: "notes-1", type: "bot.get" };
+  assert.equal(await route([before, knows])(own), "answered");
+  assert.equal(asked.at(-1), "knows");
 
   // A server that lacks the feature passes its command to one that has it.
   const here = {
@@ -445,4 +449,33 @@ test("a server of before a feature is asked nothing of it", async () => {
     await from([knows])({ ...command, feature: "other" }),
     "answered here",
   );
+});
+
+test("what is asked of a feature's own bot elsewhere goes to the feature", async () => {
+  const dir = await folder();
+  const asked: string[] = [];
+  const far = defineFeature({
+    elsewhere: async (command, { host }) => {
+      asked.push(command.type);
+      host.changed(command.botId);
+      return null;
+    },
+    name: "far",
+  });
+  const { bots, changes } = await started(server({ dir, features: [far] }));
+  try {
+    const { id } = await bots.handle(bot("Ada"));
+    changes.length = 0;
+    await bots.handle({ botId: "far-1", type: "bot.get" });
+    assert.deepEqual(asked, ["bot.get"]);
+    // As any bot's change is told, not a feature's.
+    assert.deepEqual(changes, [{ botId: "far-1" }]);
+    assert.equal(
+      (await bots.handle({ botId: id, type: "bot.get" }))?.bot.id,
+      id,
+    );
+  } finally {
+    await bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
 });

@@ -8,6 +8,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import type { HostInfo } from "../shared/peer";
 import type { Bots } from "./bots";
+import { elsewhereOf } from "./features";
 import type { Computer } from "./computer";
 import type { Imessage } from "./imessage";
 import type { Copy, Manifests, Replica } from "./replica";
@@ -29,7 +30,10 @@ export const reads = new Set<Command["type"]>([
 
 // A server with little memory takes only so much with a message, a feature's
 // `uploads` too, files included.
-const checkSize = (server: HostInfo, command: Command) => {
+export const checkSize = (
+  server: Pick<HostInfo, "largest" | "name">,
+  command: Command,
+) => {
   if (!server.largest) return;
   const { uploads = [] } = (
     command.type === "feature" ? (command.input ?? {}) : command
@@ -68,18 +72,22 @@ export const router =
     // A server of before drafts, of before which server a bot runs on, or of
     // before features or the one asked for, would take what the user decides
     // of either, a feature's command or a bot's message, and do nothing, take
-    // a bot's message for the user's, or leave out the user's comments.
+    // a bot's message for the user's, or leave out the user's comments. One
+    // without the feature a bot is of would look for it among its own.
+    const own = "botId" in command ? elsewhereOf(command.botId ?? "") : null;
     const takes = (server: HostInfo) =>
-      command.type === "draft.decide"
-        ? knowsDrafts(server)
-        : command.type === "feature"
-          ? can(server, featuresName) && can(server, command.feature)
-          : command.type === "card.decide" ||
-              (command.type === "bot.send" && command.from !== undefined)
-            ? can(server, featuresName)
-            : command.type === "bot.send" && command.comments
-              ? command.comments.every(({ feature }) => can(server, feature))
-              : true;
+      own
+        ? can(server, own)
+        : command.type === "draft.decide"
+          ? knowsDrafts(server)
+          : command.type === "feature"
+            ? can(server, featuresName) && can(server, command.feature)
+            : command.type === "card.decide" ||
+                (command.type === "bot.send" && command.from !== undefined)
+              ? can(server, featuresName)
+              : command.type === "bot.send" && command.comments
+                ? command.comments.every(({ feature }) => can(server, feature))
+                : true;
     const old =
       command.type === "bot.update" && command.runsOn
         ? peers.servers().find((server) => !knowsRunsOn(server))
@@ -137,6 +145,7 @@ export const router =
           : undefined;
       return other ? peers.call(other.id, command) : here.handle(command);
     }
+    if (here.elsewhere(botId)) return here.handle(command);
     const read = reads.has(command.type);
     const turnless =
       read ||
