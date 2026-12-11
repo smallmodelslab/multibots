@@ -617,9 +617,9 @@ export class Bots {
       // What a bot's run runs on, in the order they are tried.
       models: (botId: string, signal: AbortSignal) => Fallback[];
       browser: Pick<Browser, "send" | "state">;
-      // What its voice chats run on.
-      chatgpt: Pick<Chatgpt, "state" | "voiceCall">;
-      own: Pick<OwnModels, "voice">;
+      // What its voice chats run on, and what makes images and videos.
+      chatgpt: Pick<Chatgpt, "request" | "state" | "voiceCall">;
+      own: Pick<OwnModels, "makers" | "voice">;
       // What it writes down and reads out outside them, if anything.
       voice?: ServerVoice;
       computer: Pick<
@@ -758,6 +758,7 @@ export class Bots {
         }),
       servers: options.servers,
       writes: (botId) => this.writes(botId),
+      chatgpt: (path, init) => options.chatgpt.request(path, init),
       computer: {
         chrome: () => options.browser.state().connected,
         others: () => options.computer.others(),
@@ -801,6 +802,7 @@ export class Bots {
       id: options.hostId,
       keep: (botId, uploads) => this.keep(botId, uploads),
       largest: options.largest,
+      makers: (of) => options.own.makers(of, options.chatgpt.state().signedIn),
       look: async (feature, botId, text) => {
         const bot = this.bot(botId);
         if (!this.canLook(botId))

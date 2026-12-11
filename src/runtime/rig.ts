@@ -14,6 +14,7 @@ import { Bots } from "./bots";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
 import { features as everyFeature } from "./features/index";
+import type { OwnModel } from "./ownModels";
 import { largestFile, Replica } from "./replica";
 import { router } from "./route";
 import type { Shell } from "./tools";
@@ -121,6 +122,7 @@ export const server = ({
   dir,
   features,
   hostId = "one",
+  makers = {},
   others = () => new Map(),
   own = { voice: () => [] },
   plugins = noPlugins,
@@ -136,8 +138,10 @@ export const server = ({
   hostId?: string;
   says?: Says;
   asked?: string[];
+  // The models it makes images and videos with: none, unless given.
+  makers?: Partial<Record<"images" | "videos", OwnModel[]>>;
   others?: () => Map<string, Server>;
-  own?: ConstructorParameters<typeof Bots>[0]["own"];
+  own?: Pick<ConstructorParameters<typeof Bots>[0]["own"], "voice">;
   voice?: ServerVoice;
   plugins?: typeof noPlugins;
   shell?: Shell["run"];
@@ -174,6 +178,7 @@ export const server = ({
       state: () => ({ connected: false, setUp: false }),
     },
     chatgpt: {
+      request: no("no ChatGPT"),
       state: () => ({ email: null, pending: null, signedIn: false }),
       voiceCall: no("no voice"),
     },
@@ -221,7 +226,7 @@ export const server = ({
       throw error;
     },
     onRunning: () => {},
-    own,
+    own: { makers: (of) => makers[of] ?? [], ...own },
     plugins,
     reach: "",
     relay,

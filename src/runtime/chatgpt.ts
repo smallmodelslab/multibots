@@ -1,6 +1,8 @@
 import type { ChatgptState } from "@wrkrsh/multibots-runtime";
 import {
   chatgptModel,
+  codex,
+  headers,
   listModels,
   loginMs,
   pollLogin,
@@ -150,6 +152,16 @@ export class Chatgpt {
     const chosen = models.find(({ id }) => id === preferred) ?? models[0];
     if (!chosen) throw new Error("This ChatGPT account offers no models.");
     return chatgptModel(tokens, chosen, cacheKey);
+  }
+
+  // Asks ChatGPT's backend for what is no reply of a model's, such as an
+  // image, as Codex does.
+  async request(path: string, init: RequestInit) {
+    const tokens = await this.fresh();
+    return fetch(`${codex}${path}`, {
+      ...init,
+      headers: { ...headers(tokens), ...init.headers },
+    });
   }
 
   // A voice chat with one of this computer's bots.

@@ -373,7 +373,7 @@ export const serve = async (again: string[]) => {
     user: userName(),
     hosts: [],
     chatgpt: { email: null, pending: null, signedIn: false },
-    ownModels: { bots: [], voice: [] },
+    ownModels: { bots: [], images: [], videos: [], voice: [] },
     plugins: { composio: false, connecting: [] },
     pairing: { code: "", unpaired: [] },
     cloud: "off",

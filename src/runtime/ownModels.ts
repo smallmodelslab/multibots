@@ -27,7 +27,7 @@ export type SpeechModel = Saved & { kind: "speech" } & Awaited<
     ReturnType<typeof speechVoices>
   >;
 export type OwnModel =
-  | (Saved & { kind: "bots" | "transcription" })
+  | (Saved & { kind: Exclude<OwnModelKind, "speech"> })
   | SpeechModel;
 type Entry = OwnModel | "chatgpt";
 // In the order they are tried; "chatgpt" is ChatGPT's place.
@@ -53,14 +53,28 @@ const windowOf = (typed: string) => {
 const idOf = (entry: Entry) => (entry === "chatgpt" ? entry : entry.id);
 
 const listOf = (kind: OwnModelKind): ModelList =>
-  kind === "bots" ? "bots" : "voice";
+  kind === "transcription" || kind === "speech" ? "voice" : kind;
+
+// Every list, as `change` makes each.
+const each = <T>(lists: Lists, change: (list: Entry[]) => T) =>
+  ({
+    bots: change(lists.bots),
+    images: change(lists.images),
+    videos: change(lists.videos),
+    voice: change(lists.voice),
+  }) satisfies Record<ModelList, T>;
 
 // The models this computer's user hosts, in the order they are tried with
-// ChatGPT among them: the bots', and the voice's. They stay on this
-// computer, their keys sealed as the ChatGPT sign-in is; another computer
+// ChatGPT among them: the bots', the voice's, and those that make images and
+// videos. They stay on this computer, their keys sealed as the ChatGPT sign-in is; another computer
 // connects its own.
 export class OwnModels {
-  private lists: Lists = { bots: ["chatgpt"], voice: ["chatgpt"] };
+  private lists: Lists = {
+    bots: ["chatgpt"],
+    images: ["chatgpt"],
+    videos: [],
+    voice: ["chatgpt"],
+  };
   // What stops each connection being checked, by the window's attempt, and
   // the models kept but not yet past their cancellation, which no run
   // takes.
@@ -77,8 +91,9 @@ export class OwnModels {
   ) {}
 
   async load() {
-    const saved = await readSealed<{ models?: Lists }>(this.file);
-    if (saved?.models) this.lists = saved.models;
+    const saved = await readSealed<{ models?: Partial<Lists> }>(this.file);
+    // One saved before images and videos had lists has neither.
+    this.lists = { ...this.lists, ...saved?.models };
   }
 
   state(): OwnModelsState {
@@ -91,10 +106,7 @@ export class OwnModels {
             kind: entry.kind,
             model: entry.model,
           };
-    return {
-      bots: this.lists.bots.filter(this.settled).map(of),
-      voice: this.lists.voice.filter(this.settled).map(of),
-    };
+    return each(this.lists, (list) => list.filter(this.settled).map(of));
   }
 
   async served(address: string, key: string) {
@@ -157,10 +169,7 @@ export class OwnModels {
 
   async disconnect(id: string) {
     const keep = (entry: Entry) => entry === "chatgpt" || entry.id !== id;
-    await this.save({
-      bots: this.lists.bots.filter(keep),
-      voice: this.lists.voice.filter(keep),
-    });
+    await this.save(each(this.lists, (list) => list.filter(keep)));
   }
 
   // A list in the order given; any it leaves out keep theirs, after it.
@@ -214,10 +223,9 @@ export class OwnModels {
     const update = (entry: Entry) =>
       entry !== "chatgpt" && entry.id === model.id ? current : entry;
     // Not saved, it still counts for this run.
-    await this.save({
-      bots: this.lists.bots.map(update),
-      voice: this.lists.voice.map(update),
-    }).catch(() => {});
+    await this.save(each(this.lists, (list) => list.map(update))).catch(
+      () => {},
+    );
     return ownChatModel(current);
   }
 
@@ -236,6 +244,14 @@ export class OwnModels {
           entry !== "chatgpt" && entry.kind === "transcription",
       ),
     };
+  }
+
+  // What makes images, or videos, for this server's bots, in the order they
+  // are tried: ChatGPT while signed in.
+  makers(of: "images" | "videos", signedIn: boolean) {
+    return this.lists[of]
+      .filter(this.settled)
+      .filter((entry) => entry !== "chatgpt" || signedIn);
   }
 
   // What voice chats run on, in the user's order: ChatGPT's voice while

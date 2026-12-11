@@ -783,13 +783,19 @@ export type ChatgptState = {
 };
 
 // The models this computer's user hosts, each a server behind an
-// OpenAI-style API, in two lists with ChatGPT's place ("chatgpt") among them:
-// the bots' models, which bots try in order, and the voice's transcription
-// and speech models. A voice chat runs on ChatGPT's voice when it comes
+// OpenAI-style API, in lists with ChatGPT's place ("chatgpt") among them:
+// the bots' models, which bots try in order; the voice's transcription and
+// speech models; and those that make images and videos for the bots, tried in
+// order, without ChatGPT for videos, as it makes none. A voice chat runs on ChatGPT's voice when it comes
 // first, else on the user's models once there is one of each kind, which
 // hearing and speaking each try in order.
-export type ModelList = "bots" | "voice";
-export type OwnModelKind = "bots" | "transcription" | "speech";
+export type ModelList = "bots" | "voice" | "images" | "videos";
+export type OwnModelKind =
+  | "bots"
+  | "transcription"
+  | "speech"
+  | "images"
+  | "videos";
 export type OwnModel = {
   id: string;
   kind: OwnModelKind;

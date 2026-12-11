@@ -35,6 +35,7 @@ export const hosted = {
     state: () => ({ connected: false, setUp: false }),
   },
   chatgpt: {
+    request: () => Promise.reject(new Error("There is no ChatGPT here.")),
     state: () => ({ email: null, pending: null, signedIn: false }),
     voiceCall: () =>
       Promise.reject(new Error("Voice chats run on your computers.")),
@@ -70,7 +71,7 @@ export const hosted = {
     forBot: async () => ({ about: "", tools: {} }),
     showDrafts: no("Multiwork"),
   },
-  own: { voice: () => [] },
+  own: { makers: () => [], voice: () => [] },
   plugins: {
     apps: async () => null,
     forBots: async () => ({ about: "", tools: {} }),

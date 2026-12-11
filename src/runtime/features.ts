@@ -22,6 +22,7 @@ import type { Written } from "../shared/features/drafts";
 import type { Server } from "./bots";
 import type { VoiceTurn } from "../shared/voice";
 import type { Disk } from "./disk";
+import type { OwnModel } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { absent, type Replica } from "./replica";
 import { matched } from "./routines";
@@ -275,6 +276,11 @@ export type FeatureHost = {
     options: Omit<Parameters<Shell["run"]>[1], "folder">,
   ) => ReturnType<Shell["run"]>;
   tools: (botId: string, signal: AbortSignal) => Promise<ToolSet>;
+  // What makes images and videos for this server's bots, in the order the
+  // user put them in: models they host, or "chatgpt" for their ChatGPT
+  // sign-in, which `chatgpt` asks.
+  makers: (of: "images" | "videos") => (OwnModel | "chatgpt")[];
+  chatgpt: (path: string, init: RequestInit) => Promise<Response>;
   // Whether a window open on this computer can do something, by name.
   window: (name: string) => boolean;
   // Says what the feature answers about a bot, or with none about them all,
@@ -764,6 +770,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             botId ?? sharedId,
             botId && elsewhere(botId) ? { ...only } : { feature },
           ),
+        chatgpt: base.chatgpt,
         computer: base.computer,
         disk: base.disk,
         fire: (event) => {
@@ -774,6 +781,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         id: base.id,
         largest: base.largest,
         look: (botId, text) => base.look(feature, botId, text),
+        makers: base.makers,
         name: base.name,
         plugins: base.plugins,
         send: async (botId, message) => {

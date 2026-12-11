@@ -81,9 +81,7 @@ export const Settings = ({ onSelect, state }: SettingsProps) => {
                 />
               </SettingsSection>
               <SettingsSection title="Your models">
-                <OwnModelSettings
-                  entries={[...state.ownModels.bots, ...state.ownModels.voice]}
-                />
+                <OwnModelSettings ownModels={state.ownModels} />
               </SettingsSection>
               <SettingsSection
                 note="Either is enough, and both can be set: each list uses the first one that's set up."

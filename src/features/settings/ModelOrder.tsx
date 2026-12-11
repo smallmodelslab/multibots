@@ -201,18 +201,20 @@ const Capability = ({
   </div>
 );
 
-type Voice = Exclude<OwnModelKind, "bots">;
+type Voice = Extract<OwnModelKind, "speech" | "transcription">;
 const other = { speech: "transcription", transcription: "speech" } as const;
 
-// What chat, transcription and speech each run on, in order, with ChatGPT
-// among the models the user hosts. Chat tries each in turn on every call. A
+// What chat, transcription, speech, images and videos each run on, in order,
+// with ChatGPT among the models the user hosts. Chat tries each in turn on
+// every call, as each image and video does. A
 // voice chat runs on ChatGPT's voice, which hears and speaks in one call, or
 // on the user's transcription and speech models together, so ChatGPT keeps
 // one place in both lists: first, or after them. Both lists change the one
 // voice order. Each order shows at once while it is saved.
 export const ModelOrders = ({
   chatgpt,
-  ownModels: { bots, voice },
+  // A runtime of a release before has no list for images or videos.
+  ownModels: { bots, images = [], videos = [], voice },
 }: {
   chatgpt: ChatgptState;
   ownModels: OwnModelsState;
@@ -225,8 +227,17 @@ export const ModelOrders = ({
   const voices = usePendingOrder(voice.map(idOf), (next) =>
     bridge.orderModels("voice", next),
   );
+  const imageOrder = usePendingOrder(images.map(idOf), (next) =>
+    bridge.orderModels("images", next),
+  );
+  const videoOrder = usePendingOrder(videos.map(idOf), (next) =>
+    bridge.orderModels("videos", next),
+  );
   const byId = new Map(
-    [...bots, ...voice].map((entry) => [idOf(entry), entry]),
+    [...bots, ...voice, ...images, ...videos].map((entry) => [
+      idOf(entry),
+      entry,
+    ]),
   );
   const orderOf = (ids: string[]) =>
     ids.map((id) => byId.get(id)).filter((entry) => entry !== undefined);
@@ -270,17 +281,19 @@ export const ModelOrders = ({
       ids[0] === "chatgpt" ? ["chatgpt", ...own] : [...own, "chatgpt"],
     );
   };
+  const allOf = (ids: string[]) =>
+    orderOf(ids).map((entry) =>
+      entry === "chatgpt"
+        ? fromChatgpt(chatgpt.email ?? "Signed in")
+        : fromOwn(entry),
+    );
   return (
     <>
       <Capability
         empty="Sign in to ChatGPT or add a chat model."
         label="Chat"
         save={chat.save}
-        sources={orderOf(chat.order).map((entry) =>
-          entry === "chatgpt"
-            ? fromChatgpt(chatgpt.email ?? "Signed in")
-            : fromOwn(entry),
-        )}
+        sources={allOf(chat.order)}
       />
       {(["transcription", "speech"] as const).map((kind) => (
         <Capability
@@ -292,12 +305,24 @@ export const ModelOrders = ({
           sources={sourcesOf(kind)}
         />
       ))}
+      <Capability
+        empty="Sign in to ChatGPT or add an image model."
+        label="Images"
+        save={imageOrder.save}
+        sources={allOf(imageOrder.order)}
+      />
+      <Capability
+        empty="Add a video model. ChatGPT makes no videos."
+        label="Videos"
+        save={videoOrder.save}
+        sources={allOf(videoOrder.order)}
+      />
       <div className="setting">
         <p className="capability-note">
-          Chat moves to the next when one fails. A voice chat stays on ChatGPT's
-          voice or your models, whichever it starts on, and your models move to
-          the next of their kind when one fails. ChatGPT's voice hears and
-          speaks, so it moves in both lists.
+          Chat, images and videos move to the next when one fails. A voice chat
+          stays on ChatGPT's voice or your models, whichever it starts on, and
+          your models move to the next of their kind when one fails. ChatGPT's
+          voice hears and speaks, so it moves in both lists.
         </p>
       </div>
     </>

@@ -62,9 +62,20 @@ export const baseUrlOf = (address: string) => {
 const authorization = (key: string | null): Record<string, string> =>
   key ? { authorization: `Bearer ${key}` } : {};
 
+// A server that answered that it won't: with its status, and why in its words.
+export class Refused extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(message);
+  }
+}
+
 // A call to the server, its failures said in a person's words, given up
 // once `signal` stops it.
-const request = async (
+export const request = async (
   server: OwnServer,
   path: string,
   init: RequestInit = {},
@@ -90,12 +101,16 @@ const request = async (
         : `${host} didn't answer: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  if (!response.ok)
-    throw new Error(
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Refused(
       response.status === 401 || response.status === 403
         ? `${host} turned the key down (${response.status}).`
-        : `${host} answered ${response.status}: ${(await response.text()).slice(0, 200)}`,
+        : `${host} answered ${response.status}: ${body.slice(0, 200)}`,
+      response.status,
+      body,
     );
+  }
   return response;
 };
 

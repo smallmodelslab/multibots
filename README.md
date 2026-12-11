@@ -371,7 +371,7 @@ detail:
   (a tool's screenshots go to it in a message after the tool's result, and
   ChatGPT's web searches are left out of what it said), and any number of
   a voice's transcription and speech models, as open speech models such as
-  Ming's are served. Each list has its own fallback order with ChatGPT in
+  Ming's are served, and models that make the images and videos of its bots. Each list has its own fallback order with ChatGPT in
   it. Connecting checks the server's `/models` and suggests them, and has a
   speech model say a word: a bot that picks none of the voices its
   `/audio/voices` lists speaks in the server's own when it takes a call
@@ -733,6 +733,9 @@ export const notesWindow: WindowFeature = {
   says how a feature draws the types it takes, in the bot's messages and the
   user's, and what their menu does with them; a file no feature takes is a
   card that opens it.
+- **What makes images and videos** on a server is `host.makers("images")` or
+  `("videos")`: the user's own models, and ChatGPT while signed in, which
+  `host.chatgpt(path, init)` asks. It is none in Multibots Cloud.
 - **Cards** are what a bot shows for the user to decide. `run.card(kind,
   data)` or `host.cards.show(botId, kind, data)` adds one, waiting, in a
   message of its own: the bot is marked in every list (`Bot.waiting`), and

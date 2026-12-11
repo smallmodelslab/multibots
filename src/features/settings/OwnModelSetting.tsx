@@ -29,18 +29,26 @@ import {
 import { Spinner } from "../ui/spinner";
 import { SettingField } from "./SettingField";
 
-// The models the user hosts behind an OpenAI-style API, for chat or a
-// voice chat's transcription or speech. Adding one opens its use, address,
+// The models the user hosts behind an OpenAI-style API, for chat, a voice
+// chat's transcription or speech, or the images and videos bots make. Adding one opens its use, address,
 // model and key, and a chat model's context window, in place of the add
 // row, and Multibots checks the server answers before keeping it; Cancel
 // stops that check.
 
-const uses: OwnModelKind[] = ["bots", "transcription", "speech"];
+const uses: OwnModelKind[] = [
+  "bots",
+  "transcription",
+  "speech",
+  "images",
+  "videos",
+];
 
 export const useOf: Record<OwnModelKind, string> = {
   bots: "Chat",
+  images: "Images",
   speech: "Speech",
   transcription: "Transcription",
+  videos: "Videos",
 };
 
 export const hostOf = (address: string) => {
@@ -78,7 +86,13 @@ const useServedModels = (address: string, key: string) => {
   return listed.asked === asked ? listed.models : [];
 };
 
-const ConnectForm = ({ onClose }: { onClose: () => void }) => {
+const ConnectForm = ({
+  onClose,
+  ownModels,
+}: {
+  onClose: () => void;
+  ownModels: OwnModelsState;
+}) => {
   const ids = {
     address: useId(),
     key: useId(),
@@ -157,11 +171,17 @@ const ConnectForm = ({ onClose }: { onClose: () => void }) => {
             </SelectValue>
           </SelectTrigger>
           <SelectContent align="start">
-            {uses.map((each) => (
-              <SelectItem key={each} value={each}>
-                {useOf[each]}
-              </SelectItem>
-            ))}
+            {uses
+              // A runtime of a release before has no list for these.
+              .filter(
+                (each) =>
+                  (each !== "images" && each !== "videos") || each in ownModels,
+              )
+              .map((each) => (
+                <SelectItem key={each} value={each}>
+                  {useOf[each]}
+                </SelectItem>
+              ))}
           </SelectContent>
         </Select>
       </SettingField>
@@ -298,16 +318,21 @@ const missing = {
 } as const;
 
 export const OwnModelSettings = ({
-  entries,
+  ownModels,
 }: {
-  entries: OwnModelsState[keyof OwnModelsState];
+  ownModels: OwnModelsState;
 }) => {
   const [adding, setAdding] = useState(false);
-  const models = entries.filter((entry) => entry !== "chatgpt");
+  const models = Object.values(ownModels)
+    .flat()
+    .filter((entry) => entry !== "chatgpt");
   return (
     <>
       {models.map((model) => {
-        const other = model.kind === "bots" ? null : missing[model.kind];
+        const other =
+          model.kind === "speech" || model.kind === "transcription"
+            ? missing[model.kind]
+            : null;
         return (
           <ModelRow
             hint={
@@ -322,7 +347,7 @@ export const OwnModelSettings = ({
       })}
       <div className="setting">
         {adding ? (
-          <ConnectForm onClose={() => setAdding(false)} />
+          <ConnectForm onClose={() => setAdding(false)} ownModels={ownModels} />
         ) : (
           <div className="setting-row">
             <Button
