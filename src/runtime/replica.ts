@@ -81,7 +81,7 @@ type Info = { size: number; mtimeMs: number };
 
 // A file or folder that is not there is null; failing to read one that is
 // fails, so it is never taken for removed.
-const absent = (error: NodeJS.ErrnoException) => {
+export const absent = (error: NodeJS.ErrnoException) => {
   if (error.code === "ENOENT") return null;
   throw error;
 };

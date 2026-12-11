@@ -17,7 +17,7 @@ import {
 import type { Written } from "../shared/features/drafts";
 import type { Disk } from "./disk";
 import type { Plugins } from "./plugins";
-import type { Replica } from "./replica";
+import { absent, type Replica } from "./replica";
 import { matched } from "./routines";
 import { triggersOf } from "../shared/routines";
 import type { Shell } from "./tools";
@@ -451,7 +451,7 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
     if (!base.replica.has(id, file)) return fallback;
     if (file.endsWith(".sealed"))
       return (await base.disk.readSealed<T>(path)) ?? fallback;
-    const saved = await base.disk.readFile(path).catch(() => null);
+    const saved = await base.disk.readFile(path).catch(absent);
     return saved === null ? fallback : (JSON.parse(saved.toString()) as T);
   };
   const write = async (file: string, value: unknown) => {
