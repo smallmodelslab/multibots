@@ -843,8 +843,8 @@ export const notesWindow: WindowFeature = {
   user's computers before Multibots Cloud. It changes as servers come and go.
 - **In the background**, `start` keeps something going on every server that
   runs the bots, such as a connection, and answers what ends it; `tick` looks
-  at what is due every 15 seconds. Multibots Cloud sleeps between, and wakes by
-  when `next` says. What changes a bot does so only on the server writing it.
+  at what is due every 15 seconds. Multibots Cloud sleeps between
+  (`host.sleeps`), so it keeps no connection, and wakes by when `next` says. What changes a bot does so only on the server writing it.
 - **Having a bot look at something** nobody asked it to, as when a time comes:
   `host.look(botId, text)`, in the bot's turn, while `host.canLook(botId)`. It
   is a run that can change nothing (`Run.looks`): it has web search, the tools

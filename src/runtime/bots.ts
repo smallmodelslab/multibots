@@ -821,6 +821,7 @@ export class Bots {
         );
       },
       leads: (feature) => this.leads(feature),
+      sleeps: !options.timers,
       dir: options.dir,
       disk: options.disk,
       id: options.hostId,

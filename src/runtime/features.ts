@@ -255,6 +255,9 @@ export type FeatureHost = {
   // the same servers with the feature, and Multibots Cloud only while no
   // computer is online. It changes as servers come and go.
   leads: () => boolean;
+  // Whether this server sleeps between what wakes it, as Multibots Cloud
+  // does: it keeps no connection open, and looks when `next` says instead.
+  sleeps: boolean;
   // Whether this server writes a bot now.
   writes: (botId: string) => boolean;
   // Changes what is kept of a bot this server writes in the bot's turn, for
@@ -837,6 +840,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             .map(({ cloud, id, name }) => ({ cloud, id, name })),
         routines: { ...base.routines, kinds: triggers },
         shell: base.shell,
+        sleeps: base.sleeps,
         timeZone: base.timeZone,
         tools: (botId, signal) => base.tools(feature, botId, signal),
         turn: base.turn,
