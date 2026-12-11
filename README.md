@@ -524,9 +524,11 @@ export const notesWindow: WindowFeature = {
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint
   rather than hide it. A section in a bot's details names its tab, and
   renders a `Section`; one in Settings a `SettingsSection`, and may open a
-  bot's conversation with `onSelect`. `sidebar` is a
-  section above the list of bots, and `pane` a page with its button at the
-  foot of the sidebar. `featureClient<Commands>(name)` asks the feature's
+  bot's conversation with `onSelect`. `sidebar` is a section above the list of
+  bots, `menu` a bot's items in the menu right-clicking it there opens, whose
+  `MenuItem`s take why they can't be used now as `hold`, and `pane` a page with
+  its button at the foot of the sidebar. `featureClient<Commands>(name)` asks
+  the feature's
   commands: `use` shows what one answers, asked again when its server says it
   changed, and `call` asks one now. Load what is more than a few lines with
   React's `lazy`, so the window starts as fast with the feature as without. A

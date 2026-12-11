@@ -53,6 +53,13 @@ export type SettingsProps = {
   onSelect: SidebarProps["onSelect"];
 };
 
+// What a feature's items in a bot's menu are given.
+export type BotMenuProps = {
+  bot: Bot;
+  hosts: Host[];
+  onSelect: (bot: Pick<Bot, "id">) => void;
+};
+
 export type WindowFeature = {
   // The feature's name, as the runtime has it (src/runtime/features.ts),
   // which the window tells the runtime it can do.
@@ -69,6 +76,9 @@ export type WindowFeature = {
   settings?: ComponentType<SettingsProps>;
   // Its section in the sidebar, above the list of bots.
   sidebar?: ComponentType<SidebarProps>;
+  // Its items (`MenuItem`) in the menu right-clicking a bot in the sidebar
+  // opens, after Pin. Not `lazy`: an open menu doesn't grow.
+  menu?: ComponentType<BotMenuProps>;
   // Its page, opened by a button of its own at the foot of the sidebar.
   pane?: {
     label: string;

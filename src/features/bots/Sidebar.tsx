@@ -28,7 +28,7 @@ import {
   HoverCardLine,
 } from "../shell/HoverCard";
 import { PlusIcon } from "../shell/icons";
-import { PaneButtons, SidebarSections } from "../slots";
+import { BotMenuItems, PaneButtons, SidebarSections } from "../slots";
 import { SidebarUpdate } from "../shell/SidebarUpdate";
 import { toastError } from "../shell/Toasts";
 import { UserAvatar } from "../shell/UserAvatar";
@@ -292,6 +292,7 @@ export const Sidebar = ({
               </ContextMenuTrigger>
               <ContextMenuContent>
                 <MenuItem onClick={() => pin(bot, false)}>Unpin</MenuItem>
+                <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
                 <MenuItem
                   onClick={() => void remove(bot)}
                   variant="destructive"
@@ -353,6 +354,7 @@ export const Sidebar = ({
                 </ContextMenuTrigger>
                 <ContextMenuContent>
                   <MenuItem onClick={() => pin(bot, true)}>Pin</MenuItem>
+                  <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
                 </ContextMenuContent>
               </ContextMenu>
             ))

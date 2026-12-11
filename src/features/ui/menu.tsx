@@ -4,6 +4,7 @@ import { ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 
 const popupClass =
   "z-50 max-h-(--available-height) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-(--float-shadow) duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
@@ -86,21 +87,39 @@ function ContextMenuContent({
   );
 }
 
-// An item of either menu.
+// An item of either menu. `hold` is why it can't be used now, which its hint
+// says, disabled.
 function MenuItem({
   className,
+  hold = null,
   variant = "default",
   ...props
 }: MenuPrimitive.Item.Props & {
+  hold?: string | null;
   variant?: "default" | "destructive";
 }) {
-  return (
+  const item = (
     <MenuPrimitive.Item
       data-slot="menu-item"
       data-variant={variant}
-      className={cn(itemClass, className)}
+      className={cn(
+        itemClass,
+        hold !== null && "opacity-50 focus:bg-transparent",
+        className,
+      )}
       {...props}
+      {...(hold === null
+        ? {}
+        : { "aria-disabled": true, closeOnClick: false, onClick: undefined })}
     />
+  );
+  return hold === null ? (
+    item
+  ) : (
+    <Tooltip>
+      <TooltipTrigger render={item} />
+      <TooltipContent side="right">{hold}</TooltipContent>
+    </Tooltip>
   );
 }
 

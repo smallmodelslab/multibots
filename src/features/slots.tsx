@@ -19,6 +19,7 @@ import { serializeError } from "@wrkrsh/client-log";
 import type { AppState } from "../shared/bridge";
 import { botKey, bridge, call, messageOf, refresh, useAppState } from "./data";
 import type {
+  BotMenuProps,
   CardProps,
   DetailsTab,
   FeaturePane,
@@ -50,6 +51,7 @@ const sections = features.flatMap(({ details = [], name }) =>
 );
 const withSettings = features.filter(({ settings }) => settings);
 const withSidebar = features.filter(({ sidebar }) => sidebar);
+const withMenu = features.filter(({ menu }) => menu);
 const withPane = features.filter(({ pane }) => pane);
 
 // The runtime hears what this window can do, as it tells windows what it can:
@@ -201,6 +203,11 @@ export const SettingsSections = (props: SettingsProps) =>
 export const SidebarSections = (props: SidebarProps) =>
   withSidebar.map(({ name, sidebar: Section }) => (
     <Part key={name}>{Section ? <Section {...props} /> : null}</Part>
+  ));
+
+export const BotMenuItems = (props: BotMenuProps) =>
+  withMenu.map(({ name, menu: Items }) => (
+    <Part key={name}>{Items ? <Items {...props} /> : null}</Part>
   ));
 
 const paneOf = (name: string): FeaturePane => `feature:${name}`;
