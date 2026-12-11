@@ -1,11 +1,4 @@
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  timingSafeEqual,
-} from "node:crypto";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { jsonSchema, tool, type JSONSchema7, type ToolSet } from "ai";
 
 import type {
@@ -14,6 +7,7 @@ import type {
   MultiworkState,
 } from "@wrkrsh/multibots-runtime";
 import { logError } from "./log";
+import { beginSignIn, type Begun } from "./oauth";
 import { readSealed, removeSealed, writeSealed } from "./seal";
 import type { SavedWebhook } from "./webhook";
 import { Webhooks } from "./webhooks";
@@ -51,8 +45,6 @@ const originOf = (url: string) => {
 const publishMs = 100_000;
 // Bots' changes, such as what one is working on, published together.
 const settleMs = 3_000;
-// How long the user has to allow the link in their browser.
-const linkMs = 15 * 60_000;
 // The catalog is read again this often, for a run.
 const catalogMs = 10 * 60_000;
 const maxBots = 50;
@@ -249,7 +241,6 @@ type CatalogTool = {
   annotations?: { readOnlyHint?: boolean };
 };
 
-const base64url = (bytes: Buffer) => bytes.toString("base64url");
 const failure = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -283,12 +274,6 @@ export const signedWake = (
 // Multiwork answered that the key no longer links anyone: the user
 // disconnected this computer in Multiwork's Settings.
 class Dropped extends Error {}
-class Cancelled extends Error {}
-
-const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (each) => `&#${each.charCodeAt(0)};`);
-const page = (title: string, text: string) =>
-  `<!doctype html><meta charset="utf-8"><title>${escapeHtml(title)}</title><body style="font:16px system-ui;margin:20vh auto;max-width:28em;text-align:center"><h1 style="font-size:20px">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>`;
 
 export class Multiwork {
   private saved: Saved | null = null;
@@ -430,152 +415,36 @@ export class Multiwork {
     // Cancelling also aborts what is in flight, so a superseded link
     // makes no connection it would leave behind.
     const stop = new AbortController();
-    const cancelled = new Promise<never>((_, fail) => {
-      stop.signal.addEventListener("abort", () => fail(new Cancelled()));
-    });
-    cancelled.catch(() => undefined);
     this.linking = { attempt, cancel: () => stop.abort() };
     this.options.onChange();
-    const callback: Server = createServer();
-    // The browser's tab, answered once the link is kept or refused.
-    const tab: { reply?: (linked: boolean, text: string) => void } = {};
+    let signIn: Begun | null = null;
     try {
       const url = target ? originOf(target.url) : appUrl();
-      const resource = `${url}/mcp`;
-      const json = async (to: string, init?: RequestInit) => {
-        const response = await Promise.race([
-          fetch(to, {
-            ...init,
-            signal: AbortSignal.any([AbortSignal.timeout(30_000), stop.signal]),
-          }),
-          cancelled,
-        ]);
-        const body = (await response.json().catch(() => null)) as Record<
-          string,
-          unknown
-        > | null;
-        if (!response.ok || !body)
-          throw new Error(
-            typeof body?.error_description === "string"
-              ? body.error_description
-              : `Multiwork answered ${response.status}.`,
-          );
-        return body;
-      };
-      const protectedResource = await json(
-        `${url}/.well-known/oauth-protected-resource/mcp`,
-      );
-      const issuer =
-        (
-          protectedResource.authorization_servers as string[] | undefined
-        )?.[0] ?? url;
-      const server = await json(
-        `${issuer.replace(/\/+$/, "")}/.well-known/oauth-authorization-server`,
-      );
-      await new Promise<void>((done, fail) => {
-        callback.once("error", fail);
-        callback.listen(0, "127.0.0.1", done);
-      });
-      const redirect = `http://127.0.0.1:${(callback.address() as AddressInfo).port}/multiwork`;
-      const { client_id: clientId } = await json(
-        String(server.registration_endpoint),
-        {
-          body: JSON.stringify({
-            client_name: `Multibots on ${this.options.computerName}`,
-            redirect_uris: [redirect],
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
-        },
-      );
-      const verifier = base64url(randomBytes(32));
-      const state = base64url(randomBytes(16));
-      const code = new Promise<string>((done, fail) => {
-        callback.on("request", (request, response) => {
-          const at = new URL(request.url ?? "/", redirect);
-          if (
-            at.pathname !== "/multiwork" ||
-            at.searchParams.get("state") !== state ||
-            tab.reply
-          ) {
-            response.writeHead(404).end();
-            return;
-          }
-          tab.reply = (linked, text) => {
-            tab.reply = () => {};
-            response
-              .writeHead(200, { "content-type": "text/html; charset=utf-8" })
-              .end(
-                page(
-                  linked
-                    ? "Multibots is linked to Multiwork"
-                    : "Multibots isn't linked",
-                  text,
-                ),
-              );
-          };
-          const given = at.searchParams.get("code");
-          if (given) {
-            done(given);
-            return;
-          }
-          const refused = at.searchParams.get("error");
-          fail(
-            new Error(
-              refused === "access_denied"
-                ? "Linking was turned down in the browser."
-                : refused === "account_mismatch"
-                  ? `Your browser is signed in to Multiwork as another account. Sign in there as ${target?.email}, then link again.`
-                  : `Multiwork didn't link this computer${refused ? ` (${refused})` : ""}.`,
-            ),
-          );
-        });
-      });
-      code.catch(() => undefined);
-      const authorize = new URL(String(server.authorization_endpoint));
-      for (const [name, value] of Object.entries({
-        client_id: String(clientId),
-        code_challenge: base64url(
-          createHash("sha256").update(verifier).digest(),
-        ),
-        code_challenge_method: "S256",
-        redirect_uri: redirect,
-        resource,
-        response_type: "code",
-        // A bot runtime, which publishes and acts as the user's bots, not
-        // an app that only uses Multiwork; its consent page says so.
-        scope: "bots",
-        state,
+      signIn = await beginSignIn({
         // Multiwork refuses the link as another account than this.
-        ...(target ? { user: target.userId } : {}),
-      }))
-        authorize.searchParams.set(name, value);
-      this.options.openUrl(authorize.toString());
-      let expire: NodeJS.Timeout | undefined;
-      const given = await Promise.race([
-        code,
-        cancelled,
-        new Promise<never>((_, fail) => {
-          expire = setTimeout(
-            () => fail(new Error("Linking took too long. Try again.")),
-            linkMs,
-          );
-        }),
-      ]).finally(() => clearTimeout(expire));
-      const answer = await json(String(server.token_endpoint), {
-        body: new URLSearchParams({
-          client_id: String(clientId),
-          code: given,
-          code_verifier: verifier,
-          grant_type: "authorization_code",
-          redirect_uri: redirect,
-          resource,
-        }),
-        method: "POST",
+        also: target ? { user: target.userId } : undefined,
+        client: `Multibots on ${this.options.computerName}`,
+        done: {
+          failed: "Multibots isn't linked",
+          signedIn: "Multibots is linked to Multiwork",
+        },
+        name: "Multiwork",
+        refused: (code) =>
+          code === "access_denied"
+            ? "Linking was turned down in the browser."
+            : code === "account_mismatch"
+              ? `Your browser is signed in to Multiwork as another account. Sign in there as ${target?.email}, then link again.`
+              : `Multiwork didn't link this computer (${code}).`,
+        // A bot runtime, which publishes and acts as the user's bots, not an
+        // app that only uses Multiwork; its consent page says so.
+        scope: "bots",
+        signal: stop.signal,
+        url: `${url}/mcp`,
       });
+      this.options.openUrl(signIn.url);
+      const { answer } = await signIn.signedIn;
       const key = answer.access_token;
       const account = accountOf(answer.account);
-      if (typeof key !== "string") throw new Error("Multiwork gave no key.");
       if (!account)
         throw new Error("Multiwork didn't say which account it linked.");
       // Nothing is replaced, nor published, for another account.
@@ -595,13 +464,13 @@ export class Multiwork {
       this.publishError = null;
       this.catalog = null;
       await this.write();
-      tab.reply?.(true, "You can close this tab.");
+      signIn.end(true, "You can close this tab.");
       if (before && (before.user !== account.id || before.url !== url))
         void this.withdraw(before);
       this.publish();
     } catch (error) {
       const stopped = stop.signal.aborted || attempt !== this.attempt;
-      tab.reply?.(
+      signIn?.end(
         false,
         stopped ? "Go back to Multibots to try again." : failure(error),
       );
@@ -609,8 +478,7 @@ export class Multiwork {
       this.error = failure(error);
       throw error;
     } finally {
-      tab.reply?.(false, "Go back to Multibots to try again.");
-      callback.close();
+      signIn?.end(false, "Go back to Multibots to try again.");
       if (this.linking?.attempt === attempt) this.linking = null;
       this.options.onChange();
     }
