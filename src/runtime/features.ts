@@ -509,7 +509,14 @@ export const featureSet = (features: Feature[], base: Base) => {
     for (const [on, kind] of Object.entries(feature.triggers ?? {})) {
       if (triggers.has(on))
         throw new Error(`Two features have a trigger of the kind ${on}.`);
-      triggers.set(on, kind as unknown as TriggerKind);
+      const { check, ...rest } = kind as unknown as TriggerKind;
+      triggers.set(on, {
+        ...rest,
+        // With its own feature's files, whichever feature asks.
+        ...(check && {
+          check: (spec, at) => check(spec, { ...at, host: host(feature.name) }),
+        }),
+      });
       firing.set(on, feature.name);
     }
   }
