@@ -682,7 +682,16 @@ export class Bots {
           const made = await this.create(bot);
           return this.view(made.saved.id, made);
         },
+        files: (botId) =>
+          options.replica
+            .paths(botId)
+            .flatMap(([path, at]): [string, number][] =>
+              path.startsWith("files/") && !/\/(?:\.|node_modules\/)/.test(path)
+                ? [[path.slice("files/".length), at]]
+                : [],
+            ),
         list: () => this.list(),
+        messages: (botId) => this.bots.get(botId)?.messages ?? [],
         send: (from, to, text, files = []) =>
           this.sendTo(from, to, text, files),
         recipe: async (botId) => {

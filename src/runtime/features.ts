@@ -127,6 +127,11 @@ export type FeatureHost = {
   bots: {
     // Every bot of the user's, as a window lists them.
     list: () => Bot[];
+    // What a bot has here, from memory, to read and never to change: its
+    // conversation, oldest first, and the files of its library by path, with
+    // when each was written. Nothing for one that is gone.
+    messages: (botId: string) => readonly Message[];
+    files: (botId: string) => [path: string, writtenAt: number][];
     // A message from a bot this server writes to another, in both their
     // conversations, which wakes the other; settles once it is there. The
     // `files` go with it, by their paths in the sender's folder. In a bot's

@@ -306,6 +306,14 @@ export class Replica {
     return Boolean(this.manifests.get(botId)?.[deleted]);
   }
 
+  // The files of a bot's folder, with when each was written.
+  paths(botId: string) {
+    return Object.entries(this.manifests.get(botId) ?? {}).flatMap(
+      ([path, entry]): [path: string, at: number][] =>
+        "gone" in entry ? [] : [[path, entry.v[0]]],
+    );
+  }
+
   // The largest file that goes to a server from here, or to any without one.
   private limit(hostId = this.options.hostId) {
     return Math.min(
