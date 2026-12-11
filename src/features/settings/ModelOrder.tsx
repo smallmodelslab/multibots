@@ -11,7 +11,7 @@ import type {
 import { bridge, messageOf } from "../data";
 import { Hint } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";
-import { hostOf } from "./OwnModelSetting";
+import { hostOf, updateFirst } from "./OwnModelSetting";
 
 // One source in a capability's order: ChatGPT or a model the user hosts,
 // skipped while it can't run, with why.
@@ -213,12 +213,13 @@ const other = { speech: "transcription", transcription: "speech" } as const;
 // voice order. Each order shows at once while it is saved.
 export const ModelOrders = ({
   chatgpt,
-  // A runtime of a release before has no list for images or videos.
-  ownModels: { bots, images = [], videos = [], voice },
+  ownModels,
 }: {
   chatgpt: ChatgptState;
   ownModels: OwnModelsState;
 }) => {
+  // A runtime of a release before has no list for images or videos.
+  const { bots, images = [], videos = [], voice } = ownModels;
   const idOf = (entry: OwnModel | "chatgpt") =>
     entry === "chatgpt" ? entry : entry.id;
   const chat = usePendingOrder(bots.map(idOf), (next) =>
@@ -306,13 +307,21 @@ export const ModelOrders = ({
         />
       ))}
       <Capability
-        empty="Sign in to ChatGPT or add an image model."
+        empty={
+          "images" in ownModels
+            ? "Sign in to ChatGPT or add an image model."
+            : updateFirst
+        }
         label="Images"
         save={imageOrder.save}
         sources={allOf(imageOrder.order)}
       />
       <Capability
-        empty="Add a video model. ChatGPT makes no videos."
+        empty={
+          "videos" in ownModels
+            ? "Add a video model. ChatGPT makes no videos."
+            : updateFirst
+        }
         label="Videos"
         save={videoOrder.save}
         sources={allOf(videoOrder.order)}

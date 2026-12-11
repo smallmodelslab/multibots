@@ -45,15 +45,10 @@ const firstOf = async <T>(
 };
 
 // Keeps it in the bot's library and shows it.
-const keep = async (
-  run: Run,
-  what: string,
-  path: string,
-  { data, height, width }: { data: Buffer; width: number; height: number },
-) => {
+const keep = async (run: Run, what: string, path: string, data: Buffer) => {
   const file = await run.host.bot(run.botId).add(path, data);
-  await run.show([{ ...file, height, width }], `${what}: ${file.path}`);
-  return `Saved in your folder as ${file.path} (${width}x${height}), and the user sees it in the conversation: add no link to it.`;
+  await run.show([file], `${what}: ${file.path}`);
+  return `Saved in your folder as ${file.path} (${file.width}x${file.height}), and the user sees it in the conversation: add no link to it.`;
 };
 
 const name = z
@@ -88,7 +83,7 @@ const createImage = (run: Run, makers: Maker[]) =>
         run,
         "Image",
         `${images}${fileName(called)}.${made.extension}`,
-        made,
+        made.data,
       );
     },
     inputSchema: z.object({

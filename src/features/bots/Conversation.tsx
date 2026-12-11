@@ -173,16 +173,17 @@ const Bubble = ({
     </div>
   );
   // One still on its way to the bot's computer has nothing to act on yet.
+  const size = cn(
+    "flex min-w-0 flex-col",
+    mine ? "max-w-[80%] items-end" : "max-w-[88%] items-start",
+  );
   const acted = message.id.startsWith("pending-") ? (
-    bubble
+    <div className={cn("message-acted", size)}>{bubble}</div>
   ) : (
     <MessageActions
       author={author}
       bot={bot}
-      className={cn(
-        "flex min-w-0 flex-col",
-        mine ? "max-w-[80%] items-end" : "max-w-[88%] items-start",
-      )}
+      className={size}
       message={message}
       onEdit={onEdit}
       onReply={onReply}

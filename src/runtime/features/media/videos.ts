@@ -2,7 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import type { FeatureHost } from "../../features";
 import { Refused, request } from "../../ownServer";
-import { dataUrl, videoSize, type Picture } from "./files";
+import type { Picture } from "../../pictures";
+import { dataUrl } from "./files";
 import { ratioOf } from "./images";
 import { ask, because, dialectOf, nameOf, type Maker } from "./models";
 
@@ -61,11 +62,15 @@ const until = async <T>(
   throw new Error(`${nameOf(maker)} made no video in half an hour.`);
 };
 
-// The server says it made no video, so it is asked no more.
-class Failed extends Error {}
+// The server says it made no video, and why, so it is asked no more.
+class Failed extends Error {
+  constructor(readonly why: Error) {
+    super(why.message);
+  }
+}
 
 const failed = (maker: Maker, error: unknown) =>
-  new Failed(because(maker, 500, JSON.stringify({ error })).message);
+  new Failed(because(maker, 500, JSON.stringify({ error })));
 
 const fromXai = async (
   host: FeatureHost,
@@ -220,8 +225,10 @@ export const makeVideo = async (
     maker,
     asked,
     signal,
-  );
-  const size = videoSize(data);
-  if (!size) throw new Error(`${maker.model} answered without an MP4.`);
-  return { data, ...size };
+  ).catch((error: unknown) => {
+    throw error instanceof Failed ? error.why : error;
+  });
+  if (data.toString("latin1", 4, 8) !== "ftyp")
+    throw new Error(`${maker.model} answered without an MP4.`);
+  return data;
 };

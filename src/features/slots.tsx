@@ -101,8 +101,8 @@ void bridge
   .windowCan([featuresName, ...features.map(({ name }) => name)])
   .catch(() => {});
 
-// A feature's part of the window: nothing until it is loaded, and nothing
-// once it failed, which goes to the log.
+// A feature's part of the window: nothing until it is loaded, and its
+// `fallback` once it failed, which goes to the log.
 class Part extends Component<
   { children: ReactNode; fallback?: ReactNode },
   { failed: boolean }
@@ -114,11 +114,7 @@ class Part extends Component<
   }
   override render() {
     const { children, fallback = null } = this.props;
-    return this.state.failed ? (
-      fallback
-    ) : (
-      <Suspense fallback={fallback}>{children}</Suspense>
-    );
+    return this.state.failed ? fallback : <Suspense>{children}</Suspense>;
   }
 }
 
@@ -228,13 +224,14 @@ export const ComposerButtons = (props: ComposerProps) =>
   withComposer.map(({ composer: Button, name }) => (
     <Part key={name}>{Button ? <Button {...props} /> : null}</Part>
   ));
+const lookOf = (file: Attachment) => fileLooks.find(({ takes }) => takes(file));
 
 // The files of a message by what draws them, in order; one no feature takes,
 // by none.
 const byLook = (files: Attachment[]) => {
   const groups: { files: Attachment[]; look: FilesLook | undefined }[] = [];
   for (const file of files) {
-    const look = fileLooks.find(({ takes }) => takes(file));
+    const look = lookOf(file);
     const last = groups.at(-1);
     if (last && last.look === look) last.files.push(file);
     else groups.push({ files: [file], look });
@@ -265,13 +262,14 @@ export const MessageFiles = ({ files, ...message }: FilesProps) => (
 
 // What the features that draw a message's files do with them, in its menu.
 export const FilesMenu = ({ files, ...message }: FilesProps) =>
-  byLook(files).map(({ files: group, look }, index) =>
-    look?.Menu ? (
+  fileLooks.map((look, index) => {
+    const taken = files.filter((file) => lookOf(file) === look);
+    return look.Menu && taken.length ? (
       <Part key={index}>
-        <look.Menu files={group} {...message} />
+        <look.Menu files={taken} {...message} />
       </Part>
-    ) : null,
-  );
+    ) : null;
+  });
 
 // The features' sections under a tab of a bot's details, or over it.
 export const DetailsSections = ({

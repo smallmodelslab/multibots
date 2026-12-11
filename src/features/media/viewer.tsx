@@ -14,6 +14,7 @@ import type { Attachment, Bot } from "@wrkrsh/multibots-runtime";
 import { bridge } from "../data";
 import { Hint } from "../shell/Hint";
 import { CloseIcon } from "../shell/icons";
+import { ToastProvider, Toasts } from "../shell/Toasts";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu";
 import { TooltipProvider } from "../ui/tooltip";
 import { save } from "./copy";
@@ -212,11 +213,25 @@ const Viewer = ({
       ?.querySelector("[aria-current]")
       ?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [at]);
+  const popup = useRef<HTMLDivElement>(null);
   const onKeyDown = (event: KeyboardEvent) => {
+    const { target } = event;
+    // What is drawn apart from it, as the speed menu, keeps its own keys.
+    if (!(target instanceof HTMLElement) || !popup.current?.contains(target))
+      return;
+    if (event.key === " " && !target.closest("button, input")) {
+      event.preventDefault();
+      const video = popup.current.querySelector<HTMLVideoElement>(
+        ".viewer-player video",
+      );
+      if (video?.paused) void video.play().catch(() => {});
+      else video?.pause();
+      return;
+    }
     const step =
       event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     // The seek bar's own arrows seek.
-    if (!step || event.target instanceof HTMLInputElement) return;
+    if (!step || target instanceof HTMLInputElement) return;
     event.preventDefault();
     setAt(Math.min(files.length - 1, Math.max(0, at + step)));
   };
@@ -226,7 +241,9 @@ const Viewer = ({
         <Dialog.Popup
           aria-label={file.name}
           className="viewer"
+          initialFocus={popup}
           onKeyDown={onKeyDown}
+          ref={popup}
         >
           <div className="viewer-bar">
             <Hint label="Download" side="bottom">
@@ -294,6 +311,8 @@ const Viewer = ({
               ))}
             </div>
           ) : null}
+          {/* The window's own are behind it. */}
+          <Toasts />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -317,14 +336,16 @@ export const openViewer = (
   const key = (opened += 1);
   const draw = (open: boolean) =>
     root!.render(
-      <TooltipProvider delay={400}>
-        <Viewer
-          key={key}
-          onClose={() => draw(false)}
-          open={open}
-          shown={shown}
-        />
-      </TooltipProvider>,
+      <ToastProvider>
+        <TooltipProvider delay={400}>
+          <Viewer
+            key={key}
+            onClose={() => draw(false)}
+            open={open}
+            shown={shown}
+          />
+        </TooltipProvider>
+      </ToastProvider>,
     );
   draw(true);
 };

@@ -164,8 +164,12 @@ export const botFiles = (
       protocol.handle(filesScheme, (request) =>
         serve(request).catch(() => new Response(null, { status: 404 })),
       ),
+    // Copied out of the memory small buffers share, which the page would get
+    // with it.
     read: async (botId: string, path: string) =>
-      Buffer.concat(await (await find(botId, path)).stream().toArray()),
+      new Uint8Array(
+        Buffer.concat(await (await find(botId, path)).stream().toArray()),
+      ),
     // Where an app can open it: its copy here, or one in the data folder,
     // which only the user reads, kept until the app starts again.
     toOpen: async (botId: string, path: string) => {

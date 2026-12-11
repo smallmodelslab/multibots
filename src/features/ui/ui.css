@@ -1,19 +1,15 @@
 /* Tailwind and shadcn in a renderer whose own styles came first. Tailwind's
    theme and utilities come without its reset, which would undo the app's
    typography and the markdown views; the app's element rules sit in the
-   base layer so utilities win over them. Only the folders that use Tailwind
-   are scanned, so a word in other code never becomes a utility. */
+   base layer so utilities win over them. Only the window's code is scanned,
+   so a word in other code never becomes a utility. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@source "./";
-@source "../bots";
-@source "../messages";
-@source "../settings";
-@source "../shell";
+@source "../";
 @source "../../renderer";
 
 @custom-variant dark (@media (prefers-color-scheme: dark));

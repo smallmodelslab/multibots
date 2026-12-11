@@ -1,5 +1,6 @@
 import type { FeatureHost } from "../../features";
-import { dataUrl, pictureOf, type Picture } from "./files";
+import { pictureOf, type Picture } from "../../pictures";
+import { dataUrl } from "./files";
 import { ask, dialectOf, nameOf, type Maker } from "./models";
 
 // The shapes of an image, as the prompt of a model that takes no size says

@@ -35,6 +35,9 @@ import { SettingField } from "./SettingField";
 // row, and Multibots checks the server answers before keeping it; Cancel
 // stops that check.
 
+// What a runtime of a release before images and videos is missing.
+export const updateFirst = "Update Multibots on this computer first.";
+
 const uses: OwnModelKind[] = [
   "bots",
   "transcription",
@@ -171,17 +174,18 @@ const ConnectForm = ({
             </SelectValue>
           </SelectTrigger>
           <SelectContent align="start">
-            {uses
+            {uses.map((each) => {
               // A runtime of a release before has no list for these.
-              .filter(
-                (each) =>
-                  (each !== "images" && each !== "videos") || each in ownModels,
-              )
-              .map((each) => (
-                <SelectItem key={each} value={each}>
+              const older =
+                (each === "images" || each === "videos") &&
+                !(each in ownModels);
+              return (
+                <SelectItem disabled={older} key={each} value={each}>
                   {useOf[each]}
+                  {older ? `. ${updateFirst}` : null}
                 </SelectItem>
-              ))}
+              );
+            })}
           </SelectContent>
         </Select>
       </SettingField>

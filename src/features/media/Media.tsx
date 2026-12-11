@@ -71,8 +71,15 @@ const Thumbnail = ({
         aria-label={`Open ${name}`}
         className="media-thumbnail"
         onClick={onOpen}
-        // Its place is kept while it loads, once its size is known.
-        style={width && height ? { aspectRatio: width / height } : undefined}
+        // Its place is kept while it loads, when its size is known.
+        style={
+          width && height
+            ? {
+                aspectRatio: width / height,
+                width: `min(${width}px, var(--side) * ${width / height})`,
+              }
+            : undefined
+        }
         type="button"
       >
         {isImage(file) ? (

@@ -74,7 +74,7 @@ export const ask = async (
     return request(maker, path, init, timeout, signal).catch(
       (error: unknown) => {
         // A key turned down is said as such.
-        if (error instanceof Refused && ![401, 403].includes(error.status))
+        if (error instanceof Refused && error.status !== 401)
           throw because(maker, error.status, error.body);
         throw error;
       },

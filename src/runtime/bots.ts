@@ -38,6 +38,7 @@ import {
 } from "../features/avatars/appearance";
 import { grokRecipeSchema } from "../shared/grokBot";
 import { defaultVoice } from "../shared/voice";
+import { sizeOf } from "./pictures";
 import {
   can,
   commentsText,
@@ -2581,6 +2582,7 @@ export class Bots {
       path: relative(root, join(dir, name)).replaceAll(sep, "/"),
       size: data.length,
       type: fileType(name),
+      ...sizeOf(Buffer.from(data.buffer, data.byteOffset, data.length)),
     };
   }
 

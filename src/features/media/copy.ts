@@ -6,10 +6,16 @@ import { toastError } from "../shell/Toasts";
 const asPng = async (botId: string, { path, type }: Attachment) => {
   const image = new Blob([await bridge.readFile(botId, path)], { type });
   if (type === "image/png") return image;
-  const drawn = await createImageBitmap(image);
-  const canvas = new OffscreenCanvas(drawn.width, drawn.height);
-  canvas.getContext("2d")!.drawImage(drawn, 0, 0);
-  return canvas.convertToBlob({ type: "image/png" });
+  const drawn = new Image();
+  drawn.src = URL.createObjectURL(image);
+  try {
+    await drawn.decode();
+    const canvas = new OffscreenCanvas(drawn.naturalWidth, drawn.naturalHeight);
+    canvas.getContext("2d")!.drawImage(drawn, 0, 0);
+    return await canvas.convertToBlob({ type: "image/png" });
+  } finally {
+    URL.revokeObjectURL(drawn.src);
+  }
 };
 
 export const copyImage = (bot: Pick<Bot, "id">, file: Attachment) =>

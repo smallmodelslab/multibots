@@ -166,6 +166,24 @@ test("what content rules turn down goes to no other model, and what fails does",
   const { messages } = await made.detail();
   assert.equal(all.length, 2);
   assert.ok(messages.some(({ files }) => files));
+
+  // A video is turned down once it is begun.
+  all = played(({ method }) =>
+    Response.json(
+      method === "POST"
+        ? { id: "job" }
+        : { error: { code: "moderation_blocked" }, status: "failed" },
+    ),
+  );
+  const films = await run([{ input: image, tool: "create_video" }], {
+    videos: [
+      model("videos", "http://first/v1", "first"),
+      model("videos", "http://second/v1", "second"),
+    ],
+  });
+  await films.detail();
+  assert.ok(all.every(({ url }) => url.startsWith("http://first/")));
+  assert.ok(films.asked[1]!.includes("content rules turned this down"));
 });
 
 test("a video is waited for, between the images it starts and ends on", async () => {

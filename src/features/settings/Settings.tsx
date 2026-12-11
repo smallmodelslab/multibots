@@ -77,7 +77,7 @@ export const Settings = ({ onSelect, state }: SettingsProps) => {
               <SettingsSection title="ChatGPT">
                 <ChatgptSetting
                   chatgpt={state.chatgpt}
-                  note="Runs chat and voice chats on your ChatGPT plan."
+                  note="Runs chat and voice chats, and makes images, on your ChatGPT plan."
                 />
               </SettingsSection>
               <SettingsSection title="Your models">
