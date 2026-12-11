@@ -108,15 +108,29 @@ const choose = (host: FeatureHost, botId: string, choices: SkillChoices) =>
     ...choices,
   }));
 
-// A name as the user may say it: no matter its case or spaces.
+// A name as the user may say it, whatever its case and spaces.
 const plain = (name: string) =>
   name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-const named = (skills: Skill[], name: string) =>
-  skills.find((skill) => plain(skill.name) === plain(name));
+
+// The skill a bot means by a name: one it has, as it is named or, for one
+// named for its bot as it was brought over, as it was before; else one that
+// is off for it.
+const meant = (skills: Skill[], choices: SkillChoices, name: string) => {
+  const has = skills.filter((skill) => hasSkill(skill, choices));
+  const named = (skill: Skill) => plain(skill.name) === plain(name);
+  return (
+    has.find(named) ??
+    has.find((skill) => plain(skill.name).startsWith(`${plain(name)} (`)) ??
+    skills.find(named)
+  );
+};
+
+const off = ({ name }: Skill) =>
+  `“${name}” is off for you. The user turns it on under Skills in your details.`;
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-// One skill is saved at a time, so two of a name don't take the same file.
+// One skill is saved at a time, so the next of its name finds it.
 let saving: Promise<unknown> = Promise.resolve();
 const inTurn = <T>(save: () => Promise<T>) => {
   const saved = saving.then(save);
@@ -124,22 +138,18 @@ const inTurn = <T>(save: () => Promise<T>) => {
   return saved;
 };
 
-// Saves a skill, over one given its id, or as a new one in a file named for it.
+// Saves a skill, over one given its id, or as a new one, in a file named for
+// it that no skill had before, so a choice made for one deleted is never its.
 const save = async (
   host: FeatureHost,
-  skills: Skill[],
-  skill: Omit<Skill, "id"> & { id?: string },
+  { id: kept, ...skill }: Omit<Skill, "id"> & { id?: string },
   text: string,
 ): Promise<Skill> => {
-  const slug =
-    [...plain(skill.name).replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")]
-      .slice(0, 50)
-      .join("")
-      .replace(/^-|-$/g, "") || "skill";
-  let id = skill.id ?? slug;
-  if (!skill.id)
-    for (let n = 2; skills.some((each) => each.id === id); n += 1)
-      id = `${slug}-${n}`;
+  const slug = [...plain(skill.name).replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")]
+    .slice(0, 50)
+    .join("")
+    .replace(/^-|-$/g, "");
+  const id = kept ?? `${slug || "skill"}-${randomUUID().slice(0, 8)}`;
   const { disk, shared } = host;
   await disk.mkdir(shared.folder, { recursive: true });
   const ready = join(shared.folder, `.${randomUUID()}.tmp`);
@@ -182,22 +192,24 @@ export const skills = defineFeature<SkillsCommands>({
       const choices: SkillChoices = {};
       for (const { content, description, name } of brought) {
         const text = content.trim() || description;
+        const base = oneLine(name);
+        let as = base;
         let skill: Skill | undefined;
         for (let n = 1; !skill; n += 1) {
-          const as =
-            n === 1
-              ? oneLine(name)
-              : `${oneLine(name)} (${oneLine(profile.name)}${n > 2 ? ` ${n - 1}` : ""})`;
-          const there = named(kept, as);
-          if (!there) {
+          const there = kept.filter((each) => plain(each.name) === plain(as));
+          for (const each of there)
+            if ((await says(host, each)).trim() === text) skill = each;
+            // Another of its name isn't the one the bot had.
+            else choices[each.id] ??= false;
+          if (!skill && !there.length) {
             skill = await save(
               host,
-              kept,
               { description: oneLine(description), name: as, on: false },
               text,
             );
             kept.push(skill);
-          } else if ((await says(host, there)).trim() === text) skill = there;
+          }
+          as = `${base} (${oneLine(profile.name)}${n > 1 ? ` ${n}` : ""})`;
         }
         choices[skill.id] = true;
       }
@@ -222,28 +234,28 @@ export const skills = defineFeature<SkillsCommands>({
         "Saves how to do a task as a skill, when the user asks you to: you and the user's other bots can then do it again the same way.",
       execute: async ({ description, instructions, name, replace }) => {
         const skill = await inTurn(async () => {
-          const all = await library(host);
-          const there = named(all, name);
+          const choices = await choicesOf(host, botId);
+          const there = meant(await library(host), choices, name);
+          if (there && !hasSkill(there, choices))
+            throw new Error(
+              `There is a skill of that name already. ${off(there)} Until then, pick another name.`,
+            );
           if (there && !replace)
             throw new Error(
               `There is a skill called “${there.name}” already. To change it, read it, then save it whole with replace; else pick another name.`,
             );
           return save(
             host,
-            all,
             {
               description: oneLine(description),
               id: there?.id,
-              name: oneLine(name),
+              name: there?.name ?? oneLine(name),
               on: there?.on ?? true,
             },
             instructions,
           );
         });
         await host.shared.scan();
-        // The bot that saves one has it.
-        if (!hasSkill(skill, await choicesOf(host, botId)))
-          await choose(host, botId, { [skill.id]: true });
         return `Saved “${skill.name}”. The user reads it, turns it on and off for a bot and deletes it under Skills in a bot's details.`;
       },
       inputSchema: z.object({
@@ -276,16 +288,14 @@ export const skills = defineFeature<SkillsCommands>({
             library(host),
             choicesOf(host, botId),
           ]);
-          const skill = named(all, name);
+          const skill = meant(all, choices, name);
           if (!skill || !hasSkill(skill, choices)) {
             const has = all
               .filter((each) => hasSkill(each, choices))
               .map((each) => `“${each.name}”`);
             throw new Error(
               `${
-                skill
-                  ? `“${skill.name}” is off for you. The user turns it on under Skills in your details.`
-                  : `There is no skill called “${name}”.`
+                skill ? off(skill) : `There is no skill called “${name}”.`
               } You have ${has.join(", ") || "none"}.`,
             );
           }

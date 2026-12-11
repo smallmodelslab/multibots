@@ -786,14 +786,18 @@ button.sidebar-update:hover {
   background: var(--background-0);
 }
 
-/* A table wider than the bubble scrolls inside it, as code does. */
-.agent-bubble .markdown table {
+/* Markdown */
+.markdown {
+  overflow-wrap: break-word;
+}
+
+/* A table wider than where it is scrolls inside it, as code does. */
+.markdown table {
   display: block;
   max-width: 100%;
   overflow-x: auto;
 }
 
-/* Markdown */
 .markdown > :first-child {
   margin-top: 0;
 }

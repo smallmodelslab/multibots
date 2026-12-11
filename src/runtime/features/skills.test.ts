@@ -73,9 +73,10 @@ test("a skill a bot saves is every bot's, until it is turned off or deleted, on 
     assert.ok(told(asked, from, "save_skill"));
     assert.ok(!asked[from]!.includes("read_skill"));
     const [skill] = await ask(two, "library", null);
+    assert.match(skill!.id, /^weekly-health-/);
     assert.deepEqual(skill, {
       description: "Scores each account.",
-      id: "weekly-health",
+      id: skill!.id,
       name: "Weekly health",
       on: true,
     } satisfies Skill);
@@ -101,13 +102,14 @@ test("a skill a bot saves is every bot's, until it is turned off or deleted, on 
     assert.ok(!asked[from]!.includes("- Weekly health"));
     assert.ok(told(asked, from, "“Weekly health” is off for you."));
 
-    // Another of its name takes its place only when told to, and is then on
-    // for the bot that saved it.
+    // Nor can it save over it, until it is on again and it says to replace it.
+    from = await run(bob.id, save({ instructions: "New", replace: true }));
+    assert.ok(told(asked, from, "Until then, pick another name."));
+    await ask(one, "turn", { id: skill.id, on: true }, bob.id);
     from = await run(bob.id, save({ instructions: "New" }));
     assert.ok(told(asked, from, "already. To change it"));
     await run(bob.id, save({ instructions: "New", replace: true }));
     assert.equal(await ask(two, "read", { id: skill.id }), "New\n");
-    assert.equal((await ask(one, "choices", null, bob.id))[skill.id], true);
 
     // Deleted from any server, it is gone from each.
     await ask(two, "delete", { id: skill.id });
@@ -123,7 +125,8 @@ test("a skill a bot saves is every bot's, until it is turned off or deleted, on 
 test("a Grok Bot's skills join the library, on for the bot they came with", async () => {
   const dir = await folder();
   const asked: string[] = [];
-  const one = await started(server({ asked, dir, features: [skills] }));
+  const says: Parameters<typeof server>[0]["says"] = [];
+  const one = await started(server({ asked, dir, features: [skills], says }));
   const recipe = (name: string, content: string): GrokRecipe => ({
     gettingStarted: { skill: "Triage" },
     memory: [],
@@ -147,30 +150,39 @@ test("a Grok Bot's skills join the library, on for the bot they came with", asyn
     assert.ok(asked[0]!.includes("- Triage: Sorts the inbox."));
     assert.ok(asked[0]!.includes("Then start with your skill"));
 
-    // The same skill is the library's one; another of its name is its own.
+    // The same skill is the library's one; another of its name is named for
+    // its bot, which means it by the name it had.
     const cal = await bring("Cal", "Newest first.");
+    await rested(one, cal.id, 1);
+    const before = asked.length;
+    says.push({ input: { name: "Triage" }, tool: "read_skill" });
     const dee = await bring("Dee", "Oldest first.");
     await rested(one, dee.id, 1);
+    assert.ok(asked.length > before + 1);
+    assert.ok(told(asked, before, "Oldest first."));
+    const all = await ask(one, "library", null);
     assert.deepEqual(
-      (await ask(one, "library", null)).map(({ id, name, on }) => [
-        id,
-        name,
-        on,
-      ]),
+      all.map(({ name, on }) => [name, on]),
       [
-        ["greet", "Greet", false],
-        ["triage", "Triage", false],
-        ["triage-dee", "Triage (Dee)", false],
+        ["Greet", false],
+        ["Triage", false],
+        ["Triage (Dee)", false],
       ],
     );
-    assert.equal(await ask(one, "read", { id: "greet" }), "Says hello.\n");
+    const [greet, triage, dees] = all.map(({ id }) => id) as [
+      string,
+      string,
+      string,
+    ];
+    assert.equal(await ask(one, "read", { id: greet }), "Says hello.\n");
     assert.deepEqual(await ask(one, "choices", null, cal.id), {
-      greet: true,
-      triage: true,
+      [greet]: true,
+      [triage]: true,
     });
     assert.deepEqual(await ask(one, "choices", null, dee.id), {
-      greet: true,
-      "triage-dee": true,
+      [dees]: true,
+      [greet]: true,
+      [triage]: false,
     });
     const own = await one.bots.handle({ botId: dee.id, type: "bot.get" });
     assert.deepEqual(own!.files, []);

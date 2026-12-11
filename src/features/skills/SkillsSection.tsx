@@ -1,5 +1,5 @@
 import { WizardDialog } from "@wrkrsh/wizard";
-import type { Bot } from "@wrkrsh/multibots-runtime";
+import { cardHold, type Bot } from "@wrkrsh/multibots-runtime";
 import { useState } from "react";
 
 import {
@@ -10,8 +10,9 @@ import {
 } from "../../shared/features/skills";
 import { featureKey } from "../../shared/store";
 import { Section } from "../bots/Section";
-import { featureClient, messageOf, patch, refresh } from "../data";
+import { featureClient, messageOf, patch, refresh, useAppState } from "../data";
 import { Markdown } from "../messages/Markdown";
+import { Hint } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";
 import { WizardTop } from "../shell/WizardTop";
 import { Button } from "../ui/button";
@@ -43,21 +44,15 @@ const turn = (bot: Bot, { id }: Skill, on: boolean) =>
     skills.call("turn", { id, on }, bot.id),
   );
 
-const remove = async ({ id, name }: Skill) => {
-  if (
-    !(await confirm({
-      action: "Delete",
-      detail: "All your bots lose it.",
-      title: `Delete ${name}?`,
-    }))
-  )
-    return;
-  await change<Skill[]>(
+const remove = ({ id }: Skill) =>
+  change<Skill[]>(
     featureKey("skills", "library", null),
     (library) => library.filter((skill) => skill.id !== id),
     skills.call("delete", { id }),
   );
-};
+
+// How long a wizard takes to close.
+const closing = 160;
 
 // What a skill says, once it is opened.
 const Says = ({ skill }: { skill: Skill }) => {
@@ -78,6 +73,18 @@ const Says = ({ skill }: { skill: Skill }) => {
 // A skill's row, which opens it.
 const SkillDialog = ({ skill }: { skill: Skill }) => {
   const [open, setOpen] = useState(false);
+  const askToDelete = async () => {
+    const yes = await confirm({
+      action: "Delete",
+      detail: "All your bots lose it.",
+      title: `Delete ${skill.name}?`,
+    });
+    if (!yes) return;
+    // The row goes, and the dialog with it, once that has closed.
+    setOpen(false);
+    await new Promise((closed) => setTimeout(closed, closing));
+    await remove(skill);
+  };
   return (
     <WizardDialog
       onOpenChange={setOpen}
@@ -109,7 +116,7 @@ const SkillDialog = ({ skill }: { skill: Skill }) => {
         </div>
         <div className="flex justify-end px-5 pb-4">
           <Button
-            onClick={() => void remove(skill)}
+            onClick={() => void askToDelete()}
             size="sm"
             variant="destructive"
           >
@@ -126,20 +133,28 @@ const SkillDialog = ({ skill }: { skill: Skill }) => {
 const SkillsSection = ({ bot }: { bot: Bot }) => {
   const library = skills.use("library", null);
   const choices = skills.use("choices", null, bot.id);
-  if (!library?.length || !choices) return null;
+  // Why they can't be turned on or off, as what the server writing the bot
+  // has can't be read either then.
+  const hold = cardHold("skills", bot, useAppState()?.hosts ?? []);
+  if (!library?.length || !(choices || hold)) return null;
   return (
     <Section title="Skills">
       <ul className="m-0 -ml-2 flex list-none flex-col gap-1 p-0">
         {library.map((skill) => {
-          const on = hasSkill(skill, choices);
+          const on = hasSkill(skill, choices ?? {});
           return (
             <li className="flex items-center gap-2" key={skill.id}>
               <SkillDialog skill={skill} />
-              <Switch
-                aria-label={`${skill.name}: ${on ? "on" : "off"}`}
-                checked={on}
-                onCheckedChange={(next) => void turn(bot, skill, next)}
-              />
+              <Hint label={hold}>
+                <Switch
+                  aria-disabled={hold !== null}
+                  aria-label={`${skill.name}: ${on ? "on" : "off"}`}
+                  checked={on}
+                  className="aria-disabled:opacity-50"
+                  onCheckedChange={(next) => void turn(bot, skill, next)}
+                  readOnly={hold !== null}
+                />
+              </Hint>
             </li>
           );
         })}
