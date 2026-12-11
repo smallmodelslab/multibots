@@ -3,12 +3,16 @@ import {
   browserHost,
   browserProtocol,
   type BrowserCancel,
+  type BrowserFilling,
   type BrowserRequest,
   type BrowserTab,
   type BrowserWelcome,
 } from "../shared/browser";
+import { conceal, formsOf } from "../shared/conceal";
 import {
   click,
+  fieldsAt,
+  fill,
   forget,
   press,
   screenshot,
@@ -30,6 +34,12 @@ type Owner = { bot: string; window: number };
 
 // Kept in session storage for Chrome restarting this worker.
 const owners = new Map<number, Owner>();
+// What bots may not read, in every form a page may show it: in any tab, or in
+// one; and the fields filled in each (`Field.key`). Kept as the owners are, so
+// for as long as Chrome is open.
+let hidden: string[] = [];
+const hiddenIn = new Map<number, string[]>();
+const filled = new Map<number, Set<string>>();
 const attached = new Set<number>();
 const queues = new Map<number, Promise<unknown>>();
 // What bots asked for and wasn't answered yet, by its id.
@@ -41,14 +51,69 @@ let allowed = false;
 let error: string | undefined;
 
 const loaded = Promise.all([
-  chrome.storage.session.get("owners"),
+  chrome.storage.session.get(["owners", "hidden", "hiddenIn", "filled"]),
   chrome.storage.local.get(["stopped", "allowed"]),
 ]).then(([saved, local]) => {
   stopped = local.stopped === true;
   allowed = local.allowed === true;
   for (const [tab, owner] of Object.entries(saved.owners ?? {}))
     owners.set(Number(tab), owner as Owner);
+  hidden = (saved.hidden as string[] | undefined) ?? [];
+  for (const [tab, forms] of Object.entries(saved.hiddenIn ?? {}))
+    hiddenIn.set(Number(tab), forms as string[]);
+  for (const [tab, keys] of Object.entries(saved.filled ?? {}))
+    filled.set(Number(tab), new Set(keys as string[]));
 });
+
+const saveHidden = () =>
+  chrome.storage.session.set({
+    filled: Object.fromEntries(
+      [...filled].map(([tab, keys]) => [tab, [...keys]]),
+    ),
+    hidden,
+    hiddenIn: Object.fromEntries(hiddenIn),
+  });
+
+// Before anything is filled, so nothing filled is ever shown.
+const hide = async (tab: number, fields: BrowserFilling[], keys: string[]) => {
+  const own = filled.get(tab) ?? new Set();
+  for (const [at, { hide, text }] of fields.entries()) {
+    if (hide) own.add(keys[at]!);
+    if (hide === "everywhere")
+      hidden = [...new Set([...hidden, ...formsOf(text)])];
+    if (hide === "tab")
+      hiddenIn.set(tab, [
+        ...new Set([...(hiddenIn.get(tab) ?? []), ...formsOf(text)]),
+      ]);
+  }
+  filled.set(tab, own);
+  await saveHidden();
+};
+
+// What a tab's bot may not read there, or in any tab.
+const formsIn = (tab: number | null) => [
+  ...hidden,
+  ...(tab === null ? [...hiddenIn.values()].flat() : (hiddenIn.get(tab) ?? [])),
+];
+
+// What a bot is told, without what it may not read. An origin says where a
+// field is, whatever it reads like; the outline has it out already, its refs
+// whole; and pictures are taken without it.
+const asIs = new Set(["image", "images", "origin", "outline"]);
+const concealed = (result: unknown, forms: string[]): unknown => {
+  if (!forms.length) return result;
+  if (typeof result === "string") return conceal(result, forms);
+  if (Array.isArray(result))
+    return result.map((each) => concealed(each, forms));
+  if (result && typeof result === "object")
+    return Object.fromEntries(
+      Object.entries(result).map(([key, value]) => [
+        key,
+        asIs.has(key) ? value : concealed(value, forms),
+      ]),
+    );
+  return result;
+};
 
 const save = async () => {
   await chrome.storage.session.set({ owners: Object.fromEntries(owners) });
@@ -189,7 +254,12 @@ const run = async (
       await settle(tab);
       return {
         ...(await describe(tab)),
-        outline: await snapshot(tab, request.ref),
+        outline: await snapshot(
+          tab,
+          request.ref,
+          filled.get(tab) ?? new Set(),
+          (text) => conceal(text, formsIn(tab)),
+        ),
       };
     case "click":
       await click(tab, request);
@@ -203,14 +273,45 @@ const run = async (
       await press(tab, request.key);
       await settle(tab);
       return describe(tab);
+    case "origin":
+      return {
+        ...(await describe(tab)),
+        origin: (await fieldsAt(tab, request.fields)).origin,
+      };
+    case "fill": {
+      const { fields, origin } = await fieldsAt(tab, request.fields);
+      if (origin !== request.origin)
+        throw new Error(
+          `The page moved: its fields are at ${origin} now, not ${request.origin}.`,
+        );
+      await hide(
+        tab,
+        request.fields,
+        fields.map(({ key }) => key),
+      );
+      for (const [at, field] of fields.entries())
+        await fill(tab, field, origin, request.fields[at]!);
+      if (request.submit) await press(tab, "Enter");
+      await settle(tab);
+      return describe(tab);
+    }
     case "screenshot":
       await settle(tab);
-      return { ...(await describe(tab)), ...(await screenshot(tab)) };
+      return {
+        ...(await describe(tab)),
+        ...(await screenshot(tab, formsIn(tab))),
+      };
     case "scroll_capture":
       await settle(tab);
       return {
         ...(await describe(tab)),
-        ...(await scrollCapture(tab, request, request.maxSteps ?? 100, signal)),
+        ...(await scrollCapture(
+          tab,
+          request,
+          request.maxSteps ?? 100,
+          signal,
+          formsIn(tab),
+        )),
       };
   }
 };
@@ -220,10 +321,22 @@ const dispatch = async (request: BrowserRequest) => {
   const going = new AbortController();
   asked.set(request.id, going);
   await loaded;
-  const key = "tab" in request ? request.tab : -1;
+  const tab = "tab" in request ? request.tab : null;
+  const key = tab ?? -1;
   const work = (queues.get(key) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => run(request, going.signal));
+    .then(() => run(request, going.signal))
+    .then(
+      (result) => concealed(result, formsIn(tab)),
+      (error: unknown) => {
+        throw new Error(
+          conceal(
+            error instanceof Error ? error.message : String(error),
+            formsIn(tab),
+          ),
+        );
+      },
+    );
   queues.set(key, work);
   void work
     .finally(() => {
@@ -249,6 +362,10 @@ chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
 const drop = (tab: number) => {
   void loaded.then(async () => {
     await release(tab);
+    if (filled.delete(tab) || hiddenIn.has(tab)) {
+      hiddenIn.delete(tab);
+      await saveHidden();
+    }
     if (owners.delete(tab)) await save();
   });
 };

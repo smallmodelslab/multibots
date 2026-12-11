@@ -25,6 +25,9 @@ package is `MULTIBOTS_VERSION=<version> bun run extension:store` after
   > Bots read long pages and lists whole, such as a group's members in a
   > dialog, scrolling to the end and keeping every row once.
   >
+  > Logins you save in Multibots go straight into the page of their own
+  > website. The bot that asked is never shown them.
+  >
   > The extension needs the Multibots app on the same computer
   > (https://multibots.ca). Turn it on in Multibots' settings, under Browser. It
   > talks only to Multibots, through Chrome's native messaging, never to a
@@ -56,7 +59,8 @@ package is `MULTIBOTS_VERSION=<version> bun run extension:store` after
   - `nativeMessaging`: talks to the Multibots app on the same computer, the
     only source of commands.
   - `storage`: remembers which tabs belong to which bot, and whether the user
-    stopped bots.
+    stopped bots; and, in memory until Chrome closes, what it filled in that
+    bots aren't shown.
   - `alarms`: reconnects to Multibots after it restarts.
 - **Host permissions:** none.
 - **Remote code:** No. All code ships in the package; the extension never

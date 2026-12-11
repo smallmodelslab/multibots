@@ -1,5 +1,11 @@
 /// <reference types="chrome" />
-import type { BrowserTarget, ScrollCapture } from "../shared/browser";
+import type {
+  BrowserField,
+  BrowserFilling,
+  BrowserTarget,
+  ScrollCapture,
+} from "../shared/browser";
+import { concealed } from "../shared/conceal";
 
 // What a bot does in one of its tabs, over the debugger Chrome attaches to
 // it: the page's accessibility tree with refs, trusted input that leaves
@@ -95,7 +101,28 @@ type AxNode = {
   properties?: { name: string; value: AxValue }[];
   childIds?: string[];
   backendDOMNodeId?: number;
+  // Which element it is, as `keyOf` names it.
+  key?: string;
 };
+
+type Frame = { id: string; loaderId: string };
+type FrameTree = { frame: Frame; childFrames?: FrameTree[] };
+
+// The frames of the tab, its page first.
+const framesOf = async (tab: Tab) => {
+  const { frameTree } = await send<{ frameTree: FrameTree }>(
+    tab,
+    "Page.getFrameTree",
+  );
+  const trees = [frameTree];
+  for (const { childFrames = [] } of trees) trees.push(...childFrames);
+  return trees.map(({ frame }) => frame);
+};
+
+// An element for as long as its document lasts: Chrome numbers those of the
+// next page from the start again.
+const keyOf = (frame: Frame | undefined, ref: number | undefined) =>
+  `${frame?.loaderId}:${ref}`;
 
 // Roles that only hold others, shown through what they hold.
 const holders = new Set([
@@ -137,7 +164,11 @@ const clip = (text: string, length: number) =>
 // A frame's accessibility tree, the root first, with the trees of the
 // frames in it under their iframes. A cross-site frame's document runs in
 // another process, out of reach here: its iframe stays empty.
-const treeOf = async (tab: Tab, frameId?: string): Promise<AxNode[]> => {
+const treeOf = async (
+  tab: Tab,
+  frames: Frame[],
+  frameId?: string,
+): Promise<AxNode[]> => {
   const { nodes } = await send<{ nodes: AxNode[] }>(
     tab,
     "Accessibility.getFullAXTree",
@@ -145,9 +176,11 @@ const treeOf = async (tab: Tab, frameId?: string): Promise<AxNode[]> => {
   ).catch(() => ({ nodes: [] as AxNode[] }));
   // Ids of one frame's nodes, apart from another's.
   const prefix = frameId ? `${frameId}:` : "";
+  const frame = frameId ? frames.find(({ id }) => id === frameId) : frames[0];
   const own = nodes.map((node) => ({
     ...node,
     childIds: node.childIds?.map((id) => prefix + id),
+    key: keyOf(frame, node.backendDOMNodeId),
     nodeId: prefix + node.nodeId,
   }));
   const inner = await Promise.all(
@@ -159,7 +192,9 @@ const treeOf = async (tab: Tab, frameId?: string): Promise<AxNode[]> => {
           "DOM.describeNode",
           { backendNodeId: frame.backendDOMNodeId },
         );
-        const nodes = node.frameId ? await treeOf(tab, node.frameId) : [];
+        const nodes = node.frameId
+          ? await treeOf(tab, frames, node.frameId)
+          : [];
         if (nodes[0]) frame.childIds = [nodes[0].nodeId];
         return nodes;
       }),
@@ -168,9 +203,16 @@ const treeOf = async (tab: Tab, frameId?: string): Promise<AxNode[]> => {
 };
 
 // The tab's accessibility tree as an outline, one element a line, each with
-// the ref actions take: the whole page, or the part under a ref.
-export const snapshot = async (tab: Tab, ref?: number) => {
-  const nodes = await treeOf(tab);
+// the ref actions take: the whole page, or the part under a ref. A field
+// `filled` with what bots aren't shown says only that it holds something, and
+// `told` takes what they aren't out of any other.
+export const snapshot = async (
+  tab: Tab,
+  ref: number | undefined,
+  filled: ReadonlySet<string>,
+  told: (text: string) => string,
+) => {
+  const nodes = await treeOf(tab, await framesOf(tab));
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const root =
     ref === undefined
@@ -182,9 +224,10 @@ export const snapshot = async (tab: Tab, ref?: number) => {
   let left = 0;
   const walk = (node: AxNode, depth: number, named: boolean) => {
     const role = String(node.role?.value ?? "");
-    const name = String(node.name?.value ?? "")
+    const name = told(String(node.name?.value ?? ""))
       .replace(/\s+/g, " ")
       .trim();
+    const hidden = filled.has(node.key!);
     let shown = false;
     if (
       !node.ignored &&
@@ -192,7 +235,10 @@ export const snapshot = async (tab: Tab, ref?: number) => {
       !(named && role === "StaticText")
     ) {
       if (role !== "StaticText" || name) {
-        const value = node.value?.value;
+        const value =
+          hidden && node.value?.value
+            ? concealed
+            : told(String(node.value?.value ?? ""));
         const flags = (node.properties ?? [])
           .filter(
             (property) =>
@@ -205,7 +251,7 @@ export const snapshot = async (tab: Tab, ref?: number) => {
               ? property.name
               : `${property.name}=${String(property.value.value)}`,
           );
-        const line = `${"  ".repeat(depth)}[${node.backendDOMNodeId ?? "-"}] ${role === "StaticText" ? "text" : role}${name ? ` ${JSON.stringify(clip(name, 300))}` : ""}${value !== undefined && value !== "" ? ` = ${JSON.stringify(clip(String(value), 300))}` : ""}${flags.length ? ` (${flags.join(", ")})` : ""}`;
+        const line = `${"  ".repeat(depth)}[${node.backendDOMNodeId ?? "-"}] ${role === "StaticText" ? "text" : role}${name ? ` ${JSON.stringify(clip(name, 300))}` : ""}${value ? ` = ${JSON.stringify(clip(value, 300))}` : ""}${flags.length ? ` (${flags.join(", ")})` : ""}`;
         if (length + line.length < outlineLimit) {
           lines.push(line);
           length += line.length + 1;
@@ -216,7 +262,7 @@ export const snapshot = async (tab: Tab, ref?: number) => {
     const holdsName =
       named ||
       (shown && (fields.has(role) || (Boolean(name) && namedByText.has(role))));
-    for (const id of node.childIds ?? []) {
+    for (const id of hidden ? [] : (node.childIds ?? [])) {
       const child = byId.get(id);
       if (child) walk(child, shown ? depth + 1 : depth, holdsName);
     }
@@ -359,6 +405,211 @@ export const type = async (
   if (submit) await press(tab, "Enter");
 };
 
+// ---- Filling fields with what the bot isn't shown ----
+
+// An element of a frame, held in the extension's world of it.
+type Field = { objectId: string; key: string };
+
+const elementOf = async (
+  tab: Tab,
+  frames: Frame[],
+  ref: number,
+): Promise<Field> => {
+  for (const frame of frames) {
+    const found = await send<{ executionContextId: number }>(
+      tab,
+      "Page.createIsolatedWorld",
+      { frameId: frame.id, worldName: "multibots" },
+    )
+      .then(({ executionContextId }) =>
+        send<{ object: RemoteObject }>(tab, "DOM.resolveNode", {
+          backendNodeId: ref,
+          executionContextId,
+        }),
+      )
+      .catch(() => null);
+    const objectId = found?.object.objectId;
+    if (
+      objectId &&
+      (await callOn<boolean>(tab, objectId, function (this: Node) {
+        return this.ownerDocument === document;
+      }))
+    )
+      return { key: keyOf(frame, ref), objectId };
+  }
+  throw new Error(
+    `No field on the page has the ref ${ref}. Take a new snapshot.`,
+  );
+};
+
+// What sort of field it is, or null for none that can be filled; and the
+// origin it is in, as Chrome has it, not as the page says.
+function fieldOf(this: Element) {
+  const kind =
+    this instanceof HTMLSelectElement
+      ? "list"
+      : this instanceof HTMLInputElement && this.type === "password"
+        ? "password"
+        : this instanceof HTMLTextAreaElement ||
+            (this instanceof HTMLInputElement &&
+              !/^(?:button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(
+                this.type,
+              )) ||
+            (this instanceof HTMLElement && this.isContentEditable)
+          ? "text"
+          : null;
+  return { kind, origin: globalThis.origin };
+}
+
+// The fields, held as they are now, and the origin that has them all: one
+// page's, so none is found again on a page that came after.
+export const fieldsAt = async (tab: Tab, wanted: BrowserField[]) => {
+  const frames = await framesOf(tab);
+  const origins = new Set<string>();
+  const fields: Field[] = [];
+  for (const { password, ref } of wanted) {
+    const field = await elementOf(tab, frames, ref);
+    const { kind, origin } = await callOn<ReturnType<typeof fieldOf>>(
+      tab,
+      field.objectId,
+      fieldOf,
+    );
+    if (!kind) throw new Error(`The element ${ref} is no field to fill.`);
+    if (password && kind !== "password")
+      throw new Error(
+        `The field ${ref} is no password field: it would show the password.`,
+      );
+    fields.push(field);
+    origins.add(origin);
+  }
+  const [origin] = origins;
+  if (!origin || origins.size > 1)
+    throw new Error("Fill the fields of one frame at a time.");
+  return { fields, origin };
+};
+
+// Shows dots in place of an element's text, on the page and in pictures of
+// it, whatever kind of field the page makes of it later. Says whether it did
+// not yet.
+function mask(this: Element) {
+  const { style } = this as HTMLElement | SVGElement;
+  // Text drawn as SVG has no dots to show.
+  const [name, value] =
+    this instanceof HTMLElement
+      ? ["-webkit-text-security", "disc"]
+      : ["visibility", "hidden"];
+  if (style.getPropertyValue(name!) === value) return false;
+  style.setProperty(name!, value!, "important");
+  return true;
+}
+
+// Puts the text in, in place of what the field held, or says why it didn't.
+// All in one go, so nothing can take the focus, or the page's place, between
+// looking and typing.
+function put(
+  this: HTMLElement & { value?: string },
+  text: string,
+  origin: string,
+  password: boolean,
+) {
+  if (globalThis.origin !== origin || !this.isConnected) return "moved";
+  if (this instanceof HTMLSelectElement) {
+    const plain = (words: string) =>
+      words.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
+    const wanted = plain(text);
+    const options = [...this.options].filter(({ disabled }) => !disabled);
+    const option =
+      options.find(({ value }) => plain(value) === wanted) ??
+      options.find(({ label }) => plain(label) === wanted) ??
+      options.find(({ label }) => plain(label).startsWith(wanted));
+    if (!option) return "has no such option";
+    this.value = option.value;
+    this.dispatchEvent(new Event("input", { bubbles: true }));
+    this.dispatchEvent(new Event("change", { bubbles: true }));
+    return null;
+  }
+  this.focus();
+  if (password && (this as unknown as HTMLInputElement).type !== "password")
+    return "shows what is typed";
+  if ((this.getRootNode() as Document | ShadowRoot).activeElement !== this)
+    return "did not take the focus";
+  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement)
+    this.select();
+  else getSelection()?.selectAllChildren(this);
+  document.execCommand("insertText", false, text);
+  return (this.value ?? this.textContent) ? null : "took nothing";
+}
+
+// Fills a field held by `fieldsAt`, hidden there before the text comes.
+export const fill = async (
+  tab: Tab,
+  { objectId }: Field,
+  origin: string,
+  { hide, password = false, ref, text }: BrowserFilling,
+) => {
+  const moved = () => {
+    throw new Error("The page changed before it was filled.");
+  };
+  if (hide) await callOn(tab, objectId, mask).catch(moved);
+  const problem = await callOn<string | null>(tab, objectId, put, [
+    text,
+    origin,
+    password,
+  ]).catch(moved);
+  if (problem === "moved") moved();
+  if (problem) throw new Error(`The field ${ref} ${problem}.`);
+};
+
+// ---- What pictures may not show ----
+
+type DomNode = {
+  backendNodeId: number;
+  nodeType: number;
+  nodeValue: string;
+  children?: DomNode[];
+  shadowRoots?: (DomNode & { shadowRootType?: string })[];
+  contentDocument?: DomNode;
+};
+
+// Puts dots over every text that says any of `forms`, in fields, shadow trees
+// and frames too, and says whether any was still in sight.
+const cover = async (tab: Tab, forms: string[]) => {
+  const { root } = await send<{ root: DomNode }>(tab, "DOM.getDocument", {
+    depth: -1,
+    pierce: true,
+  });
+  const found = new Set<number>();
+  // `shown` is the element to cover: for what is inside a field, which only
+  // Chrome sees, the field.
+  const walk = (node: DomNode, shown: number, inField: boolean) => {
+    if (node.nodeType === 3) {
+      if (forms.some((form) => node.nodeValue.includes(form))) found.add(shown);
+      return;
+    }
+    const own = node.nodeType === 1 && !inField ? node.backendNodeId : shown;
+    for (const child of node.children ?? []) walk(child, own, inField);
+    for (const shadow of node.shadowRoots ?? [])
+      walk(shadow, own, inField || shadow.shadowRootType === "user-agent");
+    if (node.contentDocument) walk(node.contentDocument, own, false);
+  };
+  walk(root, root.backendNodeId, false);
+  let any = false;
+  for (const backendNodeId of found) {
+    const { object } = await send<{ object: RemoteObject }>(
+      tab,
+      "DOM.resolveNode",
+      { backendNodeId },
+    ).catch(() => ({ object: {} as RemoteObject }));
+    // One gone meanwhile is in no picture.
+    if (
+      object.objectId &&
+      (await callOn<boolean>(tab, object.objectId, mask).catch(() => false))
+    )
+      any = true;
+  }
+  return any;
+};
+
 // ---- Pictures ----
 
 const dataOf = async (blob: Blob) => {
@@ -380,7 +631,19 @@ const bitmapOf = (data: string) =>
 const capture = async (
   tab: Tab,
   region: { left: number; top: number; width: number; height: number },
-) => {
+  forms: string[],
+): Promise<string> => {
+  if (forms.length) {
+    await cover(tab, forms);
+    // What the page put there meanwhile may be in the picture.
+    for (let tries = 0; tries < 4; tries += 1) {
+      const data = await capture(tab, region, []);
+      if (!(await cover(tab, forms))) return data;
+    }
+    throw new Error(
+      "The page keeps showing anew what you aren't shown, so no picture was taken.",
+    );
+  }
   const { cssVisualViewport: view } = await send<{
     cssVisualViewport: { pageX: number; pageY: number };
   }>(tab, "Page.getLayoutMetrics");
@@ -398,12 +661,13 @@ const capture = async (
   return data;
 };
 
-export const screenshot = async (tab: Tab) => {
+// Without any of `forms`, which bots aren't shown.
+export const screenshot = async (tab: Tab, forms: string[]) => {
   const size = (
     await evaluate(tab, "({ width: innerWidth, height: innerHeight })")
   ).value as { width: number; height: number };
   return {
-    image: await capture(tab, { left: 0, top: 0, ...size }),
+    image: await capture(tab, { left: 0, top: 0, ...size }, forms),
     ...size,
   };
 };
@@ -701,12 +965,14 @@ function moved(this: Element, below: number) {
 // measured anew moved the lines there, and one a sticky or fixed element
 // pins to the view once.
 // Pictures of each step, with what an earlier one showed cut off, make
-// one tall image, cut into parts when that is too tall to read.
+// one tall image, cut into parts when that is too tall to read, without any
+// of `forms`, which bots aren't shown.
 export const scrollCapture = async (
   tab: Tab,
   target: BrowserTarget,
   maxSteps: number,
   signal: AbortSignal,
+  forms: string[],
 ): Promise<ScrollCapture> => {
   const context = await world(tab);
   let objectId: string | undefined;
@@ -795,7 +1061,7 @@ export const scrollCapture = async (
     covered = to;
     if (skip < now.view.height)
       parts.push({
-        data: await capture(tab, now.view),
+        data: await capture(tab, now.view, forms),
         height: now.view.height,
         skip,
       });

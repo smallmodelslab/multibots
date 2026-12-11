@@ -104,18 +104,47 @@ const feed = page(
 </script>`,
 );
 
+// Two steps of a sign-in, whose second echoes what it was sent, in its
+// address too, with a button that shows the password in a field of its own; and
+// an address form on a page that takes the focus from it.
+const signIn = page(
+  "Sign in",
+  `<form action="/signed-in">
+<label>Email <input name="user"></label>
+<label>Password <input name="password" type="password"></label>
+<button type="button" onclick="const field = document.querySelector('[name=password]'), shown = document.createElement('input'); shown.name = 'password'; shown.value = field.value; field.replaceWith(shown)">Show password</button>
+<button>Sign in</button></form>`,
+);
+const signedIn = page(
+  "Signed in",
+  `<p id="said"></p><script>
+  const given = new URLSearchParams(location.search);
+  said.textContent = "Signed in as " + given.get("user") + " with " + given.get("password") + ".";
+  document.title = "Password " + given.get("password");
+</script>`,
+);
+const address = page(
+  "Address",
+  `<input id="search" aria-label="Search"><script>setInterval(() => search.focus(), 1)</script>
+<label>Name <input></label> <label>Street <input></label>
+<label>Country <select><option value="">Pick one</option><option value="CA">Canada</option><option value="FR">France</option></select></label>`,
+);
+
 const pages: Record<string, string> = {
+  "/address": address,
   "/feed": feed,
   "/form": form,
   "/inner": inner,
   "/members": list,
+  "/sign-in": signIn,
+  "/signed-in": signedIn,
 };
 
 // Serves them on a free port of this computer: its address, and how to
 // stop.
 export const serveFixtures = async () => {
   const server = createServer((request, response) => {
-    const html = pages[request.url ?? ""];
+    const html = pages[(request.url ?? "").split("?")[0]!];
     response.writeHead(html ? 200 : 404, { "content-type": "text/html" });
     response.end(html ?? "Not found");
   });

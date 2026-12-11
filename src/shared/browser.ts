@@ -7,7 +7,8 @@ export const browserHost = "ai.smallmodelslab.multibots";
 // Chrome shows it as the extension's version. An extension Chrome loaded
 // before Multibots updated its folder reloads from it when this differs.
 // 2: the extension asks the user before it connects.
-export const browserProtocol = 3;
+// 4: it fills fields with what bots aren't shown.
+export const browserProtocol = 4;
 
 // A tab of a bot's: Chrome's id for it, and what it shows.
 export type BrowserTab = { tab: number; url: string; title: string };
@@ -30,6 +31,17 @@ export type ScrollCapture = {
 // a point of the tab's screenshot in CSS pixels.
 export type BrowserTarget = { ref?: number; x?: number; y?: number };
 
+// A field to fill, by its ref. A password goes only into a field that hides
+// what is typed.
+export type BrowserField = { ref: number; password?: boolean };
+// What goes into it, and where that stays hidden from bots: what the field
+// holds, the text wherever this tab shows it, as of a one-time code, or
+// wherever any does, until Chrome closes, as of a password.
+export type BrowserFilling = BrowserField & {
+  text: string;
+  hide?: "field" | "tab" | "everywhere";
+};
+
 export type BrowserCommand = { bot: string } & (
   | { action: "tabs" }
   | { action: "open"; name: string; url: string }
@@ -46,6 +58,17 @@ export type BrowserCommand = { bot: string } & (
       submit?: boolean;
     }
   | { action: "press"; tab: number; key: string }
+  // Where the fields are: the origin of the page, or of the frame, that has
+  // them all.
+  | { action: "origin"; tab: number; fields: BrowserField[] }
+  // Fills them, only while that is their origin.
+  | {
+      action: "fill";
+      tab: number;
+      origin: string;
+      fields: BrowserFilling[];
+      submit?: boolean;
+    }
   | { action: "screenshot"; tab: number }
   | ({
       action: "scroll_capture";
@@ -64,6 +87,8 @@ export type BrowserResults = {
   click: BrowserTab;
   type: BrowserTab;
   press: BrowserTab;
+  origin: BrowserTab & { origin: string };
+  fill: BrowserTab;
   screenshot: BrowserTab & { image: string; width: number; height: number };
   scroll_capture: BrowserTab & ScrollCapture;
 };
