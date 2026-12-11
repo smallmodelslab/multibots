@@ -1,5 +1,6 @@
 import { connectorsWindow } from "./connectors/window";
 import { draftsWindow } from "./drafts/window";
+import { emailWindow } from "./email/window";
 import type { WindowFeature } from "./feature";
 import { groupsWindow } from "./groups/window";
 import { handoffsWindow } from "./handoffs/window";
@@ -26,6 +27,7 @@ import { voiceWindow } from "./voice/window";
 export const features: WindowFeature[] = [
   connectorsWindow,
   draftsWindow,
+  emailWindow,
   groupsWindow,
   handoffsWindow,
   libraryWindow,

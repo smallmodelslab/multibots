@@ -11,8 +11,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
   // The runtime's code is written for Node; and a user's cloud asks the relay
-  // at its public address, as any server does, team bots too: without the
-  // flag, a Worker's requests to its own hostname don't come back to it.
+  // at its public address, as any server does, team bots too, and for their
+  // mail: without the flag, a Worker's requests to its own hostname don't
+  // come back to it.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "vars": {
     "ANTHROPIC_URL": "https://api.anthropic.com/v1",

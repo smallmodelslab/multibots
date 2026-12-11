@@ -1,54 +1,54 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 
 import type { Routine } from "@wrkrsh/multibots-runtime";
+import { defineFeature } from "../features";
+import { relay } from "../relay";
+import { bot, folder, rested, server, started } from "../rig";
+import { email } from "./email";
 
 // The bots' email from claiming an address to answering what comes for it,
-// on a server of ../rig.ts, with a stand-in for the relay (relay/src/mail.ts).
+// on a server of ../rig.ts, with a stand-in for the relay (relay/src/mail.ts),
+// so nothing leaves this computer.
 
 const domain = "mail.example.com";
 // What waits at the relay, each as it came, and the letters that left it.
 const held = new Map<string, { meta: object; raw: string }>();
 const letters: { [field: string]: unknown }[] = [];
 let holder: string | null = null;
-const relay = createServer(async (request, response) => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(chunk as Buffer);
-  const [, , name, id] = request.url!.split("/");
-  const secret = request.headers.authorization;
-  const say = (status: number, body: unknown) =>
-    response.writeHead(status).end(JSON.stringify(body));
-  if (!name) return say(200, { domain });
+const answer = async (request: Request) => {
+  const [, , name, id] = new URL(request.url).pathname.split("/");
+  const secret = request.headers.get("authorization");
+  if (!name) return Response.json({ domain });
   const address = `${name}@${domain}`;
-  if (!secret) return say(200, { address, free: holder === null });
+  if (!secret) return Response.json({ address, free: holder === null });
   if (request.method === "PUT") {
     holder ??= secret;
-    return say(holder === secret ? 200 : 409, { address, error: "Taken." });
+    return Response.json(
+      { address },
+      { status: holder === secret ? 200 : 409 },
+    );
   }
-  if (secret !== holder) return say(401, {});
+  if (secret !== holder) return new Response(null, { status: 401 });
   if (request.method === "POST") {
-    const letter = JSON.parse(Buffer.concat(chunks).toString()) as {
-      key: string;
-      to: string[];
-    };
+    const letter = (await request.json()) as { key: string; to: string[] };
     if (!letters.some(({ key }) => key === letter.key)) letters.push(letter);
-    return say(200, { failed: [], sent: letter.to, skipped: [] });
+    return Response.json({ failed: [], sent: letter.to, skipped: [] });
   }
   if (!id)
-    return say(200, { mail: [...held.values()].map(({ meta }) => meta) });
-  if (request.method === "DELETE") held.delete(id);
-  else response.write(held.get(id)!.raw);
-  return response.end();
+    return Response.json({ mail: [...held.values()].map(({ meta }) => meta) });
+  if (request.method !== "DELETE") return new Response(held.get(id)!.raw);
+  held.delete(id);
+  return new Response(null, { status: 204 });
+};
+const { fetch } = globalThis;
+globalThis.fetch = ((to: string, init?: RequestInit) => {
+  assert.equal(to.startsWith(`${relay}/mail`), true);
+  return answer(new Request(to, init));
+}) as typeof fetch;
+after(() => {
+  globalThis.fetch = fetch;
 });
-await new Promise<void>((done) => relay.listen(0, "127.0.0.1", done));
-after(() => relay.close());
-process.env.MULTIBOTS_RELAY = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
-
-const { defineFeature } = await import("../features");
-const { email } = await import("./email");
-const { bot, folder, rested, server, started } = await import("../rig");
 
 const arrives = (
   hash: string,
