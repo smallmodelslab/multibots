@@ -13,40 +13,48 @@
   overflow-wrap: anywhere;
 }
 
-/* All of it is there to read, however long, with the answers in sight; it
-   fades at both ends. */
+/* All of it is there to read, however long, with the answers in sight: a box
+   that scrolls, with a line between its parts, and a shadow at an edge with
+   more past it, which the end of what it holds covers. */
 .template-scroll {
-  border-radius: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin: 0 -6px;
-  mask-image: linear-gradient(
-    transparent,
-    #000 12px calc(100% - 24px),
-    transparent
-  );
+  --shade: light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 60%));
+  background:
+    linear-gradient(var(--field) 40%, transparent) top / 100% 30px no-repeat
+      local,
+    linear-gradient(transparent, var(--field) 60%) bottom / 100% 30px no-repeat
+      local,
+    linear-gradient(var(--shade), transparent) top / 100% 10px no-repeat,
+    linear-gradient(transparent, var(--shade)) bottom / 100% 10px no-repeat,
+    var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  margin-top: 10px;
   max-height: 300px;
   outline: none;
   overflow-y: auto;
-  padding: 12px 6px 20px;
 }
 
 .template-scroll:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--focus);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
 }
 
 .template-part {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  padding: 10px 12px 12px;
+}
+
+.template-part + .template-part {
+  border-top: 1px solid var(--field-border);
 }
 
 .template-part h4 {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
-  margin: 0 0 -8px;
+  margin: 0 0 -10px;
 }
 
 .template-part strong {
@@ -84,8 +92,12 @@
   margin: 0;
 }
 
+.template-note + p {
+  margin-top: 3px;
+}
+
 .template + .template-note {
-  margin-top: 4px;
+  margin-top: 10px;
   white-space: normal;
 }
 
@@ -96,7 +108,7 @@
   color: var(--warning-text);
   font-size: 12.5px;
   line-height: 1.45;
-  margin-top: 4px;
+  margin-top: 10px;
   padding: 8px 10px;
   white-space: normal;
 }
@@ -117,8 +129,13 @@
 
 .template-link {
   align-items: center;
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
   display: flex;
   gap: 6px;
+  justify-content: space-between;
+  padding: 3px 3px 3px 12px;
 }
 
 .template-link a {
@@ -139,11 +156,10 @@
   opacity: 0.7;
 }
 
+/* What can be done with it below, set apart from what it holds. */
 .template-dialog {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px;
   position: relative;
   width: min(440px, calc(100vw - 32px));
 }
@@ -151,15 +167,34 @@
 .template-dialog h2 {
   font-size: 15px;
   font-weight: 600;
-  margin: 0 32px 0 0;
+  margin: 0;
+  padding: 20px 48px 0 20px;
 }
 
-.template-dialog .template + .template-note {
-  margin-top: 0;
+.template-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 20px 20px;
 }
 
-.template-dialog .template-scroll {
+.template-body .template-scroll {
   max-height: min(400px, calc(100vh - 300px));
+}
+
+.template-foot {
+  align-items: center;
+  background: var(--background-1);
+  border-radius: 0 0 17px 17px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 16px;
+  justify-content: flex-end;
+  padding: 12px 20px;
+}
+
+.template-foot .template-note {
+  flex: 1;
 }
 
 .template-missing,

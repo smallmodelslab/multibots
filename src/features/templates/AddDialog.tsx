@@ -69,46 +69,52 @@ const Add = ({
   };
   return (
     <>
-      {template ? (
-        <>
-          <p className="template-note">
-            Someone shared this bot. Read what it's told before you add it.
+      <div className="template-body">
+        {template ? (
+          <>
+            <p className="template-note">
+              Someone shared this bot. Read what it's told before you add it.
+            </p>
+            <Contents template={template} />
+          </>
+        ) : template === null ? (
+          <p className="template-missing">
+            This bot isn't shared anymore. Ask whoever sent you the link for a
+            new one.
           </p>
-          <Contents template={template} />
-          {template.routines.length ? (
+        ) : failed ? null : (
+          <Spinner className="mx-auto my-8" />
+        )}
+        {failed ? (
+          <p className="template-failed" role="alert">
+            {failed}
+          </p>
+        ) : null}
+      </div>
+      {template || failed ? (
+        <footer className="template-foot">
+          {template?.routines.length ? (
             <p className="template-note">
               Its routines stay off until you turn them on in its details.
             </p>
           ) : null}
-        </>
-      ) : template === null ? (
-        <p className="template-missing">
-          This bot isn't shared anymore. Ask whoever sent you the link for a new
-          one.
-        </p>
-      ) : failed ? null : (
-        <Spinner className="mx-auto my-8" />
-      )}
-      {failed ? (
-        <p className="template-failed" role="alert">
-          {failed}
-        </p>
-      ) : null}
-      {template ? (
-        <Hint label={hold}>
-          <Button
-            className="w-full"
-            disabled={adding || hold !== null}
-            focusableWhenDisabled
-            onClick={() => add(template)}
-          >
-            {adding ? "Adding…" : "Add to my bots"}
-          </Button>
-        </Hint>
-      ) : failed ? (
-        <Button className="w-full" onClick={read}>
-          Try again
-        </Button>
+          {template ? (
+            <Hint label={hold}>
+              <Button
+                disabled={adding || hold !== null}
+                focusableWhenDisabled
+                onClick={() => add(template)}
+                size="sm"
+              >
+                {adding ? "Adding…" : "Add to my bots"}
+              </Button>
+            </Hint>
+          ) : (
+            <Button onClick={read} size="sm">
+              Try again
+            </Button>
+          )}
+        </footer>
       ) : null}
     </>
   );

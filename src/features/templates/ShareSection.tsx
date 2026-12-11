@@ -50,14 +50,14 @@ export default function ShareSection({ bot }: { bot: Bot }) {
   return (
     <Section title="Share">
       {shared ? <LinkRow link={shared.link} /> : null}
-      <div className="-ml-2.5 flex gap-1">
+      <div className="flex gap-2">
         <Hint label={hold}>
           <Button
             disabled={asking || hold !== null}
             focusableWhenDisabled
             onClick={build}
             size="sm"
-            variant="ghost"
+            variant="outline"
           >
             {shared ? "Update the copy" : "Share a copy"}
           </Button>
@@ -65,11 +65,12 @@ export default function ShareSection({ bot }: { bot: Bot }) {
         {shared ? (
           <Hint label={hold}>
             <Button
+              className="text-destructive"
               disabled={asking || hold !== null}
               focusableWhenDisabled
               onClick={() => void stop()}
               size="sm"
-              variant="destructive"
+              variant="outline"
             >
               Stop sharing
             </Button>
