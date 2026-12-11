@@ -40,18 +40,21 @@ export const CardFrame = ({
 export const CardAction = ({
   children,
   deciding,
+  hint = null,
   hold,
   onClick,
   quiet,
 }: {
   children: ReactNode;
   deciding: boolean;
+  // What else it does, for one whose name can't say.
+  hint?: string | null;
   hold: string | null;
   onClick: () => void;
   // The answer that does nothing, beside the one that does.
   quiet?: boolean;
 }) => (
-  <Hint label={hold}>
+  <Hint label={hold ?? hint}>
     <Button
       disabled={deciding || hold !== null}
       focusableWhenDisabled

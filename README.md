@@ -1023,8 +1023,11 @@ export const notesWindow: WindowFeature = {
   user to go on with and send, before what they had written; `writeTo` puts one
   there whether or not the conversation is open, unless the user is writing
   something else, and `composing()` adds to what the composer on screen has.
-  Load what is more than a few lines with
-  React's `lazy`, so the window starts as fast with the feature as without. A
+  Load what is more than a few lines with React's `lazy`, so the window starts
+  as fast with the feature as without, but not a card: until it has loaded it
+  would show as one the window can't answer. `openSettings(id)`
+  (`src/features/openSettings.ts`) opens Settings at an element by its id, a
+  section's being `settings-` and its title. A
   part that fails is left out, and the rest of the window stays. The phone
   (`mobile/`) and Multiwork's apps show cards as their text until they are
   given a look.
