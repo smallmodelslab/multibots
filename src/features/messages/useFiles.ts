@@ -1,27 +1,21 @@
 import { useState, type DragEvent } from "react";
 
 import { bytes } from "@/lib/utils";
-import { uploadLimits } from "@wrkrsh/multibots-runtime";
+import { fitting } from "../bots/sending";
+import type { FilesSender } from "../feature";
 import type { ComposerChip } from "../shell/Composer";
 import { toastError } from "../shell/Toasts";
 
 // Files picked, pasted or dropped on a conversation (`dropTarget`), going out
-// with the next message, each a chip of its composer.
-export const useFiles = () => {
+// with the next message, each a chip of its composer; those `sender` can't
+// bring there are refused.
+export const useFiles = (sender: FilesSender | null = null) => {
   const [files, setFiles] = useState<File[]>([]);
   const [dropping, setDropping] = useState(false);
   const addFiles = (picked: File[]) => {
-    const fitting = picked.filter((file) => {
-      if (file.size <= uploadLimits.bytes) return true;
-      toastError(`${file.name} is larger than 25 MB.`);
-      return false;
-    });
-    setFiles((current) => {
-      const next = [...current, ...fitting];
-      if (next.length > uploadLimits.count)
-        toastError(`A message carries at most ${uploadLimits.count} files.`);
-      return next.slice(0, uploadLimits.count);
-    });
+    const next = fitting(sender, picked, files);
+    setFiles(next.files);
+    for (const why of next.refused) toastError(why);
   };
   const chips: ComposerChip[] = files.map((file, index) => ({
     detail: bytes(file.size),

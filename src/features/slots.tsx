@@ -36,6 +36,7 @@ import type {
   FeaturePane,
   FilesLook,
   FilesProps,
+  LibraryItem,
   PaneProps,
   SettingsProps,
   SidebarProps,
@@ -66,6 +67,9 @@ for (const feature of features)
       Look: Look as unknown as ComponentType<CardProps>,
     });
 const fileLooks = features.flatMap(({ files }) => (files ? [files] : []));
+// How a link on a line of its own in a bot's message looks.
+export const linkLook = features.find(({ link }) => link)?.link;
+const libraries = features.flatMap(({ library }) => (library ? [library] : []));
 const sections = features.flatMap(({ details = [], name }) =>
   details.map((section, index) => ({ ...section, key: `${name}:${index}` })),
 );
@@ -270,6 +274,54 @@ export const FilesMenu = ({ files, ...message }: FilesProps) =>
       </Part>
     ) : null;
   });
+
+// Opens a file as the feature that draws its type does; null when none does.
+export const openerOf = (file: Attachment) =>
+  fileLooks.find(({ takes }) => takes(file))?.open ?? null;
+
+// What brings the files of the user's messages to a bot, on a server with the
+// feature that does.
+export const sendsFiles = (bot: Bot, hosts: Host[]) =>
+  features.find(({ carries, name }) => carries && !cardHold(name, bot, hosts))
+    ?.carries ?? null;
+
+// What the features add to a bot's library, one feature's after another's.
+export const LibraryItems = ({
+  children,
+  from = libraries,
+  items = [],
+  ...of
+}: {
+  bot: Bot;
+  children: (items: LibraryItem[]) => ReactNode;
+  detail: BotDetail;
+  from?: typeof libraries;
+  items?: LibraryItem[];
+}) => {
+  const [next, ...rest] = from;
+  return next ? (
+    <ItemsOf {...of} from={rest} items={items} library={next}>
+      {children}
+    </ItemsOf>
+  ) : (
+    children(items)
+  );
+};
+const ItemsOf = ({
+  items,
+  library,
+  ...rest
+}: Required<Parameters<typeof LibraryItems>[0]> & {
+  library: (typeof libraries)[number];
+}) => (
+  <LibraryItems
+    {...rest}
+    items={[
+      ...items,
+      ...library.useItems({ bot: rest.bot, detail: rest.detail }),
+    ]}
+  />
+);
 
 // The features' sections under a tab of a bot's details, or over it.
 export const DetailsSections = ({

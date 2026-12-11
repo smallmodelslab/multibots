@@ -93,7 +93,7 @@ detail:
   `context.json`, with its older turns, which no model is sent again, in
   `history/`, `routines.json`, its webhooks, its whiteboard, and `files/`,
   the bot's folder. Its shell starts there and what it keeps there is its
-  library. Files sent with a message land in `files/attachments/`; the model
+  library, but for what the user sent it, in `files/attachments/`; the model
   sees the newest four images and reaches the rest by path. `messages.json`
   also keeps the recap the bot last wrote with `write_recap` of what it has
   in progress, shown as plain text after its newest message.
@@ -746,10 +746,21 @@ export const notesWindow: WindowFeature = {
 - **Files** a bot makes for the user go in its library:
   `host.bot(botId).add(path, data)` keeps one in the bot's `files` folder,
   numbered when its name is taken, and `run.show(files, text)` shows files of
-  the library in the conversation (`Message.files`). In the window, `files`
-  says how a feature draws the types it takes, in the bot's messages and the
-  user's, and what their menu does with them beside Download; a file no
-  feature takes is a card that opens it.
+  the library in the conversation (`Message.files`). `folder` there is where
+  that is on this server, for `host.disk`, and `scan` sends the other servers
+  what else was written in it. In the window, `files` says how a feature draws
+  the types it takes, in the bot's messages and the user's, what their menu
+  does with them beside Download, and with `open` what the library opens them in; a file no
+  feature takes is a card that opens it. A page shows one from
+  `bridge.fileUrl(botId, path)`, streamed from this computer's copy or the
+  server writing the bot (`src/main/files.ts`), reads its bytes with
+  `bridge.readFile`, and saves some where the user picks with
+  `bridge.saveFiles`. What a bot made that is no file of its folder, such as a
+  page, a feature adds to its library with `library`.
+- **What the user sends** with files reaches a bot as the feature with `carries`
+  brings it there (`src/features/library/send.ts`), its message said on the
+  server with `host.receive`. `link` draws a link on a line of its own in a bot's
+  message.
 - **What makes images and videos** on a server is `host.makers("images")` or
   `("videos")`: the user's own models, and ChatGPT while signed in, which
   `host.chatgpt(path, init)` asks. It is none in Multibots Cloud.

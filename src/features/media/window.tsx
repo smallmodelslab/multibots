@@ -10,6 +10,8 @@ export const mediaWindow: WindowFeature = {
   files: {
     Files: lazy(look),
     Menu: lazy(() => look().then(({ CopyItem }) => ({ default: CopyItem }))),
+    open: (...args) =>
+      void import("./viewer").then(({ openViewer }) => openViewer(...args)),
     // One still on its way to the bot's folder has nowhere to show from yet.
     takes: ({ path, type }) => Boolean(path) && /^(image|video)\//.test(type),
   },

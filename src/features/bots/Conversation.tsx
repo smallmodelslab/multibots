@@ -1,12 +1,17 @@
 import { ArrowDown } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { cn } from "@/lib/utils";
 import {
   commentsText,
   type Bot,
-  type BotDetail,
   type Host,
   type Message,
 } from "@wrkrsh/multibots-runtime";
@@ -14,12 +19,10 @@ import {
   botKey,
   call,
   messageOf,
-  patch,
   refresh,
   useAppState,
   useBotDetail,
 } from "../data";
-import { upload } from "../files";
 import { ChatHead } from "../messages/ChatHead";
 import { previewOf } from "../../shared/preview";
 import { Markdown } from "../messages/Markdown";
@@ -54,8 +57,10 @@ import {
   ComposerButtons,
   ConversationBars,
   FeatureBotCorner,
+  linkLook,
   MessageCards,
   MessageFiles,
+  sendsFiles,
   useOffered,
   WorkingOn,
   type ListedBot,
@@ -65,6 +70,7 @@ import { DraftCard } from "./DraftCard";
 import { useReading } from "./reading";
 import { botColor } from "./colors";
 import { changeComments, useComments } from "./comments";
+import { sendMessage, useSending } from "./sending";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
 import {
   keepReplying,
@@ -169,7 +175,7 @@ const Bubble = ({
     >
       <BotHead message={message} />
       {files}
-      <Markdown text={message.text} />
+      <Markdown link={linkLook} text={message.text} />
     </div>
   );
   // One still on its way to the bot's computer has nothing to act on yet.
@@ -286,7 +292,8 @@ export const Conversation = ({
 }) => {
   const { id } = bot;
   const detail = useBotDetail(bot.id);
-  const user = useAppState()?.user ?? "You";
+  const state = useAppState();
+  const user = state?.user ?? "You";
   const authorOf: AuthorOf = (role) => (role === "user" ? user : bot.name);
   const text = useWritten(id);
   const setText = (next: string) => keepWritten(id, next);
@@ -333,7 +340,9 @@ export const Conversation = ({
     if (draft?.mode === "edit") setText("");
     setDraft(null);
   };
-  const { addFiles, chips, dropping, dropTarget, files, setFiles } = useFiles();
+  const sender = sendsFiles(bot, state?.hosts ?? []);
+  const { addFiles, chips, dropping, dropTarget, files, setFiles } =
+    useFiles(sender);
   // What they said of parts of what the bot made, going out with it too.
   const comments = useComments(id);
   const working = Boolean(bot.working);
@@ -343,7 +352,15 @@ export const Conversation = ({
   useEffect(() => endVoiceChat, []);
   useAvatarListening(bot.id, Boolean(text.trim()) || files.length > 0);
   useAvatarTalking(bot, working || Boolean(chat?.speaking));
-  const messages = detail?.messages;
+  // With those whose files are still on their way.
+  const onTheWay = useSending(id);
+  const messages = useMemo(
+    () =>
+      detail && onTheWay.length
+        ? [...detail.messages, ...onTheWay]
+        : detail?.messages,
+    [detail, onTheWay],
+  );
   const { content, from, onScroll, scroller, to, toNewest } = useReading(
     id,
     messages,
@@ -384,57 +401,20 @@ export const Conversation = ({
     setDraft(null);
     changeComments(id, () => []);
     cue(bot.id, "told");
-    const pending: Message = {
-      at: Date.now(),
-      id: `pending-${Date.now()}`,
-      role: "user",
-      text: body || commentsText(commented),
-      ...(commented.length ? { comments: commented } : {}),
-      ...(replied
-        ? {
-            replyTo: {
-              messageId: replied.id,
-              role: replied.role,
-              from: replied.from?.name,
-              text: textOf(replied),
-            },
-          }
-        : {}),
-      ...(sending.length
-        ? {
-            attachments: sending.map((file) => ({
-              name: file.name,
-              path: "",
-              size: file.size,
-              type: file.type,
-            })),
-          }
-        : {}),
-    };
-    patch<BotDetail | null>(botKey(bot.id), (current) =>
-      current
-        ? { ...current, messages: [...current.messages, pending] }
-        : current,
-    );
-    Promise.all(sending.map(upload))
-      .then((uploads) =>
-        call({
-          botId: bot.id,
-          ...(commented.length ? { comments: commented } : {}),
-          replyTo: replied?.id,
-          text: body,
-          type: "bot.send",
-          uploads,
-        }),
-      )
-      .catch((error: unknown) => {
-        refresh(botKey(bot.id));
-        setText(body);
-        setFiles(sending);
-        changeComments(id, (since) => [...said, ...since]);
-        if (replied) setDraft({ message: replied, mode: "reply" });
-        toastError(messageOf(error));
-      });
+    sendMessage(bot, sender, {
+      comments: commented,
+      files: sending,
+      replied,
+      text: body,
+    }).catch((error: unknown) => {
+      void refresh(botKey(bot.id));
+      // Before what was written since, as files take a while.
+      setText([body, writtenTo(id)].filter(Boolean).join("\n\n"));
+      setFiles((current) => [...sending, ...current]);
+      changeComments(id, (since) => [...said, ...since]);
+      if (replied) setDraft({ message: replied, mode: "reply" });
+      toastError(messageOf(error));
+    });
   };
   useComposing({
     add: (added) => {
@@ -463,7 +443,6 @@ export const Conversation = ({
   // Another server with a model runs what the bot is sent, though not in
   // a voice chat, which stays with its server, nor for a bot the user keeps
   // on one.
-  const state = useAppState();
   const offline =
     host &&
     !host.model &&

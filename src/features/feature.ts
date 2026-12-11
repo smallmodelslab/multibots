@@ -11,6 +11,7 @@ import type {
 } from "@wrkrsh/multibots-runtime";
 import type { AppState } from "../shared/bridge";
 import type { Mention } from "./mentions/useMentions";
+import type { LinkLook } from "./messages/Markdown";
 
 // What a feature adds to the window, in a file of its own named in
 // ./features.ts: how its cards look, its button in the composer, its sections
@@ -50,6 +51,46 @@ export type FilesLook = {
   Files: ComponentType<FilesProps>;
   // What can be done with them, in the message's menu.
   Menu?: ComponentType<FilesProps>;
+  // Opens one of them over the window, as the bot's library does; without
+  // it, the library previews it.
+  open?: (bot: Bot, files: Attachment[], index: number) => void;
+};
+
+// How the files the user sends with a message reach the bot's folder, and the
+// message with them, in place of the few that fit in one (`uploadLimits`).
+export type FilesSender = {
+  // Why a file can't go with those picked before it, or null when it can.
+  refuse: (file: File, picked: File[]) => string | null;
+  // Brings one there, saying how much of it is, from 0 to 1.
+  upload: (
+    bot: Bot,
+    file: File,
+    arrived: (part: number) => void,
+  ) => Promise<Attachment>;
+  send: (
+    bot: Bot,
+    message: Pick<Message, "comments"> & {
+      text: string;
+      replyTo?: string;
+      files: Attachment[];
+    },
+  ) => Promise<Message>;
+};
+
+// What a feature adds to a bot's library, such as a page the bot made.
+export type LibraryItem = {
+  // The same for good, as its pin goes by it: starting with the feature's
+  // name.
+  id: string;
+  type: "page" | "app";
+  name: string;
+  // When it last changed.
+  at: number;
+  open: () => void;
+  // Beside its name, as that it is shared.
+  mark?: ReactNode;
+  // Its own items in its row's menu, under Pin.
+  menu?: ReactNode;
 };
 
 // The tabs of a bot's details.
@@ -210,6 +251,14 @@ export type WindowFeature = {
   composer?: ComponentType<ComposerProps>;
   // How it draws files in a message.
   files?: FilesLook;
+  // How the files the user sends with a message get there.
+  carries?: FilesSender;
+  // How a link on a line of its own in a bot's message looks.
+  link?: LinkLook;
+  // What it adds to a bot's library, as the library shows.
+  library?: {
+    useItems: (of: { bot: Bot; detail: BotDetail }) => LibraryItem[];
+  };
   // Its sections in a bot's details, each under a tab's own, or over it when
   // it comes `first`.
   details?: {
