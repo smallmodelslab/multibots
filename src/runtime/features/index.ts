@@ -1,8 +1,9 @@
 import type { Feature } from "../features";
+import { draftsFeature } from "./drafts";
 import { handoffs } from "./handoffs";
 import { newbots } from "./newbots";
 import { skills } from "./skills";
 
 // The features every server has, by name in the order of the alphabet: one
 // line each, for a file beside this one (README, "Adding a feature").
-export const features: Feature[] = [handoffs, newbots, skills];
+export const features: Feature[] = [draftsFeature, handoffs, newbots, skills];
