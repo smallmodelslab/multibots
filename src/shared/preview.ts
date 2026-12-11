@@ -3,10 +3,14 @@ import type { Bot } from "@wrkrsh/multibots-runtime";
 // How lists and quotes say a message in a line: its text without markdown,
 // and when it was said.
 
+// Only what markdown means by them: `user_id` and C# keep theirs.
 export const previewOf = (text: string) =>
   text
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[`*_~#>|]/g, "")
+    .replace(/^\s*(?:#{1,6}|>)\s+/gm, "")
+    .replace(/^\s*\|.*\|\s*$/gm, (row) => row.replace(/\|/g, " "))
+    .replace(/\*\*|~~|`/g, "")
+    .replace(/(^|[^\w*])([*_]{1,2})(\S|\S.*?\S)\2(?![\w*])/gm, "$1$3")
     .replace(/\s+/g, " ")
     .trim();
 

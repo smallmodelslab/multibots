@@ -162,6 +162,17 @@
     animation: none;
     opacity: 0.6;
   }
+
+  .icon-button.to-newest-button,
+  .finder {
+    animation: none;
+  }
+
+  .sidebar-group-bots,
+  .roster-chevron,
+  .palette {
+    transition: opacity 160ms ease;
+  }
 }
 
 /* What the bot has in progress, in its own words, after its messages: plain

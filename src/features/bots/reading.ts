@@ -68,6 +68,8 @@ export const useReading = (
     if (left < 48) atEnd.current = to === null;
     else if (scrollTop < was.current) atEnd.current = false;
     was.current = scrollTop;
+    // What is being read stays drawn, however many more come.
+    if (!atEnd.current && drawn.from === null) setDrawn({ from, to });
     if (scrollTop < near && from > 0 && !held.current) {
       const seen = scroller.current!.getBoundingClientRect().top;
       const element = [
@@ -89,20 +91,23 @@ export const useReading = (
   const asked = useMessageAsked(botId);
   useEffect(() => {
     if (!asked || !messages) return;
-    const element = messageElement(asked);
-    if (element) {
-      atEnd.current = false;
-      pointAt(element);
-      messageShown();
+    const at = messages.findIndex(({ id }) => id === asked.id);
+    if (at < 0) return;
+    const first = Math.max(0, at - part / 2);
+    const last = at + part / 2;
+    const isDrawn = at >= from && at < (to ?? Infinity);
+    // With enough drawn about it that going there draws no more.
+    if (!isDrawn || first < from - part / 4) {
+      setDrawn({
+        from: first,
+        to: isDrawn ? to : last < messages.length ? last : null,
+      });
       return;
     }
-    const at = messages.findIndex(({ id }) => id === asked);
-    const last = at + part / 2;
-    if (at >= 0)
-      setDrawn({
-        from: Math.max(0, at - part / 2),
-        to: last < messages.length ? last : null,
-      });
+    atEnd.current = false;
+    const element = messageElement(asked.id);
+    if (element) pointAt(element, asked.behavior);
+    messageShown();
   }, [asked, from, messages, to]);
 
   return { content, from, onScroll, scroller, to, toNewest };

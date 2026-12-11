@@ -12,7 +12,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../bots/BotAvatar";
 import { botKey, call, messageOf, patch, refresh, useBots } from "../data";
-import { openMessage, pointAt } from "../open";
+import { openMessage } from "../open";
 import { Hint } from "../shell/Hint";
 import { useFeatureBots } from "../slots";
 import { ForwardIcon, PencilIcon, ReplyIcon, TrashIcon } from "../shell/icons";
@@ -319,18 +319,16 @@ export const messageElement = (messageId: string) =>
 // The message replied to, which goes to it when clicked.
 export const QuoteBlock = ({
   author,
+  bot,
   quote,
 }: {
   author: string;
+  bot: Pick<Bot, "id">;
   quote: Quote;
 }) => (
   <button
     className="message-quote"
-    onClick={() => {
-      const element = messageElement(quote.messageId);
-      if (element) pointAt(element, "smooth");
-      else openMessage(quote.messageId);
-    }}
+    onClick={() => openMessage(bot.id, quote.messageId, "smooth")}
     type="button"
   >
     <span className="message-quote-author">{author}</span>

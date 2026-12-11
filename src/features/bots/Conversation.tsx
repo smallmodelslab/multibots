@@ -51,6 +51,7 @@ import {
   VoiceIcon,
 } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
+import { usePresence } from "../shell/usePresence";
 import { BotAvatar } from "./BotAvatar";
 import {
   ComposerButtons,
@@ -158,6 +159,7 @@ const Bubble = ({
       {message.replyTo ? (
         <QuoteBlock
           author={message.replyTo.from ?? authorOf(message.replyTo.role)}
+          bot={bot}
           quote={message.replyTo}
         />
       ) : null}
@@ -364,6 +366,7 @@ export const Conversation = ({
     id,
     messages,
   );
+  const newest = usePresence(to !== null);
 
   const send = () => {
     if (other?.hold) return;
@@ -582,8 +585,8 @@ export const Conversation = ({
           ) : null}
         </div>
       </div>
-      {to === null ? null : (
-        <div className="to-newest">
+      {newest.there ? (
+        <div className={cn("to-newest", newest.leaving && "is-leaving")}>
           <Hint label="Newest messages">
             <button
               aria-label="Newest messages"
@@ -595,7 +598,7 @@ export const Conversation = ({
             </button>
           </Hint>
         </div>
-      )}
+      ) : null}
       {offline ? (
         <p className="conversation-notice">
           {host.self ? (

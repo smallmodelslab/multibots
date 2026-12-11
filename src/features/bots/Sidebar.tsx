@@ -1,4 +1,5 @@
-import { Grid2x2Plus, LogIn, LogOut, Settings } from "lucide-react";
+import { Collapsible } from "@base-ui/react/collapsible";
+import { Grid2x2Plus, LogIn, LogOut, RefreshCw, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { UpdateState } from "@wrkrsh/electron-update/state";
@@ -263,6 +264,14 @@ export const Sidebar = ({
         {other(bot) ? null : (
           <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
         )}
+        {compact ? (
+          <MenuItem
+            onClick={() => void remove(bot, removes(bot))}
+            variant="destructive"
+          >
+            {removes(bot).action}
+          </MenuItem>
+        ) : null}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -272,7 +281,11 @@ export const Sidebar = ({
   }: Arranged["groups"][number]) => (
     <section className={cn("sidebar-group", foot && "is-foot")} key={key}>
       {heading(held)}
-      {closed ? null : held.map(row)}
+      <Collapsible.Root open={!closed}>
+        <Collapsible.Panel className="sidebar-group-bots">
+          {held.map(row)}
+        </Collapsible.Panel>
+      </Collapsible.Root>
     </section>
   );
 
@@ -425,7 +438,18 @@ export const Sidebar = ({
           query={query}
         />
         <div className="sidebar-chats">
-          {failure ? (
+          {failure && compact ? (
+            <Hint label={`Couldn't load your bots: ${failure}`} side="right">
+              <button
+                aria-label="Try loading your bots again"
+                className="icon-button sidebar-round self-center"
+                onClick={() => void refresh(botsKey)}
+                type="button"
+              >
+                <RefreshCw aria-hidden size={16} strokeWidth={1.5} />
+              </button>
+            </Hint>
+          ) : failure ? (
             <div className="sidebar-failure">
               <strong>
                 {bots

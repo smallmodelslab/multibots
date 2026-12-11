@@ -323,6 +323,19 @@
   padding: 6px 0;
 }
 
+.sidebar-group-bots {
+  height: var(--collapsible-panel-height);
+  overflow: hidden;
+  transition:
+    height 200ms var(--ease),
+    opacity 160ms ease;
+}
+
+.sidebar-group-bots:is([data-starting-style], [data-ending-style]) {
+  height: 0;
+  opacity: 0;
+}
+
 /* At the foot of the list, under whatever is above it. */
 .sidebar-group.is-foot {
   margin-top: auto;
@@ -374,8 +387,15 @@
   display: contents;
 }
 
-/* Read out still, and on their cards. */
-.is-compact :is(.sidebar-pin-name > .truncate, .chat-row-name) {
+.is-compact .sidebar-update {
+  justify-content: center;
+  padding: 0;
+  position: relative;
+}
+
+/* Read out still, and on their cards and hints. */
+.is-compact
+  :is(.sidebar-pin-name > .truncate, .chat-row-name, .sidebar-update-text) {
   clip-path: inset(50%);
   height: 1px;
   overflow: hidden;
@@ -1184,6 +1204,13 @@ button.sidebar-update:hover {
     opacity: 0;
     transform: translateY(6px);
   }
+}
+
+/* On its way out, for the moment it is still drawn (usePresence). */
+.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
 }
 
 @keyframes pulse {

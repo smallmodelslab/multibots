@@ -19,7 +19,9 @@ export const SidebarUpdate = ({ state }: { state: UpdateState }) => {
         <Hint label={`Downloading Multibots ${state.version}`}>
           <div className="sidebar-update">
             <ArrowDown {...icon} />
-            <span className="truncate">Downloading update</span>
+            <span className="sidebar-update-text truncate">
+              Downloading update
+            </span>
             {state.status === "downloading" ? (
               <span className="sidebar-update-detail">{state.percent}%</span>
             ) : null}
@@ -35,7 +37,9 @@ export const SidebarUpdate = ({ state }: { state: UpdateState }) => {
             type="button"
           >
             <RefreshCw {...icon} />
-            {state.restart ? "Restart to update" : "Update"}
+            <span className="sidebar-update-text">
+              {state.restart ? "Restart to update" : "Update"}
+            </span>
           </button>
         </Hint>
       );
@@ -48,7 +52,7 @@ export const SidebarUpdate = ({ state }: { state: UpdateState }) => {
             type="button"
           >
             <RefreshCw {...icon} />
-            Update failed
+            <span className="sidebar-update-text">Update failed</span>
             <span className="sidebar-update-detail">Retry</span>
           </button>
         </Hint>

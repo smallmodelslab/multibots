@@ -19,7 +19,11 @@ const chosen = rememberedCell<{ id: string } | null>("openbots.chosen", null);
 const details = rememberedCell("openbots.details", true);
 const tab = cell<DetailsTab>("computer");
 // What was asked for and is still to be shown.
-const message = cell<{ botId: string; id: string } | null>(null);
+const message = cell<{
+  botId: string;
+  id: string;
+  behavior?: ScrollBehavior;
+} | null>(null);
 const reveal = cell<string | null>(null);
 
 // A place of a feature's, such as a group chat, is come back to as a
@@ -108,11 +112,14 @@ export const useDetailsTab = () =>
 // message, once it has it, and its details what is in their tab.
 export const useMessageAsked = (botId: string) => {
   const asked = message.use();
-  return asked?.botId === botId ? asked.id : null;
+  return asked?.botId === botId ? asked : null;
 };
-// Shows a message of the conversation on screen.
-export const openMessage = (id: string) =>
-  message.set({ botId: here().botId!, id });
+// Shows a message of the conversation on screen, a bot's.
+export const openMessage = (
+  botId: string,
+  id: string,
+  behavior?: ScrollBehavior,
+) => message.set({ behavior, botId, id });
 export const messageShown = () => message.set(null);
 export const useRevealAsked = () => reveal.use();
 export const revealed = () => reveal.set(null);

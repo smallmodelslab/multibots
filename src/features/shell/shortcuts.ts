@@ -46,19 +46,27 @@ const codeOf = (key: string) =>
       ? `Digit${key}`
       : undefined);
 
-const pressed = (event: KeyboardEvent, keys: Keys) => {
-  if (
-    event.altKey !== keys.alt ||
-    event.ctrlKey !== keys.ctrl ||
-    event.metaKey !== keys.meta ||
-    event.shiftKey !== keys.shift
-  )
-    return false;
-  if (event.key.toLowerCase() === keys.key) return true;
-  // A letter typed as another Latin one is where that keyboard has it.
-  const elsewhere = /^[a-z]$/.test(keys.key) && /^[ -~]$/.test(event.key);
-  return !elsewhere && event.code === codeOf(keys.key);
-};
+const held = (event: KeyboardEvent, keys: Keys) =>
+  event.altKey === keys.alt &&
+  event.ctrlKey === keys.ctrl &&
+  event.metaKey === keys.meta;
+
+// The key it names was typed, though a keyboard may take Shift for a / or a [.
+const typed = (event: KeyboardEvent, keys: Keys) =>
+  held(event, keys) &&
+  event.key.toLowerCase() === keys.key &&
+  (event.shiftKey === keys.shift || (event.shiftKey && /^\W$/.test(keys.key)));
+
+// The key where it is was pressed. What another layout types there is that
+// shortcut, and not this one, unless Shift or Option made it something else.
+const placed = (event: KeyboardEvent, keys: Keys) =>
+  held(event, keys) &&
+  event.shiftKey === keys.shift &&
+  event.code === codeOf(keys.key) &&
+  (keys.alt ||
+    /^\d$/.test(keys.key) ||
+    !/^[ -~]$/.test(event.key) ||
+    (keys.shift && /^\W$/.test(keys.key)));
 
 const macNames: { [key: string]: string } = {
   alt: "⌥",
@@ -120,7 +128,9 @@ export const useShortcuts = (actions: Action[], at: ActionAt) => {
     );
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
-      const found = bound.find(({ keys }) => pressed(event, keys));
+      const found =
+        bound.find(({ keys }) => typed(event, keys)) ??
+        bound.find(({ keys }) => placed(event, keys));
       if (!found || covered()) return;
       event.preventDefault();
       const { action, nth } = found;

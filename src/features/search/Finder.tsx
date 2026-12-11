@@ -53,9 +53,11 @@ const placesOf = (words: RegExp, messages: HTMLElement) => {
 };
 
 const Field = ({
+  bot,
   detail,
   messages,
 }: {
+  bot: Bot;
   detail: BotDetail | undefined;
   messages: RefObject<HTMLElement | null>;
 }) => {
@@ -108,7 +110,7 @@ const Field = ({
     if (!now) return;
     const element = messageElement(now);
     // Of those not drawn, the conversation draws the ones about it.
-    if (!element) return openMessage(now);
+    if (!element) return openMessage(bot.id, now);
     const scroller = messages.current!.parentElement!;
     const place =
       (found.word &&
@@ -208,5 +210,5 @@ export const Finder = ({
     },
     [bot.id],
   );
-  return open ? <Field detail={detail} messages={messages} /> : null;
+  return open ? <Field bot={bot} detail={detail} messages={messages} /> : null;
 };

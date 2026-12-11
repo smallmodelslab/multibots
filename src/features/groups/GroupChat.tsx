@@ -110,6 +110,7 @@ const Writer = ({ bot }: { bot: Bot | undefined }) => (
 
 const Bubble = ({
   bot,
+  groupId,
   mentions,
   message,
   onReply,
@@ -117,6 +118,7 @@ const Bubble = ({
 }: {
   // The one that wrote it, while there is one.
   bot: Bot | undefined;
+  groupId: string;
   mentions: Mention[];
   message: GroupMessage;
   onReply: () => void;
@@ -153,6 +155,7 @@ const Bubble = ({
           {replyTo ? (
             <QuoteBlock
               author={replyTo.from?.name ?? user}
+              bot={{ id: groupId }}
               quote={{
                 messageId: replyTo.messageId,
                 role: replyTo.role,
@@ -280,6 +283,7 @@ export const GroupChat = ({
                 >
                   <Bubble
                     bot={all.find(({ id }) => id === entry.sender)}
+                    groupId={groupId}
                     mentions={mentions}
                     message={entry.message}
                     onReply={() => {
