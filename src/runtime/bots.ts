@@ -116,7 +116,7 @@ import {
   type Waiting,
 } from "./routines";
 import { botTools, type Shell } from "./tools";
-import { startOwnVoiceCall, type VoiceCall } from "./voice";
+import { startOwnVoiceCall, type ServerVoice, type VoiceCall } from "./voice";
 import { newHook, type SavedWebhook } from "./webhook";
 import type { Webhooks } from "./webhooks";
 import { imageTypeOf, imageTypes } from "./images";
@@ -618,6 +618,8 @@ export class Bots {
       // What its voice chats run on.
       chatgpt: Pick<Chatgpt, "state" | "voiceCall">;
       own: Pick<OwnModels, "voice">;
+      // What it writes down and reads out outside them, if anything.
+      voice?: ServerVoice;
       computer: Pick<
         Computer,
         | "edits"
@@ -804,6 +806,20 @@ export class Bots {
         featuresName,
         looksName,
       ],
+      voice: {
+        hears: () => options.voice?.hears() ?? false,
+        say: async (botId, text, signal) => {
+          const { saved } = this.bot(botId);
+          if (!options.voice) throw new Error("There is no speech model here.");
+          return options.voice.say(text, saved.voice, signal);
+        },
+        speaks: () => options.voice?.speaks() ?? false,
+        transcribe: async (wav) => {
+          if (!options.voice)
+            throw new Error("There is no transcription model here.");
+          return options.voice.transcribe(wav);
+        },
+      },
       window: options.window ?? (() => false),
     });
   }
@@ -1414,15 +1430,23 @@ export class Bots {
       text: "",
     };
     card.text = found.kind.text(card);
-    const message = withCards({ at, id: randomUUID(), role: "bot", text: "" }, [
-      card,
-    ]);
+    const message = withCards(
+      {
+        at,
+        id: randomUUID(),
+        role: "bot",
+        text: "",
+        ...(found.kind.known ? { known: true } : {}),
+      },
+      [card],
+    );
     const kept = await this.saveConversation(botId, bot, ({ messages }) => {
       if (fenced?.()) throw new Error("This run is over.");
       return { messages: [...messages, message] };
     });
     if (!kept) throw new Error("That bot is gone.");
-    bot.call?.speak(message.text);
+    // One that only shows something is nothing to say in a voice chat.
+    if (found.kind.decide) bot.call?.speak(message.text);
     return card;
   }
 
@@ -2270,13 +2294,22 @@ export class Bots {
             );
           },
           // It ended there: the window hears it from the bot, and hangs up.
+          // The features are told before the bot is let go, as what they show
+          // of it is written here.
           onEnd: () => {
-            if (bot.call !== call) return;
-            bot.call = null;
-            this.changed(botId, bot);
-            if (!bot.working) this.later(botId, () => this.release(botId, bot));
+            const chat = { began, ended: Date.now(), turns: call.turns() };
+            if (bot.call === call) {
+              bot.call = null;
+              this.changed(botId, bot);
+            }
+            this.later(botId, async () => {
+              if (chat.turns.length && this.bots.has(botId) && this.mine(botId))
+                await this.features.voiceChat(botId, chat);
+              await this.release(botId, bot);
+            });
           },
         };
+        let began = Date.now();
         const call: VoiceCall = await inOrder(
           ways,
           ({ kind }) => (kind === "own" ? "Your models" : "ChatGPT"),
@@ -2300,6 +2333,7 @@ export class Bots {
           throw new Error("That voice chat ended while it was placed.");
         }
         bot.call = call;
+        began = Date.now();
         await this.hold(botId, bot);
         this.changed(botId, bot);
         return {
@@ -3967,7 +4001,13 @@ export class Bots {
   ) {
     const timeZone = this.options.timeZone();
     const drafts = messages.flatMap(({ draft }) => (draft ? [draft] : []));
-    const cards = messages.flatMap(({ cards }) => cards ?? []);
+    // Those that ask something, or may: of a kind this server has yet to know.
+    const cards = messages.flatMap(({ cards = [] }) =>
+      cards.filter(({ kind }) => {
+        const found = this.features.kinds.get(kind);
+        return !found || found.kind.decide;
+      }),
+    );
     return [
       ...(this.options.introduction
         ? [this.options.introduction(botId, model)]

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 
 import { bytes, cn } from "@/lib/utils";
 import {
@@ -51,6 +52,7 @@ import {
 import { toastError } from "../shell/Toasts";
 import { BotAvatar } from "./BotAvatar";
 import {
+  ComposerButtons,
   FeatureBotCorner,
   MessageCards,
   useOffered,
@@ -66,6 +68,7 @@ import {
   keepWritten,
   replyingTo,
   useComposed,
+  useWritten,
   writtenTo,
   type Draft,
 } from "../compose";
@@ -326,11 +329,8 @@ export const Conversation = ({
   const detail = useBotDetail(bot.id);
   const user = useAppState()?.user ?? "You";
   const authorOf: AuthorOf = (role) => (role === "user" ? user : bot.name);
-  const [text, setTextState] = useState(() => writtenTo(id));
-  const setText = (next: string) => {
-    keepWritten(id, next);
-    setTextState(next);
-  };
+  const text = useWritten(id);
+  const setText = (next: string) => keepWritten(id, next);
   // Replying to a message, or editing one of the user's own, puts the caret
   // in the composer.
   const [draft, setDraftState] = useState<Draft>(() => replyingTo(id));
@@ -357,6 +357,19 @@ export const Conversation = ({
     setText(had ? `${start}\n\n${had}` : start);
     writeOn();
   });
+  // Words a feature writes for the user go where their caret is, over what is
+  // selected, or, once they left the conversation, after what they wrote.
+  const write = (words: string) => {
+    const field = textarea.current;
+    const all = writtenTo(id);
+    const before = all.slice(0, field?.selectionStart);
+    const after = field ? all.slice(field.selectionEnd) : "";
+    const put = `${before}${/\S$/.test(before) ? " " : ""}${words}`;
+    // At once, for the next words, which go where these leave the caret.
+    flushSync(() => setText(`${put}${/^\S/.test(after) ? " " : ""}${after}`));
+    field?.setSelectionRange(put.length, put.length);
+  };
+  const [sent, setSent] = useState(0);
   const clearDraft = () => {
     if (draft?.mode === "edit") setText("");
     setDraft(null);
@@ -379,6 +392,7 @@ export const Conversation = ({
     if (draft?.mode === "edit") {
       const edited = draft;
       if (!body) return;
+      setSent(sent + 1);
       setText("");
       setDraft(null);
       call({
@@ -398,6 +412,7 @@ export const Conversation = ({
     if (!body && !sending.length && !said.length) return;
     const commented = said.map(({ key: _key, ...comment }) => comment);
     const replied = draft?.message;
+    setSent(sent + 1);
     setText("");
     setFiles([]);
     setDraft(null);
@@ -648,17 +663,26 @@ export const Conversation = ({
         text={text}
         textareaRef={textarea}
         trailing={
-          <VoiceControls
-            bot={bot}
-            chat={chat}
-            none={
-              other?.parts.voice ??
-              (host?.cloud
-                ? "Voice chats run on your computers: pick one under Runs on in its details"
-                : null)
-            }
-            voice={(host?.model && host.voice?.kind) || null}
-          />
+          <>
+            <ComposerButtons
+              bot={bot}
+              field={textarea}
+              host={host}
+              sent={sent}
+              write={write}
+            />
+            <VoiceControls
+              bot={bot}
+              chat={chat}
+              none={
+                other?.parts.voice ??
+                (host?.cloud
+                  ? "Voice chats run on your computers: pick one under Runs on in its details"
+                  : null)
+              }
+              voice={(host?.model && host.voice?.kind) || null}
+            />
+          </>
         }
       />
     </section>

@@ -32,10 +32,11 @@ export const after = (before: number | undefined) =>
 export const laterSeen = (a: Seen, b: Seen | undefined) => !b || a.at > b.at;
 
 // Whether a bot said something the user hasn't seen, or another of their bots
-// did to it, or they marked it unread and haven't written to it since.
+// did to it, or they marked it unread and haven't written to it since. What
+// shows what the user did themselves (`known`) is no news to them.
 export const unread = ({ last }: Pick<Bot, "last">, seen: Seen | undefined) => {
   const theirs = last?.role === "user" && !last.from;
   return seen?.id === null
     ? !(theirs && last.at > seen.at)
-    : Boolean(last) && !theirs && seen?.id !== last!.id;
+    : Boolean(last) && !theirs && !last!.known && seen?.id !== last!.id;
 };

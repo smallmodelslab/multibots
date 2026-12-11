@@ -610,12 +610,12 @@ nothing the features share: not the protocol, `src/runtime/bots.ts` or
 `tools.ts`, the conversation, Details, Settings or the sidebar. One nobody
 uses costs a bot's run, the lists and the app's start nothing.
 
-| File                             | Holds                                                                                                                                                                           | Listed in                       |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `src/runtime/features/<name>.ts` | The bot's tools, what its instructions say, the commands windows ask, its kinds of card, and what it keeps (`Feature`, `src/runtime/features.ts`)                               | `src/runtime/features/index.ts` |
-| `src/features/<name>/window.tsx` | How its cards look, its sections in a bot's details, in Settings and in the sidebar, its page, and its panel beside a conversation (`WindowFeature`, `src/features/feature.ts`) | `src/features/features.ts`      |
-| `src/main/features/<name>.ts`    | What only the app can do, beside its window and with it closed, such as notifications (`AppFeature`, `src/main/feature.ts`)                                                     | `src/main/features/index.ts`    |
-| `src/shared/features/<name>.ts`  | The types both sides share: its commands and what its cards hold. The phone reads them from here too                                                                            |                                 |
+| File                             | Holds                                                                                                                                                                                                       | Listed in                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `src/runtime/features/<name>.ts` | The bot's tools, what its instructions say, the commands windows ask, its kinds of card, and what it keeps (`Feature`, `src/runtime/features.ts`)                                                           | `src/runtime/features/index.ts` |
+| `src/features/<name>/window.tsx` | How its cards look, its button in the composer, its sections in a bot's details, in Settings and in the sidebar, its page, and its panel beside a conversation (`WindowFeature`, `src/features/feature.ts`) | `src/features/features.ts`      |
+| `src/main/features/<name>.ts`    | What only the app can do, beside its window and with it closed, such as notifications (`AppFeature`, `src/main/feature.ts`)                                                                                 | `src/main/features/index.ts`    |
+| `src/shared/features/<name>.ts`  | The types both sides share: its commands and what its cards hold. The phone reads them from here too                                                                                                        |                                 |
 
 ```ts
 // src/shared/features/notes.ts
@@ -701,7 +701,7 @@ export const notesWindow: WindowFeature = {
   `host.askServer(hostId, command, input)`, for what that computer alone has:
   `host.servers()` are those online that have the feature. Those named in
   `anytime` take no turn, as they only read or wait on the internet, so
-  nothing else the user asks of the bot waits for them.
+  nothing else the user asks of the bot waits for them: one may take a while.
   `host.changed(botId?)` has the windows that asked ask again; a file written
   says so itself. Analytics counts each one by name; list in `quiet` those no
   press of the user's asks, such as what only reads.
@@ -718,6 +718,12 @@ export const notesWindow: WindowFeature = {
   state: a window, phone or app that doesn't know the kind shows that, and
   for one that waits, that it takes an update to answer. A kind with no
   `decide` only shows something, such as a page, and waits for nothing.
+  One that shows what the user did themselves is `known`, and doesn't mark
+  the bot unread.
+- **Voice**: `host.voice` writes down what the user says and reads out a bot's
+  words in its voice, on the models this server's voice chats have; `hears`
+  and `speaks` say whether it can. `voiceChat` hears of each voice chat that
+  ended, with what was said in it.
 - **A tool the bot already has**, its own or an app's, is stood in for by
   `wrap(tools, run)`, given every tool of the run and answering with those it
   has in their place: to ask the user first, or keep what was done.
@@ -842,7 +848,9 @@ export const notesWindow: WindowFeature = {
   bot's conversation with `onSelect`. `sidebar` is a section above the list of
   bots, `mark` a mark after a bot's name and what it means in the bot's hover
   card, `menu` a bot's items in the menu right-clicking it there opens, whose
-  `MenuItem`s take why they can't be used now as `hold`, and `pane` a page,
+  `MenuItem`s take why they can't be used now as `hold`, `composer` a button
+  in a bot's composer, which writes where the user's caret is with `write`,
+  and `pane` a page,
   with its button at the foot of the sidebar when it has an `Icon`. One with
   many pages names each by a `place` of its own, which its section in the
   sidebar is told and goes to with `onPlace`, and may have `Details` beside

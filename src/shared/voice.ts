@@ -1,5 +1,12 @@
 import type { VoiceSettings } from "@wrkrsh/multibots-runtime";
 
+// Something said in a voice chat, in words.
+export type VoiceTurn = { role: "user" | "bot"; text: string };
+
+// What a server that writes down what the user says outside a voice chat
+// says it can do (`Host.can`), while it has what that takes.
+export const hearsName = "voice:hears";
+
 export const defaultVoice: VoiceSettings = {
   language: null,
   ownVoice: null,

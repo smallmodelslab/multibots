@@ -1,17 +1,29 @@
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import type { Message } from "@wrkrsh/multibots-runtime";
 
 // What the user has written to each bot and not yet sent, and the message it
 // replies to or edits, kept for the window's session so that leaving the
-// conversation or reloading into an update keeps them.
+// conversation or reloading into an update keeps them. What they wrote shows
+// wherever the conversation is open: words may come to it after it was left.
 const keep = (key: string, value: string) =>
   value ? sessionStorage.setItem(key, value) : sessionStorage.removeItem(key);
+const listeners = new Set<() => void>();
 
 export const writtenTo = (botId: string) =>
   sessionStorage.getItem(`openbots.draft.${botId}`) ?? "";
-export const keepWritten = (botId: string, text: string) =>
+export const keepWritten = (botId: string, text: string) => {
   keep(`openbots.draft.${botId}`, text);
+  for (const listener of listeners) listener();
+};
+export const useWritten = (botId: string) =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => writtenTo(botId),
+  );
 
 export type Draft = { mode: "reply" | "edit"; message: Message } | null;
 export const replyingTo = (botId: string) =>

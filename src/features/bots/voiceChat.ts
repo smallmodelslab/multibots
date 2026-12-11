@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from "react";
 
-import {
-  createHearing,
-  loudness,
-  speakingLevel,
-  toHearingRate,
-  wav,
-} from "../../shared/hearing";
+import { createHearing, loudness, speakingLevel } from "../../shared/hearing";
 import type { Bot, Host } from "@wrkrsh/multibots-runtime";
-import { bridge, call, messageOf } from "../data";
+import { call, messageOf } from "../data";
+import {
+  closeMicrophone,
+  heardAudio,
+  listen,
+  microphoneFailure,
+  openMicrophone,
+} from "../microphone";
 import { toastError } from "../shell/Toasts";
 
 // A voice chat with a bot, from this window, one at a time. On ChatGPT it
@@ -122,40 +123,6 @@ const chatgptCall = async ({ microphone, onEnd, place, update }: Placing) => {
   return answer;
 };
 
-const base64 = (blob: Blob) =>
-  new Promise<string>((done, fail) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      done(url.slice(url.indexOf(",") + 1));
-    };
-    reader.onerror = () => fail(reader.error);
-    reader.readAsDataURL(blob);
-  });
-
-// Chromium's, which TypeScript's DOM does not have yet.
-declare class MediaStreamTrackProcessor {
-  constructor(init: { track: MediaStreamTrack });
-  readonly readable: ReadableStream<AudioData>;
-}
-
-// The microphone's samples at the hearing rate, as they come.
-const hearing = async (
-  track: MediaStreamTrack,
-  onSamples: (samples: Float32Array) => void,
-) => {
-  const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
-  for (;;) {
-    const { done, value: frame } = await reader.read();
-    if (done) return;
-    const raw = new Float32Array(frame.numberOfFrames);
-    frame.copyTo(raw, { format: "f32-planar", planeIndex: 0 });
-    const rate = frame.sampleRate;
-    frame.close();
-    onSamples(toHearingRate(raw, rate));
-  }
-};
-
 // Placing the call on the user's own models: this window cuts what the
 // user says into what they say between pauses and sends each, and plays
 // what the bot says in order. While the bot speaks, it does not hear, so
@@ -243,7 +210,7 @@ const ownCall = async ({
   // said it.
   let sending = Promise.resolve();
   const send = (samples: Float32Array) => {
-    const audio = base64(new Blob([wav(samples)], { type: "audio/wav" }));
+    const audio = heardAudio(samples);
     sending = sending.then(() =>
       audio
         .then((audio) =>
@@ -265,9 +232,7 @@ const ownCall = async ({
     );
   };
   const hear = createHearing(send);
-  await hearing(microphone.getAudioTracks()[0]!, (samples) =>
-    hear(samples, ended || speaking),
-  );
+  await listen(microphone, (samples) => hear(samples, ended || speaking));
 };
 
 type Placing = {
@@ -307,7 +272,7 @@ export const startVoiceChat = async (
       current = null;
       set(null);
       for (const stop of stops) stop();
-      for (const track of microphone?.getTracks() ?? []) track.stop();
+      closeMicrophone(microphone);
       if (callId)
         call({ botId: bot.id, callId, type: "voice.stop" }).catch(() => {});
     },
@@ -317,7 +282,7 @@ export const startVoiceChat = async (
       if (current !== session || ending) return;
       ending = true;
       toastError("The voice chat ended.");
-      for (const track of microphone?.getTracks() ?? []) track.stop();
+      closeMicrophone(microphone);
       void drain().then(session.end, session.end);
     },
     mute: (next: boolean) => {
@@ -337,15 +302,9 @@ export const startVoiceChat = async (
   });
 
   try {
-    microphone = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        autoGainControl: true,
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
-    });
+    microphone = await openMicrophone();
     if (current !== session) {
-      for (const track of microphone.getTracks()) track.stop();
+      closeMicrophone(microphone);
       return;
     }
     for (const track of microphone.getAudioTracks()) track.enabled = !muted;
@@ -386,11 +345,7 @@ export const startVoiceChat = async (
     }
   } catch (error) {
     if (current !== session) return;
-    toastError(
-      error instanceof DOMException && error.name === "NotAllowedError"
-        ? `Multibots isn't allowed to use the microphone.${bridge.platform === "darwin" ? " Allow it in System Settings › Privacy & Security › Microphone." : ""}`
-        : messageOf(error),
-    );
+    toastError(microphoneFailure(error));
     session.end();
   }
 };

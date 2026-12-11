@@ -12,9 +12,9 @@ import type { AppState } from "../shared/bridge";
 import type { Mention } from "./mentions/useMentions";
 
 // What a feature adds to the window, in a file of its own named in
-// ./features.ts: how its cards look, and its sections in a bot's details, in
-// Settings and in the sidebar, its page, and its panel beside a conversation
-// (README, "Adding a feature").
+// ./features.ts: how its cards look, its button in the composer, its sections
+// in a bot's details, in Settings and in the sidebar, its page, and its panel
+// beside a conversation (README, "Adding a feature").
 // Each part is left out by a feature without it. A part that is more than a
 // few lines is loaded when it is first shown (React's `lazy`), so the window
 // starts as fast with the feature as without.
@@ -116,12 +116,27 @@ export type DialogProps = {
   open: boolean;
 };
 
+// What a feature's button in a bot's composer is given.
+export type ComposerProps = {
+  bot: Bot;
+  host: Host | undefined;
+  // Where the user writes.
+  field: RefObject<HTMLTextAreaElement | null>;
+  // Puts words where their caret is, as they would write them.
+  write: (words: string) => void;
+  // How many messages they sent from it.
+  sent: number;
+};
+
 export type WindowFeature = {
   // The feature's name, as the runtime has it (src/runtime/features.ts),
   // which the window tells the runtime it can do.
   name: string;
   // How its cards look, by kind. A kind with no look shows as its text.
   cards?: { [kind: string]: ComponentType<CardProps<never>> };
+  // Its button in a bot's composer, beside the voice chat's. It is there from
+  // the start, so not loaded later.
+  composer?: ComponentType<ComposerProps>;
   // Its sections in a bot's details, each under a tab's own, or over it when
   // it comes `first`.
   details?: {

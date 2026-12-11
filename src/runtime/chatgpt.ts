@@ -7,6 +7,7 @@ import {
   RefreshRefused,
   refreshTokens,
   startLogin,
+  transcribeSpeech,
   verificationUri,
   type ChatgptModel,
   type Tokens,
@@ -154,5 +155,10 @@ export class Chatgpt {
   // A voice chat with one of this computer's bots.
   async voiceCall(options: Parameters<typeof startVoiceCall>[1]) {
     return startVoiceCall(await this.fresh(), options);
+  }
+
+  // What the user said, as WAV, in words.
+  async transcribe(wav: Buffer) {
+    return transcribeSpeech(await this.fresh(), wav);
   }
 }

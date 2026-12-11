@@ -225,6 +225,8 @@ export type Message = {
   // Of one sent with no words of its own, `text` says them (`commentsText`),
   // for a GUI that doesn't know them.
   comments?: Comment[];
+  // It shows what the user did themselves, so it isn't news to them.
+  known?: boolean;
   // The bot of the user's that sent it, for one a bot sends another: its
   // role is the user's, for a GUI that doesn't know it.
   from?: { botId: string; name: string };

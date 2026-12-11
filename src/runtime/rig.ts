@@ -17,6 +17,7 @@ import { features as everyFeature } from "./features/index";
 import { largestFile, Replica } from "./replica";
 import { router } from "./route";
 import type { Shell } from "./tools";
+import type { ServerVoice } from "./voice";
 import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
 
 // Servers for tests and measurements (README, "Adding a feature"): the
@@ -111,8 +112,9 @@ export type Server = {
 
 // A server in a folder of its own, with the features given, or every one:
 // its model says `says` in turn, what it is asked each time added to `asked`,
-// and its copies go to the `others` it reaches now, by id, which answer what
-// it asks of them. Its shell and its plugins are what a test gives.
+// its copies go to the `others` it reaches now, by id, which answer what it
+// asks of them, and it hears and speaks with `voice`, if given one, its voice
+// chats on `own`. Its shell and its plugins are what a test gives.
 export const server = ({
   asked = [],
   computer,
@@ -120,10 +122,12 @@ export const server = ({
   features,
   hostId = "one",
   others = () => new Map(),
+  own = { voice: () => [] },
   plugins = noPlugins,
   relay = no("no relay"),
   says = [],
   shell = no("no shell"),
+  voice,
 }: {
   dir: string;
   // Its screen, for a test that has one.
@@ -133,6 +137,8 @@ export const server = ({
   says?: Says;
   asked?: string[];
   others?: () => Map<string, Server>;
+  own?: ConstructorParameters<typeof Bots>[0]["own"];
+  voice?: ServerVoice;
   plugins?: typeof noPlugins;
   shell?: Shell["run"];
   relay?: (path: string, init?: RequestInit) => Promise<Response>;
@@ -215,7 +221,7 @@ export const server = ({
       throw error;
     },
     onRunning: () => {},
-    own: { voice: () => [] },
+    own,
     plugins,
     reach: "",
     relay,
@@ -237,6 +243,7 @@ export const server = ({
     system: "test",
     timeZone: () => "UTC",
     timers: false,
+    voice,
     webhooks: {
       change: changeWebhook,
       delete: () => {},

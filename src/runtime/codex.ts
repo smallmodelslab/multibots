@@ -170,6 +170,32 @@ export const headers = (tokens: Pick<Tokens, "access" | "accountId">) => ({
   originator: "multibots",
 });
 
+// How long writing down something said may take.
+const transcribeMs = 60_000;
+
+// What a WAV says, in words, as Codex writes down what the user dictates.
+export const transcribeSpeech = async (
+  tokens: Pick<Tokens, "access" | "accountId">,
+  wav: Buffer,
+) => {
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([new Uint8Array(wav)], { type: "audio/wav" }),
+    "audio.wav",
+  );
+  const body = await json(
+    await fetch("https://chatgpt.com/backend-api/transcribe", {
+      body: form,
+      headers: headers(tokens),
+      method: "POST",
+      signal: AbortSignal.timeout(transcribeMs),
+    }),
+    "transcription",
+  );
+  return typeof body.text === "string" ? body.text.trim() : "";
+};
+
 export type ChatgptModel = {
   contextWindow: number;
   // When Codex compacts this model's context.

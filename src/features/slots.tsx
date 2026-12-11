@@ -24,6 +24,7 @@ import type {
   AlwaysProps,
   BotMenuProps,
   CardProps,
+  ComposerProps,
   DetailsTab,
   DialogProps,
   FeatureBot,
@@ -58,6 +59,7 @@ const sections = features.flatMap(({ details = [], name }) =>
   details.map((section, index) => ({ ...section, key: `${name}:${index}` })),
 );
 const withScreen = features.filter(({ screen }) => screen);
+const withComposer = features.filter(({ composer }) => composer);
 const withSettings = features.filter(({ settings }) => settings);
 const withSidebar = features.filter(({ sidebar }) => sidebar);
 const withMark = features.filter(({ mark }) => mark);
@@ -207,6 +209,12 @@ export const MessageCards = ({
 // the same for as long as the window is open, and so do their hooks.
 export const useOffered = (bot: Bot) =>
   mentioned.flatMap((mentions) => mentions(bot));
+
+// The features' buttons in a bot's composer.
+export const ComposerButtons = (props: ComposerProps) =>
+  withComposer.map(({ composer: Button, name }) => (
+    <Part key={name}>{Button ? <Button {...props} /> : null}</Part>
+  ));
 
 // The features' sections under a tab of a bot's details, or over it.
 export const DetailsSections = ({

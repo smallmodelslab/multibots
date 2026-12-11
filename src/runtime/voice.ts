@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import type { VoiceSettings } from "@wrkrsh/multibots-runtime";
+import type { VoiceTurn } from "../shared/voice";
+import type { Chatgpt } from "./chatgpt";
 import { codex, headers, type Tokens } from "./codex";
 import { inOrder } from "./fallback";
-import type { OwnVoice } from "./ownModels";
+import type { OwnModels, OwnVoice, SpeechModel } from "./ownModels";
 import { speechChars, synthesize, transcribe } from "./ownServer";
 
 // A voice chat with a bot: on ChatGPT, or on the user's own models.
@@ -38,6 +41,8 @@ export type VoiceCall = {
   // ChatGPT and read out as it is on the user's own models.
   speak: (text: string) => void;
   close: () => void;
+  // What was said in it so far, in order.
+  turns: () => VoiceTurn[];
 } & (
   | {
       kind: "chatgpt";
@@ -128,7 +133,17 @@ export const startVoiceCall = async (
       fail(new Error("ChatGPT voice chat refused this computer's socket."));
   });
   socket.onerror = null;
-  socket.onclose = options.onEnd;
+  // What each said, as the call writes it down, and what it handed on and was
+  // given to say, for a call that writes nothing down.
+  const turns: VoiceTurn[] = [];
+  const handed: VoiceTurn[] = [];
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    options.onEnd();
+  };
+  socket.onclose = end;
   socket.onmessage = ({ data }) => {
     const event = JSON.parse(String(data)) as {
       type: string;
@@ -137,10 +152,18 @@ export const startVoiceCall = async (
         target?: string;
         content?: { type: string; text?: string }[];
       };
+      turn?: { role?: string; transcript?: string };
       error?: { message?: string };
       message?: string;
     };
-    if (
+    if (event.type === "turn.done") {
+      const text = event.turn?.transcript?.trim();
+      if (text)
+        turns.push({
+          role: event.turn?.role === "user" ? "user" : "bot",
+          text,
+        });
+    } else if (
       event.type === "delegation.created" &&
       event.item?.type === "delegation" &&
       event.item.target === "client"
@@ -149,7 +172,10 @@ export const startVoiceCall = async (
         .flatMap((part) => (part.type === "input_text" ? [part.text] : []))
         .join("")
         .trim();
-      if (text) options.onAsk(text);
+      if (text) {
+        handed.push({ role: "user", text });
+        options.onAsk(text);
+      }
     } else if (event.type === "error")
       options.onError(
         event.error?.message ?? event.message ?? JSON.stringify(event),
@@ -160,12 +186,14 @@ export const startVoiceCall = async (
       if (socket.readyState === WebSocket.OPEN)
         socket.send(JSON.stringify({ type: "session.close" }));
       socket.close();
+      end();
     },
     id,
     kind: "chatgpt",
     sdp: answer,
     speak: (text) => {
       if (socket.readyState !== WebSocket.OPEN) return;
+      handed.push({ role: "bot", text: speakable(text) });
       for (const piece of pieces(text))
         socket.send(
           JSON.stringify({
@@ -175,6 +203,7 @@ export const startVoiceCall = async (
           }),
         );
     },
+    turns: () => (turns.length ? turns : handed),
   };
 };
 
@@ -213,6 +242,92 @@ const sayable = (words: string) => {
   return [...found, rest].filter(Boolean);
 };
 
+const nameOf = ({ model }: { model: string }) => model;
+
+// Words read out by the first of the user's speech models that answers, in
+// the voice where that model offers it.
+const readOut = (
+  models: SpeechModel[],
+  words: {
+    text: string;
+    voice: VoiceSettings["ownVoice"];
+    slow: boolean;
+  },
+  stopped: () => boolean,
+  signal?: AbortSignal,
+) =>
+  inOrder(
+    models,
+    nameOf,
+    (each) =>
+      synthesize(
+        each,
+        {
+          ...words,
+          model: each.model,
+          voice:
+            words.voice && each.voices.includes(words.voice)
+              ? words.voice
+              : each.defaultVoice,
+        },
+        signal,
+      ),
+    stopped,
+  );
+
+// What a server writes down and reads out outside a voice chat, on what its
+// voice chats run on: the user's models of each kind, in their order, and
+// ChatGPT's transcription. ChatGPT reads nothing out outside a call.
+export type ServerVoice = {
+  hears: () => boolean;
+  speaks: () => boolean;
+  // What the user said, as WAV, in words.
+  transcribe: (wav: Buffer) => Promise<string>;
+  // At most `speechChars` of a bot's words, read out in its voice.
+  say: (
+    text: string,
+    settings: VoiceSettings,
+    signal?: AbortSignal,
+  ) => Promise<{ audio: Buffer; type: string }>;
+};
+
+export const serverVoice = (
+  chatgpt: Pick<Chatgpt, "state" | "transcribe">,
+  own: Pick<OwnModels, "spoken">,
+): ServerVoice => {
+  const ways = () => {
+    const { chatgptFirst, transcription } = own.spoken();
+    const models = transcription.map((each) => ({
+      hear: (wav: Buffer) => transcribe(each, each.model, wav),
+      model: each.model,
+    }));
+    const theirs = chatgpt.state().signedIn
+      ? [{ hear: (wav: Buffer) => chatgpt.transcribe(wav), model: "ChatGPT" }]
+      : [];
+    return chatgptFirst ? [...theirs, ...models] : [...models, ...theirs];
+  };
+  return {
+    hears: () => ways().length > 0,
+    say: (text, { ownVoice, speed }, signal) => {
+      const { speech } = own.spoken();
+      if (!speech.length) throw new Error("There is no speech model here.");
+      return readOut(
+        speech,
+        { slow: speed === "slow", text: speakable(text), voice: ownVoice },
+        () => signal?.aborted ?? false,
+        signal,
+      );
+    },
+    speaks: () => own.spoken().speech.length > 0,
+    transcribe: (wav) => {
+      const models = ways();
+      if (!models.length)
+        throw new Error("There is no transcription model here.");
+      return inOrder(models, nameOf, ({ hear }) => hear(wav));
+    },
+  };
+};
+
 // A voice chat on the user's own models: the window sends what the user
 // says, which the first transcription model that answers writes down and
 // hands to the bot, and listens for what the bot says, which the first
@@ -243,7 +358,7 @@ export const startOwnVoiceCall = (
     gone = setTimeout(close, goneMs);
   };
   unheard();
-  const nameOf = ({ model }: { model: string }) => model;
+  const turns: VoiceTurn[] = [];
   return {
     close,
     hear: async (wav) => {
@@ -253,7 +368,9 @@ export const startOwnVoiceCall = (
         (each) => transcribe(each, each.model, wav),
         () => closed,
       );
-      if (text && !closed) options.onAsk(text);
+      if (!text || closed) return;
+      turns.push({ role: "user", text });
+      options.onAsk(text);
     },
     id: randomUUID(),
     kind: "own",
@@ -275,22 +392,13 @@ export const startOwnVoiceCall = (
       });
     },
     speak: (text) => {
-      for (const words of sayable(speakable(text)))
+      const whole = speakable(text);
+      for (const [index, words] of sayable(whole).entries())
         saying = saying.then(async () => {
           if (closed || ending) return;
-          const spoken = await inOrder(
+          const spoken = await readOut(
             models.speech,
-            nameOf,
-            (each) =>
-              synthesize(each, {
-                model: each.model,
-                slow: options.slow,
-                text: words,
-                voice:
-                  options.voice && each.voices.includes(options.voice)
-                    ? options.voice
-                    : each.defaultVoice,
-              }),
+            { slow: options.slow, text: words, voice: options.voice },
             () => closed,
           ).catch((error: unknown) => {
             // Ending first, so that what it says is not spoken in turn; at
@@ -303,6 +411,7 @@ export const startOwnVoiceCall = (
             return null;
           });
           if (!spoken || closed) return;
+          if (!index) turns.push({ role: "bot", text: whole });
           const clip = {
             audio: spoken.audio.toString("base64"),
             type: spoken.type,
@@ -311,5 +420,6 @@ export const startOwnVoiceCall = (
           else clips.push(clip);
         });
     },
+    turns: () => turns,
   };
 };

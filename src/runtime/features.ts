@@ -20,12 +20,14 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import type { Written } from "../shared/features/drafts";
 import type { Server } from "./bots";
+import type { VoiceTurn } from "../shared/voice";
 import type { Disk } from "./disk";
 import type { Plugins } from "./plugins";
 import { absent, type Replica } from "./replica";
 import { matched } from "./routines";
 import { triggersOf } from "../shared/routines";
 import type { Shell } from "./tools";
+import type { ServerVoice } from "./voice";
 
 // What a feature adds to the runtime, in a file of its own under ./features,
 // named in ./features/index.ts: the tools it gives a bot and what it tells
@@ -148,9 +150,18 @@ export type FeatureHost = {
   // Asks the relay, Multibots' place on the internet (relay/), at a path of
   // its.
   relay: (path: string, init?: RequestInit) => Promise<Response>;
+  // What this server writes down of what the user says, and reads out in a
+  // bot's voice, where it has the models that takes.
+  voice: Pick<ServerVoice, "hears" | "speaks" | "transcribe"> & {
+    say: (
+      botId: string,
+      text: string,
+      signal?: AbortSignal,
+    ) => ReturnType<ServerVoice["say"]>;
+  };
   cards: {
     // Shows a card of one of the feature's kinds in a bot's conversation,
-    // waiting for the user if its kind is one they decide.
+    // waiting for the user when its kind asks something of them.
     show: <D>(botId: string, kind: string, data: D) => Promise<Card<D>>;
     // Changes one, as when what it asks about changed meanwhile.
     change: <D>(
@@ -321,6 +332,8 @@ export type Run = {
 // id.
 export type CardKind<D = unknown> = {
   text: (card: Pick<Card<D>, "choice" | "data" | "state">) => string;
+  // The user knows what it shows, as they did it: it marks no bot as unread.
+  known?: boolean;
   decide?: (
     card: Card<D>,
     decision: { choice: string; input: unknown },
@@ -425,6 +438,12 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // meanwhile, such as to stop, doesn't wait for them. They change no more
   // than the feature's own files.
   anytime?: (keyof C & string)[];
+  // A voice chat the user had with a bot ended, on the server it ran on, in
+  // the bot's turn: told only when something was said in it.
+  voiceChat?: (
+    chat: { began: number; ended: number; turns: VoiceTurn[] },
+    at: { botId: string; host: FeatureHost },
+  ) => Promise<void>;
   // The kinds of card it shows, by kind.
   cards?: { [kind: string]: CardKind<never> };
   // What of it goes with a bot the user shares with someone else, as its
@@ -748,6 +767,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         timeZone: base.timeZone,
         tools: (botId, signal) => base.tools(feature, botId, signal),
         turn: base.turn,
+        voice: base.voice,
         wake: base.wake(feature),
         writes: base.writes,
         shared: {
@@ -809,6 +829,7 @@ export const featureSet = (features: Feature[], base: Base) => {
   };
   const anytime = (name: string, command: string) =>
     byName.get(name)?.anytime?.includes(command as never) ?? false;
+  const called = features.filter(({ voiceChat }) => voiceChat);
   return {
     // The files a copy of a bot starts with.
     copied: features.flatMap(({ copied = [] }) => copied),
@@ -861,6 +882,21 @@ export const featureSet = (features: Feature[], base: Base) => {
           }),
         )),
       ),
+    // Tells the features a voice chat ended.
+    voiceChat: async (
+      botId: string,
+      chat: { began: number; ended: number; turns: VoiceTurn[] },
+    ) => {
+      for (const feature of called)
+        try {
+          await feature.voiceChat!(chat, {
+            botId,
+            host: inTurn(feature.name, botId),
+          });
+        } catch (error) {
+          base.failed(botId, error);
+        }
+    },
     // What each server says it can do.
     names: features.map(({ name }) => name),
     // Whether a feature takes what a run of its own says.

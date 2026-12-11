@@ -205,7 +205,7 @@ export default function Bots() {
   const now = Date.now();
   const typed = query.trim().toLowerCase();
   const unread = (bot: Bot) =>
-    bot.last?.role === "bot" && seen[bot.id] !== bot.last.id;
+    bot.last?.role === "bot" && !bot.last.known && seen[bot.id] !== bot.last.id;
   const pinned = typed
     ? []
     : (bots ?? [])

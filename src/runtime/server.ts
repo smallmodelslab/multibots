@@ -75,7 +75,9 @@ import { follow, moving, update, VERSION } from "./release";
 import { largestFile, Replica } from "./replica";
 import { answerer, moved, reads, router } from "./route";
 import { appSealed, readSealed, writeSealed } from "./seal";
+import { hearsName } from "../shared/voice";
 import { localShell } from "./tools";
+import { serverVoice } from "./voice";
 import type { SavedWebhook } from "./webhook";
 import { Webhooks } from "./webhooks";
 import { localZone } from "./zone";
@@ -652,6 +654,8 @@ export const serve = async (again: string[]) => {
   };
   const chatgpt = new Chatgpt(join(home, "chatgpt.json"), hostChanged);
   const own = new OwnModels(join(home, "own-models.json"), hostChanged);
+  // What it writes down and reads out outside voice chats.
+  const voice = serverVoice(chatgpt, own);
   const plugins = new Plugins(
     join(home, "plugins.json"),
     () => void pushState(),
@@ -677,10 +681,10 @@ export const serve = async (again: string[]) => {
   let serving = false;
   const self = (): HostInfo => {
     const signedIn = chatgpt.state().signedIn;
-    const [voice] = own.voice(signedIn);
+    const [calls] = own.voice(signedIn);
     const first = own.bots().find((entry) => entry !== "chatgpt" || signedIn);
     return {
-      can: canDo,
+      can: voice.hears() ? [...canDo, hearsName] : canDo,
       id: hostId,
       model: first === "chatgpt" ? "ChatGPT" : (first?.model ?? null),
       name,
@@ -691,9 +695,9 @@ export const serve = async (again: string[]) => {
       server: serving,
       cloudAddress: peers.cloudAddress(),
       voice:
-        voice?.kind === "own"
-          ? { kind: "own", voices: voice.speech[0]!.voices }
-          : (voice ?? null),
+        calls?.kind === "own"
+          ? { kind: "own", voices: calls.speech[0]!.voices }
+          : (calls ?? null),
     };
   };
   // The servers online, this one first when it is one.
@@ -923,6 +927,7 @@ export const serve = async (again: string[]) => {
       analytics: { capture, captureError },
       onRunning: hostChanged,
       own,
+      voice,
       plugins,
       relay: (path, init) => fetch(`${relay}${path}`, init),
       renderBoard,

@@ -221,24 +221,33 @@ export class OwnModels {
     return ownChatModel(current);
   }
 
+  // The voice's models of each kind, in the user's order, and whether
+  // ChatGPT comes before them.
+  spoken() {
+    const voice = this.lists.voice.filter(this.settled);
+    return {
+      chatgptFirst: voice[0] === "chatgpt",
+      speech: voice.filter(
+        (entry): entry is SpeechModel =>
+          entry !== "chatgpt" && entry.kind === "speech",
+      ),
+      transcription: voice.filter(
+        (entry): entry is OwnModel =>
+          entry !== "chatgpt" && entry.kind === "transcription",
+      ),
+    };
+  }
+
   // What voice chats run on, in the user's order: ChatGPT's voice while
   // signed in, and the user's models once there is one of each kind.
   voice(signedIn: boolean) {
-    const voice = this.lists.voice.filter(this.settled);
-    const transcription = voice.filter(
-      (entry): entry is OwnModel =>
-        entry !== "chatgpt" && entry.kind === "transcription",
-    );
-    const speech = voice.filter(
-      (entry): entry is SpeechModel =>
-        entry !== "chatgpt" && entry.kind === "speech",
-    );
+    const { chatgptFirst, speech, transcription } = this.spoken();
     const own =
       transcription.length && speech.length
         ? [{ kind: "own" as const, speech, transcription }]
         : [];
     const chatgpt = signedIn ? [{ kind: "chatgpt" as const }] : [];
-    return voice[0] === "chatgpt" ? [...chatgpt, ...own] : [...own, ...chatgpt];
+    return chatgptFirst ? [...chatgpt, ...own] : [...own, ...chatgpt];
   }
 }
 
