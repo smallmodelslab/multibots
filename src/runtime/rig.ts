@@ -117,7 +117,11 @@ export const server = ({
   });
   const bots: Bots = new Bots({
     analytics: { capture: () => {}, captureError: () => {} },
-    ask: (command) => bots.handle(command),
+    // To the server writing the bot, as `router` does.
+    ask: (command) => {
+      const writer = "botId" in command && bots.writer(command.botId!);
+      return (others().get(writer || hostId)?.bots ?? bots).handle(command);
+    },
     awaited: () => null,
     browser: {
       send: no("no Chrome"),
@@ -170,9 +174,14 @@ export const server = ({
     reach: "",
     renderBoard: no("no board"),
     replica,
-    servers: () => [
-      { cloud: false, id: hostId, pins: true, ready: true, running: 0 },
-    ],
+    servers: () =>
+      [hostId, ...others().keys()].map((id) => ({
+        cloud: false,
+        id,
+        pins: true,
+        ready: true,
+        running: 0,
+      })),
     shell: { name: "sh", run: no("no shell") },
     system: "test",
     timeZone: () => "UTC",

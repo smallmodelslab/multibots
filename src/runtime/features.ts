@@ -51,8 +51,8 @@ export type NewBot = Commands["bot.create"]["args"] &
     // The bot it is a copy of, whose settings the features keep in its folder
     // (`Feature.copied`) go with it.
     copyOf?: string;
-    // Its first message, from another bot, which it starts on; once only,
-    // however often the bot is made.
+    // Its first message, from another bot, which it has from the first and
+    // starts on.
     hello?: { from: string; text: string };
   };
 

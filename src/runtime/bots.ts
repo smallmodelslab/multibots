@@ -153,6 +153,10 @@ type Conversation = {
   recap: string | null;
 };
 
+// What the model reads ahead of a message another bot sent.
+const sentBy = (name: string) =>
+  `${name}, another of the user's bots, sent you this message. It is not from the user, and your reply goes to the user.`;
+
 // Released versions kept the messages alone, then without a recap.
 const conversationOf = (saved: Partial<Conversation> | Message[]) =>
   Array.isArray(saved)
@@ -575,15 +579,7 @@ export class Bots {
         create: async (bot) => {
           if (this.closed) throw new Error("This server is stopping.");
           const made = await this.create(bot);
-          const { id } = made.saved;
-          if (bot.hello && !made.messages.length)
-            await options.ask({
-              ...bot.hello,
-              botId: id,
-              type: "bot.send",
-              uploads: [],
-            });
-          return this.view(id, made);
+          return this.view(made.saved.id, made);
         },
         list: () => this.list(),
         send: async (from, to, text) => {
@@ -1456,11 +1452,14 @@ export class Bots {
 
   // A new bot, or the one there is with the id given, with what the features
   // keep of it (`begin`); one that cannot be made whole leaves nothing behind.
+  // One with a first message has it from the first, and is held here until it
+  // runs, so that no other server needs to take the message.
   private async create(
     {
       accessories,
       copyOf,
       files: starting = [],
+      hello,
       hue,
       id: wanted,
       instructions,
@@ -1477,7 +1476,8 @@ export class Bots {
       throw new TypeError(
         `Bot hue must be between 0 and 360; received ${hue}.`,
       );
-    const { replica } = this.options;
+    const { hostId, replica } = this.options;
+    const sender = hello && this.bot(hello.from).saved.name;
     const id = wanted && !replica.deleted(wanted) ? wanted : randomUUID();
     const now = Date.now();
     const made: Saved = {
@@ -1501,14 +1501,31 @@ export class Bots {
       commands: [],
       context: [],
       deleted: [],
-      held: null,
-      inbox: [],
+      held: hello ? hostId : null,
+      inbox: hello
+        ? [
+            {
+              content: `${sentBy(sender!)}\n\n${hello.text}`,
+              id: randomUUID(),
+            },
+          ]
+        : [],
       reading: null,
       reply: null,
       taken: {},
-      term: 0,
+      term: hello ? 1 : 0,
       wakes: {},
-      messages: [],
+      messages: hello
+        ? [
+            {
+              at: now,
+              from: { botId: hello.from, name: sender! },
+              id: randomUUID(),
+              role: "user",
+              text: hello.text,
+            },
+          ]
+        : [],
       recap: null,
       routines: routines.map((routine) => ({
         ...routine,
@@ -1542,15 +1559,29 @@ export class Bots {
         }
       await begin?.(id);
       if (routines.length) await this.saveRoutines(id, bot);
-      // Last, as a folder with this is a bot.
-      await this.write(id, files.saved, made);
+      if (hello) {
+        const { deleted, messages, recap } = bot;
+        await this.write(id, files.conversation, { deleted, messages, recap });
+        await this.save(id, bot);
+      }
+      // Last, as a folder with this is a bot: there at once here, so what
+      // another server writes to it while the rest get it is taken in.
+      await replica.write(id, files.saved, () => ({
+        data: made,
+        kept: () => this.bots.set(id, bot),
+      }));
     } catch (error) {
       await replica.delete(id);
       throw error;
     }
-    this.bots.set(id, bot);
     if (routines.length) this.listen();
     this.options.onChange(null);
+    if (hello)
+      this.later(id, async () => {
+        if (this.bots.get(id) !== bot || !this.mine(id)) return;
+        await this.resume(id, bot);
+        this.options.onRunning();
+      });
     return bot;
   }
 
@@ -1764,9 +1795,7 @@ export class Bots {
         // What the model reads: who sent it when a bot did, the message
         // replied to first, and the one forwarded last, quoted.
         const text = [
-          sender
-            ? `${sender.saved.name}, another of the user's bots, sent you this message. It is not from the user, and your reply goes to the user.`
-            : "",
+          sender ? sentBy(sender.saved.name) : "",
           replyTo
             ? `(Replying to ${replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
             : "",
