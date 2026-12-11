@@ -597,6 +597,9 @@ const contactFrom = (
 };
 
 export const vault = defineFeature<VaultCommands>({
+  // Names only, and cards that ask the user; filling a page and a command
+  // with secrets are checked.
+  harmless: { ask_for_secret: true, ask_to_fill: true, list_vault: true },
   name: "vault",
   prompt: ({ host }) =>
     [

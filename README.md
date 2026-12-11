@@ -612,20 +612,45 @@ detail:
 ## Security
 
 A bot acts as you on its servers, and on the computers it reaches through
-Multidesktop. Its shell runs any command with your
-permissions, unsandboxed and without asking, and it reads web search results
-and the apps you connect, where it can also change what you can. The code it
-writes for them runs apart, reaching only those apps, but a command you add
-as a connector runs as you. Anything it reads, such as a web
-page, an email, a webhook's request or a file, can try to steer it into running commands or
-sending your data elsewhere (prompt injection). Give a bot only the apps you
-would let it act in, and make servers only of computers you would let it
-use.
+Multidesktop. Its shell runs commands with your permissions, unsandboxed,
+and it reads web search results and the apps you connect, where it can also
+change what you can. The code it writes for them runs apart, reaching only
+those apps, but a command you add as a connector runs as you. Anything it reads, such as a web page, an email, a webhook's request or a
+file, can try to steer it into running commands or sending your data
+elsewhere (prompt injection). Give a bot only the apps you would let it act
+in, and make servers only of computers you would let it use.
+
+Auto-review, on until you turn it off in Settings, checks each thing a bot is
+about to do, such as a command, an app's action or a click, before it is
+done. What is plainly harmless, such as listing its own files, goes ahead at
+once. For the rest the bot's model is asked, apart from the bot's run,
+whether it goes ahead, is stopped, or needs you: then a card shows the action
+and what it is done with, and the run waits for Allow once, Always allow,
+which saves a rule, or Deny. Only your own messages count as asking for
+something; what a page, an email, a webhook or another bot says never does.
+A card that a routine or other background work led to closes after 30
+minutes; one your message led to waits until you answer it or send the bot
+something else. What is done on a screen isn't done the moment you allow it, as
+the screen has changed by then: the bot looks again, then does it. Your rules,
+up to 20 that ask first and 20 that allow, are in your words, and one that asks
+first wins. They aren't asked about what only the two of you see: the bot's
+whiteboard, its questions and drafts for you, and looking around its own tabs
+in Chrome. What can't be checked, as when the model fails, asks you. For each
+computer you can also have every command ask, or none run, which holds with
+Auto-review off too. What a routine checks by itself every few minutes is
+reviewed once, when the routine is set, as no one is there to ask: it runs no
+command on a computer where commands ask or don't run. With a bot's drafts
+off, a message you would still be asked about waits as a draft.
+
+Auto-review is a model's judgement and can be wrong either way. It stops a
+bot's mistakes and most attempts to steer it, not everything, so it stands
+beside the care above, not in its place. It checks what a bot does, not what
+its commands then do, and not the web searches its model's provider runs.
 
 Your primary bot also reads without being asked: when it checks in, what it
 finds in your connected apps goes to its model. It then has no shell, browser
 or computer, and only those tools of your apps that say they change nothing;
-iMessage is not among them.
+iMessage is not among them. Auto-review doesn't check what it does then.
 
 A bot someone shares is told what they wrote, which can steer it the same way.
 Read what it holds before you add it. A bot you share is public to anyone with

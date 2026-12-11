@@ -37,6 +37,8 @@ export const takeover = defineFeature<TakeoverCommands>({
       return null;
     },
   },
+  // It only asks the user, on a card.
+  harmless: { ask_takeover: true },
   name: "takeover",
   prompt: ({ host }) =>
     onScreen(host)

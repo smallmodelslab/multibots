@@ -24,7 +24,12 @@ test("a bot turns its notifications off, and servers keep it with what was seen"
         dir: dirs[at]!,
         hostId,
         others: others(hostId),
-        says: [{ input: { on: false }, tool: "set_notifications" }, "Off."],
+        says: [
+          { input: { on: false }, tool: "set_notifications" },
+          // Its review (./approvals.ts).
+          JSON.stringify({ verdict: "allow" }),
+          "Off.",
+        ],
       }),
     );
   const [one, two] = [all.get("one")!, all.get("two")!];

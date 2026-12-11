@@ -149,6 +149,8 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     },
     turn: ({ id }, { host }) => Connectors.of(host).turn(id),
   },
+  // It only shows the user a card.
+  harmless: { connect_app: true },
   merge: mergeSaved,
   name: "connectors",
   // What starts routines when it happens in an app, such as mail that came,

@@ -207,6 +207,8 @@ export const library = defineFeature<LibraryCommands>({
     );
     return lacks.length ? { ...now, ...Object.fromEntries(lacks) } : undefined;
   },
+  // Files of its folder and results, shown in its own conversation.
+  harmless: { send_files: true, show_result: true },
   name: "library",
   anytime: ["link", "pins", "read"],
   prompt: () =>

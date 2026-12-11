@@ -116,6 +116,8 @@ export const newbots = defineFeature<NewbotsCommands>({
       };
     },
   },
+  // It only shows the user a card.
+  harmless: { suggest_bot: true },
   name: "newbots",
   tools: (run) => {
     // The colours of those it suggests in this run, so each has its own.

@@ -1,0 +1,155 @@
+/* An action a bot asks leave for, in its card (../bots/bots.css). */
+.approval-action {
+  font-weight: 600;
+}
+
+.approval-inputs {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+}
+
+.approval-inputs :is(dt, dd) {
+  margin: 0;
+}
+
+.approval-inputs dt {
+  color: var(--text-secondary);
+}
+
+.approval-input {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr);
+}
+
+/* As code in a message: off the bubble, not sunk into it. */
+.approval-code {
+  background: var(--background-0);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+/* A long value scrolls in its place, fading where there is more of it. */
+@property --more-above {
+  inherits: false;
+  initial-value: 0px;
+  syntax: "<length>";
+}
+
+@property --more-below {
+  inherits: false;
+  initial-value: 0px;
+  syntax: "<length>";
+}
+
+@keyframes approval-more {
+  0% {
+    --more-above: 0px;
+    --more-below: 28px;
+  }
+  10% {
+    --more-above: 28px;
+  }
+  90% {
+    --more-below: 28px;
+  }
+  100% {
+    --more-above: 28px;
+    --more-below: 0px;
+  }
+}
+
+.approval-inputs dd {
+  animation: approval-more linear both;
+  animation-timeline: scroll(self);
+  mask-image: linear-gradient(
+    transparent,
+    #000 var(--more-above),
+    #000 calc(100% - var(--more-below)),
+    transparent
+  );
+  max-height: 200px;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.approval-code dd {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.approval-why {
+  color: var(--text-secondary);
+  margin: 8px 0 0;
+}
+
+/* What came of it, or when it closes. */
+.approval-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 2px 0 0;
+}
+
+.approval-warning + .approval-note {
+  margin-top: 4px;
+}
+
+.approval-rule {
+  align-items: baseline;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  margin-right: -4px;
+}
+
+.approval-warning {
+  align-items: center;
+  color: var(--warning-text);
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.approval-warning svg {
+  flex-shrink: 0;
+}
+
+/* A rule in Settings, found from its card with some of what is over it. */
+.rule {
+  scroll-margin-top: 30vh;
+}
+
+/* A rule's words, in one line until they need more. */
+.rule-text {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  display: block;
+  field-sizing: content;
+  line-height: 20px;
+  max-height: 170px;
+  outline: none;
+  padding: 5px 10px;
+  resize: none;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+  width: 100%;
+}
+
+.rule-text:focus-visible {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus) 50%, transparent);
+}
+
+.rule-text::placeholder {
+  color: var(--text-muted);
+}
+
+/* A rule that can't be changed now, or isn't gone by. */
+.rule[data-held] :is(.setting-label, .setting-detail, .setting-action) {
+  opacity: 0.5;
+}

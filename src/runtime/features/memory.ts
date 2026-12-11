@@ -128,6 +128,9 @@ const dayOf = (at: number, timeZone: string) =>
   new Date(at).toLocaleDateString("en-CA", { timeZone });
 
 export const memory = defineFeature({
+  // What it saves the user sees and can change; forgetting is for good, so
+  // it is checked.
+  harmless: { remember: true, search_memory: true },
   name: "memory",
   prompt: async ({ botId, host, told: before }) => {
     const all = newest(await held(host, botId));

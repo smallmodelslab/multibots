@@ -232,8 +232,8 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
     });
     assert.equal(added.bot.waiting, undefined);
 
-    // With drafts off, what the user asks for goes out at once; what a
-    // check-in writes still waits for them.
+    // With drafts off, what the user asks for goes out at once once its
+    // review allows it; what a check-in writes still waits for them.
     await bots.handle({
       botId: ada.id,
       feature: "drafts",
@@ -241,7 +241,7 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
       name: "setOff",
       type: "feature",
     });
-    says.push(email, "Sent.");
+    says.push(email, JSON.stringify({ verdict: "allow" }), "Sent.");
     await send(ada.id, "Email Ada");
     await rested(one, ada.id, 6);
     assert.deepEqual(sent, ["GMAIL_SEND_EMAIL"]);

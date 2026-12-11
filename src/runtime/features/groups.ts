@@ -341,6 +341,9 @@ const checkMembers = (host: FeatureHost, members: string[], had = 0) => {
 const cleanName = (name: string) => name.trim().slice(0, 60) || null;
 
 export const groups = defineFeature<GroupsCommands>({
+  // They only read, or say something in the user's own group, and who in it
+  // answers.
+  harmless: { name_group: true, pass_on: true, read_group: true },
   name: "groups",
   quiet: ["get", "list"],
 

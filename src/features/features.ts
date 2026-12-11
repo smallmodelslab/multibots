@@ -1,3 +1,4 @@
+import { approvalsWindow } from "./approvals/window";
 import { connectorsWindow } from "./connectors/window";
 import { draftsWindow } from "./drafts/window";
 import { emailWindow } from "./email/window";
@@ -25,6 +26,7 @@ import { voiceWindow } from "./voice/window";
 // The features the window has, by name in the order of the alphabet: one line
 // each, for a file of the feature's own (README, "Adding a feature").
 export const features: WindowFeature[] = [
+  approvalsWindow,
   connectorsWindow,
   draftsWindow,
   emailWindow,

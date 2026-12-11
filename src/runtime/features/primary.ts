@@ -209,6 +209,8 @@ export const primary = defineFeature<PrimaryCommands>({
       return null;
     },
   },
+  // It only shows the user a card.
+  harmless: { suggest_routine: true },
   looksWith: ["suggest_routine"],
   name: "primary",
   next: async (host, now) => {

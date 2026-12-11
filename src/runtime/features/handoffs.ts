@@ -60,6 +60,9 @@ const find = (run: Run, named: string) => {
 };
 
 export const handoffs = defineFeature({
+  // It hands work to another of the user's bots, whose own steps are checked
+  // as theirs are.
+  harmless: { message_bot: true },
   name: "handoffs",
   prompt: (run) => {
     const bots = others(run);

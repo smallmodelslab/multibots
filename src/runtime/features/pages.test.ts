@@ -11,6 +11,10 @@ import { bot, folder, rested, server, started, type Server } from "../rig";
 // and a link's visitors open, with a relay that keeps them in memory and
 // checks who changes one as relay/src/pages.ts does.
 
+// What the review of a call that makes or changes a page answers
+// (./approvals.ts).
+const allow = JSON.stringify({ verdict: "allow" });
+
 const makeRelay = () => {
   const pages = new Map<string, { html: string; title: string }>();
   const gone = new Set<string>();
@@ -80,10 +84,12 @@ test("a page is edited in place, its numbers without its layout, and shows a car
         input: { data: {}, html: '<img src="no.png">', title: "X" },
         tool: "make_page",
       },
+      allow,
       {
         input: { data: { total: 12 }, html, title: "Signups" },
         tool: "make_page",
       },
+      allow,
     );
     const made = await say(one, botId, "Make a page", 2);
     assert.ok(
@@ -103,7 +109,7 @@ test("a page is edited in place, its numbers without its layout, and shows a car
       input: { page: first!.id, ...input },
       tool: "edit_page",
     });
-    says.push(edit({ data: { total: 13 } }));
+    says.push(edit({ data: { total: 13 } }), allow);
     await say(one, botId, "Refresh it", 3);
     const [refreshed] = await page("list", null);
     assert.equal(refreshed!.layoutAt, first!.layoutAt);
@@ -115,12 +121,15 @@ test("a page is edited in place, its numbers without its layout, and shows a car
       edit({ data: { total: 14 } }),
       edit({ data: { best: 5 }, title: "Growth" }),
     ]);
+    says.push(allow, allow);
     await say(one, botId, "Refresh it again", 5);
     assert.deepEqual(await page("data", first!.id), { best: 5, total: 14 });
 
     says.push(
       edit({ edits: [{ find: "p", replace: "q" }] }),
+      allow,
       edit({ edits: [{ find: "<h1>Signups</h1>", replace: "<h1>New</h1>" }] }),
+      allow,
     );
     const changed = await say(one, botId, "Rename its heading", 7);
     assert.ok(asked.some((each) => each.includes("Nothing was changed.")));
@@ -140,6 +149,7 @@ test("a shared page's link follows its changes, says when it is behind, and dies
       input: { data: { total: 1 }, html: "<p>Hi</p>", title: "Report" },
       tool: "make_page",
     },
+    allow,
   ];
   const dir = await folder();
   const one = await started(server({ dir, relay: relay.ask, says }));
@@ -154,7 +164,10 @@ test("a shared page's link follows its changes, says when it is behind, and dies
     const url = await page("share", id);
     assert.ok(relay.at(url)!.html.includes("<p>Hi</p>"));
     const edit = (total: number) =>
-      says.push({ input: { data: { total }, page: id }, tool: "edit_page" });
+      says.push(
+        { input: { data: { total }, page: id }, tool: "edit_page" },
+        allow,
+      );
     edit(2);
     await say(one, botId, "Refresh it", 3);
     assert.ok(relay.at(url)!.html.includes('{"total":2}'));
@@ -183,10 +196,10 @@ test("a shared page's link follows its changes, says when it is behind, and dies
 
     // A deleted bot's links die with it, once the relay is reached, if only
     // after a restart.
-    says.push({
-      input: { html: "<p>Last</p>", title: "Last" },
-      tool: "make_page",
-    });
+    says.push(
+      { input: { html: "<p>Last</p>", title: "Last" }, tool: "make_page" },
+      allow,
+    );
     await say(one, botId, "Make another", 6);
     const last = await page("share", (await only()).id);
     relay.down = true;
@@ -211,6 +224,7 @@ test("a page two servers share and change apart keeps one link, and one stopped 
   const dirs = [await folder(), await folder()];
   const says: Parameters<typeof server>[0]["says"] = [
     { input: { html: "<p>Hi</p>", title: "Report" }, tool: "make_page" },
+    allow,
   ];
   let linked = true;
   const all = new Map<string, Server>();

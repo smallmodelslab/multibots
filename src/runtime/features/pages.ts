@@ -372,6 +372,8 @@ export const pages = defineFeature<PagesCommands>({
     }
     return merged;
   },
+  // Reading its own page changes nothing; making and changing one are checked.
+  harmless: { read_page: true },
   name: "pages",
   // Until the relay can be reached, and as a server starts.
   tick: (host) => takeDown(host, host.shared).catch(() => {}),

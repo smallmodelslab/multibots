@@ -170,7 +170,11 @@ const drafts = async (message: Outgoing, run: Run) => {
   const { botId, host } = run;
   const found = await filesOf(run, files);
   if (replaces) await replace(host, botId, replaces);
-  if (await direct(run)) {
+  // One the user would be asked about waits for them too.
+  if (
+    (await direct(run)) &&
+    (await run.allows("send_message", { ...written, files }))
+  ) {
     const sent = await host
       .send(botId, {
         ...written,
@@ -414,6 +418,8 @@ export const draftsFeature = defineFeature<DraftsCommands>({
     },
   },
   drafts,
+  // It only has the user asked more.
+  harmless: { review_messages: true },
   name: "drafts",
   quiet: ["off"],
   sends: { plugins: sendByApp },

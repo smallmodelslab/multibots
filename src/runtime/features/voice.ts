@@ -142,6 +142,8 @@ export const voice = defineFeature<VoiceCommands>({
     transcribe: ({ audio }, { host }) =>
       host.voice.transcribe(Buffer.from(audio, "base64")),
   },
+  // A memo is a card in the bot's own conversation, as its reply is.
+  harmless: { send_voice_memo: true },
   name: "voice",
   anytime: ["chat", "memo", "transcribe"],
   tools: ({ botId, card, host, signal, working }) => ({

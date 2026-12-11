@@ -37,6 +37,10 @@ const model = (
   window: null,
 });
 
+// What the review of a call that makes something answers
+// (./features/approvals.ts).
+const allow = JSON.stringify({ verdict: "allow" });
+
 type Asked = { method: string; url: string; body: unknown };
 const real = globalThis.fetch;
 afterEach(() => {
@@ -105,6 +109,7 @@ test("an image made after the user's is kept, and shown in the conversation", as
         },
         tool: "create_image",
       },
+      allow,
       "Here.",
     ],
     { images: [model("images", "http://spark:8000/v1", "qwen-image")] },
@@ -152,17 +157,23 @@ test("what content rules turn down goes to no other model, and what fails does",
       { status: 400 },
     ),
   );
-  const turned = await run([{ input: image, tool: "create_image" }], makers);
+  const turned = await run(
+    [{ input: image, tool: "create_image" }, allow],
+    makers,
+  );
   await turned.detail();
   assert.equal(all.length, 1);
-  assert.ok(turned.asked[1]!.includes("content rules turned this down"));
+  assert.ok(turned.asked[2]!.includes("content rules turned this down"));
 
   all = played(({ url }) =>
     url.startsWith("http://first/")
       ? new Response("", { status: 500 })
       : Response.json({ data: [{ b64_json: png(9, 9).toString("base64") }] }),
   );
-  const made = await run([{ input: image, tool: "create_image" }], makers);
+  const made = await run(
+    [{ input: image, tool: "create_image" }, allow],
+    makers,
+  );
   const { messages } = await made.detail();
   assert.equal(all.length, 2);
   assert.ok(messages.some(({ files }) => files));
@@ -175,7 +186,7 @@ test("what content rules turn down goes to no other model, and what fails does",
         : { error: { code: "moderation_blocked" }, status: "failed" },
     ),
   );
-  const films = await run([{ input: image, tool: "create_video" }], {
+  const films = await run([{ input: image, tool: "create_video" }, allow], {
     videos: [
       model("videos", "http://first/v1", "first"),
       model("videos", "http://second/v1", "second"),
@@ -183,7 +194,7 @@ test("what content rules turn down goes to no other model, and what fails does",
   });
   await films.detail();
   assert.ok(all.every(({ url }) => url.startsWith("http://first/")));
-  assert.ok(films.asked[1]!.includes("content rules turned this down"));
+  assert.ok(films.asked[2]!.includes("content rules turned this down"));
 });
 
 test("a video is waited for, between the images it starts and ends on", async () => {
@@ -212,6 +223,7 @@ test("a video is waited for, between the images it starts and ends on", async ()
         },
         tool: "create_video",
       },
+      allow,
     ],
     { videos: [model("videos", "https://api.x.ai/v1", "grok-imagine")] },
   );
@@ -251,6 +263,7 @@ test("an open server's video takes a first frame, and one stopped is let go", as
         },
         tool: "create_video",
       },
+      allow,
     ],
     { videos: [model("videos", "http://spark:8000/v1", "wan")] },
   );

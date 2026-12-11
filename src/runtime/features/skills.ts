@@ -238,6 +238,7 @@ export const skills = defineFeature<SkillsCommands>({
     await host.shared.scan();
     await choose(host, botId, choices);
   },
+  harmless: { read_skill: true },
   name: "skills",
   quiet: ["choices", "library", "read"],
   prompt: async ({ botId, host }) => {

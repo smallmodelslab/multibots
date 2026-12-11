@@ -302,6 +302,9 @@ type MailSpec = {
 };
 
 export const email = defineFeature<EmailCommands>({
+  // Reading mail, and asking the user on a card to claim an address; what
+  // is sent waits as a draft.
+  harmless: { claim_email_address: true, read_email: true, search_email: true },
   name: "email",
   prompt: async ({ host }) => {
     const held = await addressOf(host);
