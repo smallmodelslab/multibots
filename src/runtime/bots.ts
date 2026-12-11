@@ -161,6 +161,8 @@ type RunState = {
   runs: Runs;
   events: Waiting[];
   wakes: { [wakeId: string]: Wake };
+  // What the features last told it, by feature (`Run.told`).
+  told: { [feature: string]: unknown };
   held: string | null;
   term: number;
 };
@@ -794,6 +796,7 @@ export class Bots {
       runs: {},
       taken: {},
       term: 0,
+      told: {},
       wakes: {},
       ...(Array.isArray(state) ? { context: state } : state),
     };
@@ -1605,6 +1608,7 @@ export class Bots {
       runs: {},
       taken: {},
       term: hello ? 1 : 0,
+      told: {},
       wakes: {},
       messages: hello
         ? [
@@ -2136,7 +2140,7 @@ export class Bots {
                 })
               : this.options.chatgpt.voiceCall({
                   ...handlers,
-                  context: this.voiceContext(bot),
+                  context: await this.voiceContext(botId, bot),
                   sdp: command.sdp!,
                   voice: bot.saved.voice.voice,
                 }),
@@ -2843,6 +2847,7 @@ export class Bots {
       this.options.plugins.forBots(signal),
       this.features.forRun(
         () => this.begun(botId, bot, signal, () => {}),
+        bot.told,
         (feature) => (kind, data) => this.showCard(botId, feature, kind, data),
         (error) => this.options.onError(botId, error),
         feature,
@@ -2965,7 +2970,8 @@ export class Bots {
   private save(botId: string, bot: Record, fenced?: () => boolean) {
     return this.options.replica.write(botId, files.run, () => {
       if (fenced?.()) return undefined;
-      const { context, held, inbox, reading, reply, taken, term, wakes } = bot;
+      const { context, held, inbox, reading, reply, taken, term, told, wakes } =
+        bot;
       const { events, runs } = bot;
       return {
         data: {
@@ -2978,6 +2984,7 @@ export class Bots {
           runs,
           taken,
           term,
+          told,
           wakes,
         } satisfies RunState,
         term,
@@ -3398,6 +3405,7 @@ export class Bots {
                   : null;
               },
             }),
+            bot.told,
             (feature) => (kind, data) =>
               this.showCard(botId, feature, kind, data, fenced),
             (error) => this.options.onError(botId, error),
@@ -3405,8 +3413,25 @@ export class Bots {
         ]);
         // Stopped while its model was had, it reads nothing.
         if (abort.signal.aborted) break;
+        const begun = bot.reading !== null;
         take(contextWindow);
         if (!bot.reading) break;
+        if (!begun) {
+          // Before all it reads: of that, it has the first in any case.
+          const at = bot.context.length - bot.reading.length;
+          const content = bot.context[at]!.content as UserContent;
+          if (features.news.length)
+            bot.context[at] = {
+              content: [
+                { text: features.news.join("\n"), type: "text" },
+                ...(typeof content === "string"
+                  ? [{ text: content, type: "text" as const }]
+                  : content),
+              ],
+              role: "user",
+            };
+          Object.assign(bot.told, features.told);
+        }
         const [first] = bot.reading;
         const wakeId =
           bot.reading.length === 1 && first?.startsWith(multiworkWake)
@@ -3619,13 +3644,14 @@ export class Bots {
 
   // What the voice of a bot in a voice chat knows of it, beside ChatGPT's
   // own instructions to hand what the user asks on and say what comes back.
-  private voiceContext({ saved }: Record) {
+  private async voiceContext(botId: string, { saved }: Record) {
     const { language, speed } = saved.voice;
     return [
       `You are the voice of ${saved.name}, a bot in Multibots that runs on the user's own computers. To the user, you are ${saved.name}.`,
       saved.instructions.trim()
         ? `The user's instructions for ${saved.name}:\n${saved.instructions.trim()}`
         : "",
+      ...(await this.features.forVoice(botId)),
       language ? `Speak ${language}.` : "",
       speed === "slow" ? "Speak very slowly." : "",
     ]

@@ -215,6 +215,9 @@ export type Run = {
   // bot or a wake: then no one asked for it just now. Known once its tools
   // are called.
   asked: () => string | null;
+  // What the feature's `prompt` gave as `told` when the bot last began to
+  // read, undefined if it never has.
+  told: unknown;
   // Aborted when the run is stopped.
   signal: AbortSignal;
   host: FeatureHost;
@@ -281,6 +284,12 @@ export type TriggerKind<S = unknown> = {
     },
   ) => Promise<string | void>;
 };
+// What a feature tells a bot: what its instructions say of the feature, if
+// anything (`about`); what changed since it was last told (`news`), which goes
+// in its conversation, before what it now reads, as a bot believes that over
+// its instructions where the two differ; and what it has been told once it
+// reads that, as JSON (`told`), for the next run to go by.
+type Said = string | { about: string; news?: string; told?: unknown };
 
 export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // What servers and windows say they can do (`Host.can`), its commands'
@@ -296,8 +305,12 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // of its own, such as with another `execute`. Where several do, the last of
   // them in the list is called first. Failing, it fails the run.
   wrap?: (tools: ToolSet, run: Run) => ToolSet;
-  // What the bot's instructions say of it, if anything.
-  prompt?: (run: Run) => string | Promise<string>;
+  // What it tells the bot.
+  prompt?: (run: Run) => Said | Promise<Said>;
+  // What it tells ChatGPT's voice speaking for the bot in a voice chat, if
+  // anything: the voice answers small things itself, and has none of the
+  // bot's instructions but the user's own.
+  voice?: (at: { botId: string; host: FeatureHost }) => Promise<string>;
   // What windows ask of it (`feature`), by name: about a bot, on the server
   // writing it, in the bot's turn; or about none, on any server.
   commands?: {
@@ -474,6 +487,8 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
 
 const nothing = {
   about: [] as string[],
+  news: [] as string[],
+  told: {} as { [feature: string]: unknown },
   tools: {} as ToolSet,
   wrap: (tools: ToolSet): ToolSet => tools,
 };
@@ -727,11 +742,25 @@ export const featureSet = (features: Feature[], base: Base) => {
         return null;
       }
     },
+    // What the features tell the voice of a bot in a voice chat.
+    forVoice: async (botId: string) =>
+      (
+        await Promise.all(
+          features.map(async ({ name, voice }) => {
+            try {
+              return await voice?.({ botId, host: host(name) });
+            } catch (error) {
+              base.failed(botId, error);
+            }
+          }),
+        )
+      ).filter((said) => said !== undefined),
     // What the features give a run: their tools, the first of a name, what
     // each tells the bot, and what they make of all its tools. One that fails
     // gives none, and the bot is told so; a run stopped meanwhile fails.
     forRun: async (
-      begun: () => Omit<Run, "host" | "card" | "send">,
+      begun: () => Omit<Run, "host" | "card" | "send" | "told">,
+      told: { [feature: string]: unknown },
       card: (feature: string) => Run["card"],
       onError: (error: unknown) => void,
       // One whose tools are left out, and what any tells the bot, as outside
@@ -752,6 +781,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             throw new Error("There is nothing to review messages with here.");
           return drafter.drafts!(message, of(drafter));
         },
+        told: told[feature.name],
       });
       const failed = (feature: Feature, error: unknown) => {
         if (run.signal.aborted) throw error;
@@ -772,9 +802,13 @@ export const featureSet = (features: Feature[], base: Base) => {
         Promise.all(
           (without === undefined ? prompted : []).map(async (feature) => {
             try {
-              return await feature.prompt!(of(feature));
+              const says = await feature.prompt!(of(feature));
+              return {
+                feature,
+                ...(typeof says === "string" ? { about: says } : says),
+              };
             } catch (error) {
-              return failed(feature, error);
+              return { about: failed(feature, error), feature };
             }
           }),
         ),
@@ -792,9 +826,15 @@ export const featureSet = (features: Feature[], base: Base) => {
         }
       return {
         about: [
-          ...said,
+          ...said.map(({ about }) => about),
           ...gave.flatMap(({ failure }) => (failure ? [failure] : [])),
         ].filter(Boolean),
+        news: said.flatMap(({ news }) => (news ? [news] : [])),
+        told: Object.fromEntries(
+          said.flatMap(({ feature: { name }, told }) =>
+            told === undefined ? [] : [[name, told]],
+          ),
+        ),
         tools,
         wrap: (all) =>
           wrapping.reduce(

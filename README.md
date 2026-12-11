@@ -517,8 +517,11 @@ export const notesWindow: WindowFeature = {
 - **Tools and what it tells the bot** (`tools`, `prompt`) are gathered as a
   run begins, beside its model. Name a tool for the feature: one named as a
   tool the bot already has is left out. One that fails is left out of the
-  run, and the bot told why. Keep both quick, and read nothing a run may not
-  need: they run every run of every bot.
+  run, and the bot told why. `prompt` may also answer `news`, what changed
+  since the bot was last told, which goes in its conversation, and `told`,
+  what the next run goes by for that. Keep both quick, and read nothing a run
+  may not need: they run every run of every bot. `voice` says what ChatGPT's
+  voice knows of the feature in a voice chat.
 - **Commands** are asked by windows with one command of the protocol,
   `feature`. One about a bot goes to the server writing it and takes the
   bot's turn, so nothing else changes the bot meanwhile; one about none is
