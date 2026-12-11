@@ -22,11 +22,12 @@
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "avatar:gif": "bun scripts/avatar-gif.ts",
-    "test": "bun test ./src/features/avatars",
+    "test": "bun test ./src/features/avatars ./src/runtime",
     "test:browser": "bun test --timeout 600000 ./src/extension",
     "extension:store": "bun src/extension/store.ts",
     "runtime": "bun src/runtime/main.ts",
-    "runtime:pack": "bun scripts/runtime.ts pack"
+    "runtime:pack": "bun scripts/runtime.ts pack",
+    "bench": "bun scripts/bench.ts"
   },
   "dependencies": {
     "electron-updater": "6.8.11"

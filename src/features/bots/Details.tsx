@@ -17,9 +17,11 @@ import {
   useAppState,
   useBotDetail,
 } from "../data";
+import type { DetailsTab as Tab } from "../feature";
 import { useFlag } from "../flags";
 import { Hint } from "../shell/Hint";
 import { CloseIcon, FileIcon } from "../shell/icons";
+import { DetailsSections } from "../slots";
 import { toastError } from "../shell/Toasts";
 import { Button } from "../ui/button";
 import {
@@ -42,8 +44,7 @@ const tabs = [
   ["computer", "Computer"],
   ["library", "Library"],
   ["details", "Details"],
-] as const;
-type Tab = (typeof tabs)[number][0];
+] as const satisfies [Tab, string][];
 
 const update = (
   bot: Bot,
@@ -448,13 +449,16 @@ export const Details = ({
           value={tab}
         />
         {detail ? (
-          tab === "details" ? (
-            <DetailsTab bot={bot} detail={detail} host={host} key={bot.id} />
-          ) : tab === "library" ? (
-            <LibraryTab bot={bot} detail={detail} />
-          ) : (
-            <ComputerTab bot={bot} detail={detail} host={host} />
-          )
+          <>
+            {tab === "details" ? (
+              <DetailsTab bot={bot} detail={detail} host={host} key={bot.id} />
+            ) : tab === "library" ? (
+              <LibraryTab bot={bot} detail={detail} />
+            ) : (
+              <ComputerTab bot={bot} detail={detail} host={host} />
+            )}
+            <DetailsSections bot={bot} detail={detail} host={host} tab={tab} />
+          </>
         ) : null}
       </div>
     </aside>

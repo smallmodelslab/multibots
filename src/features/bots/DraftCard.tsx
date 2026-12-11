@@ -1,6 +1,5 @@
 import { useState } from "react";
 
-import { cn } from "@/lib/utils";
 import {
   draftHolds,
   draftOutcome,
@@ -12,9 +11,8 @@ import {
   type Message,
 } from "@wrkrsh/multibots-runtime";
 import { botKey, call, messageOf, patch, refresh, useAppState } from "../data";
-import { Hint } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";
-import { Button } from "../ui/button";
+import { CardAction, CardFrame } from "./CardFrame";
 
 // A text the bot wrote for the user to send from their Messages: to whom,
 // what it says, and whether to send it, then what came of that.
@@ -53,55 +51,38 @@ export const DraftCard = ({
   };
   const outcome = draftOutcome(draft);
   const { decline, send } = draftHolds(draft, bot, hosts);
+  const waiting = undecided(draft);
   return (
-    <div
-      className={cn(
-        "agent-bubble draft-card",
-        draft.state === "notSent" && "is-not-sent",
-      )}
+    <CardFrame
+      actions={
+        waiting ? (
+          <>
+            <CardAction
+              deciding={deciding}
+              hold={decline}
+              onClick={() => void decide(false)}
+              quiet
+            >
+              Don't send
+            </CardAction>
+            <CardAction
+              deciding={deciding}
+              hold={send}
+              onClick={() => void decide(true)}
+            >
+              {draft.error ? "Send again" : "Send"}
+            </CardAction>
+          </>
+        ) : null
+      }
+      error={waiting && draft.error ? `Not sent: ${draft.error}` : null}
+      head={`iMessage to ${draft.to}${outcome ? ` · ${outcome}` : ""}`}
+      muted={draft.state === "notSent"}
+      title={
+        draft.address && draft.address !== draft.to ? draft.address : undefined
+      }
     >
-      <div
-        className="draft-to"
-        title={
-          draft.address && draft.address !== draft.to
-            ? draft.address
-            : undefined
-        }
-      >
-        iMessage to {draft.to}
-        {outcome ? ` · ${outcome}` : null}
-      </div>
-      <div className="draft-text">{draft.text}</div>
-      {undecided(draft) ? (
-        <>
-          {draft.error ? (
-            <div className="draft-error">Not sent: {draft.error}</div>
-          ) : null}
-          <div className="draft-actions">
-            <Hint label={decline}>
-              <Button
-                disabled={deciding || decline !== null}
-                focusableWhenDisabled
-                onClick={() => void decide(false)}
-                size="sm"
-                variant="ghost"
-              >
-                Don't send
-              </Button>
-            </Hint>
-            <Hint label={send}>
-              <Button
-                disabled={deciding || send !== null}
-                focusableWhenDisabled
-                onClick={() => void decide(true)}
-                size="sm"
-              >
-                {draft.error ? "Send again" : "Send"}
-              </Button>
-            </Hint>
-          </div>
-        </>
-      ) : null}
-    </div>
+      {draft.text}
+    </CardFrame>
   );
 };

@@ -1,0 +1,361 @@
+import type { ToolSet } from "ai";
+import { join } from "node:path";
+
+import {
+  sharedId,
+  type Bot,
+  type Card,
+  type Commands,
+  type FeatureCommands,
+} from "@wrkrsh/multibots-runtime";
+import type { Disk } from "./disk";
+import type { Replica } from "./replica";
+
+// What a feature adds to the runtime, in a file of its own under ./features,
+// named in ./features/index.ts: the tools it gives a bot and what it tells
+// it, its commands, the cards it shows, and what it keeps (README, "Adding a
+// feature"). Each part is left out by a feature without it, and costs a run,
+// a list and a start nothing then.
+
+// A feature's own files, as JSON: in a bot's folder, which the server
+// writing the bot writes, or in the folder all the bots share, which any
+// server writes, the newest write of a file winning unless the feature merges
+// them (`merge`). Every server keeps both. A feature named `memory` keeps
+// `memory.json`, `memory.sealed`, sealed by each server's own key, and files
+// under `memory/`.
+export type Kept = {
+  // What a file holds, or `fallback` when the feature has yet to write it.
+  read: <T>(file: string, fallback: T) => Promise<T>;
+  write: (file: string, value: unknown) => Promise<void>;
+  // Writes what `change` makes of what it holds, one change at a time here.
+  update: <T>(file: string, fallback: T, change: (value: T) => T) => Promise<T>;
+};
+
+// What a feature has of the server it is on.
+export type FeatureHost = {
+  // This server, by its id and name.
+  id: string;
+  name: string;
+  // Where this server keeps files (./disk.ts), for what is no JSON.
+  disk: Disk;
+  // The feature's files in a bot's folder.
+  bot: (botId: string) => Kept;
+  // The feature's files in the folder all the bots share, and its folder of
+  // any files there, such as a skill's, sent on to the other servers by
+  // `scan` and once a minute.
+  shared: Kept & { folder: string; scan: () => Promise<void> };
+  bots: {
+    // Every bot of the user's, as a window lists them.
+    list: () => Bot[];
+    // A message from one bot to another, in the other's conversation, which
+    // wakes it; settles once it is there.
+    send: (from: string, to: string, text: string) => Promise<void>;
+    // A new bot, with the files its folder starts with, by path.
+    create: (
+      bot: Commands["bot.create"]["args"] & {
+        files?: [path: string, content: string][];
+      },
+    ) => Promise<Bot>;
+  };
+  cards: {
+    // Shows a card of one of the feature's kinds in a bot's conversation,
+    // waiting for the user.
+    show: <D>(botId: string, kind: string, data: D) => Promise<Card<D>>;
+    // Changes one, as when what it asks about changed meanwhile.
+    change: <D>(
+      botId: string,
+      cardId: string,
+      change: (card: Card<D>) => Partial<Pick<Card<D>, "data" | "state">>,
+    ) => Promise<void>;
+  };
+  // Whether a window open on this computer can do something, by name.
+  window: (name: string) => boolean;
+  // Says what the feature answers about a bot, or with none about them all,
+  // changed, so the windows that asked ask again. What it keeps says so
+  // itself.
+  changed: (botId?: string) => void;
+};
+
+// A bot's run, as the features see it.
+export type Run = {
+  botId: string;
+  // The bot as a window lists it when the run begins.
+  bot: Bot;
+  // Its folder on this server, where its shell starts.
+  folder: string;
+  // Aborted when the run is stopped.
+  signal: AbortSignal;
+  host: FeatureHost;
+  // Says what the bot is doing, under its name, until its next step.
+  working: (what: string) => void;
+  // Shows a card in the bot's conversation, unless the run is over.
+  card: <D>(kind: string, data: D) => Promise<Card<D>>;
+};
+
+// A kind of card: what it says in plain words, in its state, which the bot's
+// next run is told and a window that doesn't know the kind shows; and what
+// the user deciding it does. `decide` settles with what the card then holds,
+// `done` unless it says the card still waits, and what to wake the bot with,
+// if anything; failing, it leaves the card as it was. It may be asked again
+// for a card whose change could not be kept: what it does goes by the card's
+// id.
+export type CardKind<D = unknown> = {
+  text: (card: Pick<Card<D>, "choice" | "data" | "state">) => string;
+  decide: (
+    card: Card<D>,
+    decision: { choice: string; input: unknown },
+    at: { botId: string; host: FeatureHost },
+  ) => Promise<{ data?: D; state?: Card["state"]; wake?: string } | void>;
+};
+
+export type Feature<C extends FeatureCommands = FeatureCommands> = {
+  // What servers and windows say they can do (`Host.can`), its commands'
+  // feature, and what its files are named for: letters and digits, a small
+  // letter first, and no name of a file every bot has.
+  name: string;
+  // The tools a run has, by name, gathered as the run begins beside its
+  // model; one that fails is left out, and the bot told why, and so is a
+  // tool named as one the bot already has.
+  tools?: (run: Run) => ToolSet | Promise<ToolSet>;
+  // What the bot's instructions say of it, if anything.
+  prompt?: (run: Run) => string | Promise<string>;
+  // What windows ask of it (`feature`), by name: about a bot, on the server
+  // writing it, in the bot's turn; or about none, on any server.
+  commands?: {
+    [K in keyof C]: (
+      input: C[K]["input"],
+      at: { botId?: string; host: FeatureHost },
+    ) => Promise<C[K]["result"]>;
+  };
+  // The kinds of card it shows, by kind.
+  cards?: { [kind: string]: CardKind<never> };
+  // Two servers' versions of one of its files, written while they could not
+  // reach each other: what the two make together, or null for the newer.
+  merge?: (file: string, older: string, newer: string) => string | null;
+};
+
+// A kind of card, with what its cards hold typed.
+export const defineCard = <D>(kind: CardKind<D>) =>
+  kind as unknown as CardKind<never>;
+
+// A feature, with its commands typed.
+export const defineFeature = <C extends FeatureCommands = Record<never, never>>(
+  feature: Feature<C>,
+) => feature as unknown as Feature;
+
+const named = /^[a-z][A-Za-z0-9]*$/;
+
+// The feature a file of a bot's folder, or of the folder the bots share, is
+// named for.
+export const featureOf = (path: string) =>
+  /^(?:files\/)?([a-z][A-Za-z0-9]*)(?:[./]|$)/.exec(path)?.[1];
+
+// What the features need of the server's bots (./bots.ts).
+type Base = Omit<FeatureHost, "bot" | "shared" | "cards" | "changed"> & {
+  dir: string;
+  // The names a bot's own files have, which no feature takes.
+  reserved: string[];
+  replica: Pick<Replica, "has" | "scan" | "write">;
+  // A feature's file of a bot's, or of the folder they share, changed.
+  changed: (id: string, feature: string) => void;
+  cards: (feature: string) => FeatureHost["cards"];
+};
+
+// Each file's changes here, one at a time, by its folder and path.
+type Turns = Map<string, Promise<unknown>>;
+
+const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
+  const pathOf = (file: string) => {
+    const names = file.split("/");
+    const own =
+      file === `${feature}.json` ||
+      file === `${feature}.sealed` ||
+      (names[0] === feature && names.length > 1 && file.endsWith(".json"));
+    if (!own || names.some((name) => !name || name === "." || name === ".."))
+      throw new Error(
+        `${feature} keeps ${feature}.json, ${feature}.sealed and JSON files under ${feature}/, not ${file}.`,
+      );
+    return join(base.dir, id, ...names);
+  };
+  const read = async <T>(file: string, fallback: T) => {
+    const path = pathOf(file);
+    // Never written: nothing is read.
+    if (!base.replica.has(id, file)) return fallback;
+    if (file.endsWith(".sealed"))
+      return (await base.disk.readSealed<T>(path)) ?? fallback;
+    const saved = await base.disk.readFile(path).catch(() => null);
+    return saved === null ? fallback : (JSON.parse(saved.toString()) as T);
+  };
+  const write = async (file: string, value: unknown) => {
+    pathOf(file);
+    const { wrote } = await base.replica.write(id, file, () => ({
+      data: value,
+    }));
+    if (!wrote) throw new Error("That bot is gone.");
+    base.changed(id, feature);
+  };
+  return {
+    read,
+    update: <T>(file: string, fallback: T, change: (value: T) => T) => {
+      const turn = `${id}/${file}`;
+      const done = (turns.get(turn) ?? Promise.resolve())
+        .catch(() => {})
+        .then(async () => {
+          const next = change(await read(file, fallback));
+          await write(file, next);
+          return next;
+        });
+      turns.set(turn, done);
+      void done
+        .catch(() => {})
+        .then(() => {
+          if (turns.get(turn) === done) turns.delete(turn);
+        });
+      return done;
+    },
+    write,
+  };
+};
+
+const nothing = { about: [] as string[], tools: {} as ToolSet };
+
+// The features of a server: what each is handed, and what they add together.
+export const featureSet = (features: Feature[], base: Base) => {
+  const byName = new Map<string, Feature>();
+  const kinds = new Map<string, { feature: string; kind: CardKind }>();
+  for (const feature of features) {
+    if (
+      !named.test(feature.name) ||
+      byName.has(feature.name) ||
+      base.reserved.includes(feature.name)
+    )
+      throw new Error(`A feature can't be named ${feature.name}.`);
+    byName.set(feature.name, feature);
+    for (const [name, kind] of Object.entries(feature.cards ?? {})) {
+      if (kinds.has(name))
+        throw new Error(`Two features show a card of the kind ${name}.`);
+      kinds.set(name, {
+        feature: feature.name,
+        kind: kind as unknown as CardKind,
+      });
+    }
+  }
+  const tooled = features.filter(({ tools }) => tools);
+  const prompted = features.filter(({ prompt }) => prompt);
+  const hosts = new Map<string, FeatureHost>();
+  const host = (feature: string) => {
+    let made = hosts.get(feature);
+    if (!made) {
+      const turns: Turns = new Map();
+      made = {
+        bot: (botId) => kept(base, botId, feature, turns),
+        bots: base.bots,
+        cards: base.cards(feature),
+        changed: (botId) => base.changed(botId ?? sharedId, feature),
+        disk: base.disk,
+        id: base.id,
+        name: base.name,
+        shared: {
+          ...kept(base, sharedId, feature, turns),
+          folder: join(base.dir, sharedId, "files", feature),
+          scan: async () => {
+            if (await base.replica.scan(sharedId))
+              base.changed(sharedId, feature);
+          },
+        },
+        window: base.window,
+      };
+      hosts.set(feature, made);
+    }
+    return made;
+  };
+  return {
+    host,
+    kinds,
+    // What each server says it can do.
+    names: features.map(({ name }) => name),
+    // A feature's command, for a bot or for none.
+    command: (
+      name: string,
+      command: string,
+      input: unknown,
+      botId: string | undefined,
+    ) => {
+      const handle = byName.get(name)?.commands?.[command];
+      if (!handle)
+        throw new Error(
+          `${base.name} has no ${name} ${command}. Update Multibots there.`,
+        );
+      return handle(input, { botId, host: host(name) });
+    },
+    // A feature's merge of one of its files, of a bot's or of the folder the
+    // bots share.
+    merge: (path: string, older: string, newer: string) => {
+      const feature = featureOf(path);
+      return (
+        (feature && byName.get(feature)?.merge?.(path, older, newer)) ?? null
+      );
+    },
+    // What the features give a run: their tools, the first of a name, and
+    // what each tells the bot. One that fails gives none, and the bot is told
+    // so; a run stopped meanwhile fails.
+    forRun: async (
+      begun: () => Omit<Run, "host" | "card">,
+      card: (feature: string) => Run["card"],
+      onError: (error: unknown) => void,
+    ): Promise<typeof nothing> => {
+      if (!tooled.length && !prompted.length) return nothing;
+      const run = begun();
+      const of = (feature: Feature): Run => ({
+        ...run,
+        card: card(feature.name),
+        host: host(feature.name),
+      });
+      const failed = (feature: Feature, error: unknown) => {
+        if (run.signal.aborted) throw error;
+        onError(error);
+        return `${feature.name} isn't available in this run: ${error instanceof Error ? error.message : String(error)}`;
+      };
+      const [gave, said] = await Promise.all([
+        Promise.all(
+          tooled.map(async (feature) => {
+            try {
+              return { feature, tools: await feature.tools!(of(feature)) };
+            } catch (error) {
+              return { failure: failed(feature, error), feature, tools: {} };
+            }
+          }),
+        ),
+        Promise.all(
+          prompted.map(async (feature) => {
+            try {
+              return await feature.prompt!(of(feature));
+            } catch (error) {
+              return failed(feature, error);
+            }
+          }),
+        ),
+      ]);
+      const tools: ToolSet = {};
+      for (const { feature, tools: own } of gave)
+        for (const [name, tool] of Object.entries(own)) {
+          if (name in tools)
+            onError(
+              new Error(
+                `${feature.name} gives a tool named ${name}, which another has.`,
+              ),
+            );
+          else tools[name] = tool;
+        }
+      return {
+        about: [
+          ...said,
+          ...gave.flatMap(({ failure }) => (failure ? [failure] : [])),
+        ].filter(Boolean),
+        tools,
+      };
+    },
+  };
+};
+
+export type Features = ReturnType<typeof featureSet>;

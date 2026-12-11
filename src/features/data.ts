@@ -1,17 +1,21 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import type {
-  Bot,
-  BotDetail,
-  Commands,
-  CommandName,
-  ResultOf,
+import {
+  featuresHold,
+  type Bot,
+  type BotDetail,
+  type Commands,
+  type CommandName,
+  type FeatureCommands,
+  type ResultOf,
 } from "@wrkrsh/multibots-runtime";
 import type { AppState, Bridge, RuntimeStatus } from "../shared/bridge";
 import {
   botKey,
   botsKey,
   createStore,
+  featureAsk,
+  featureKey,
   keyParts,
   whiteboardKey,
 } from "../shared/store";
@@ -31,9 +35,16 @@ export const messageOf = (error: unknown) =>
     "",
   );
 
+// What a feature is asked goes only through a runtime that knows features.
 export const call = <K extends CommandName>(
   command: { type: K } & Commands[K]["args"],
-) => bridge.call(command);
+) => {
+  const hold =
+    command.type === "feature" ? featuresHold(state?.hosts ?? []) : null;
+  return hold
+    ? Promise.reject<ResultOf<K>>(new Error(hold))
+    : bridge.call(command);
+};
 
 // What every view reads, loaded from the servers.
 const store = createStore((key) => {
@@ -42,7 +53,9 @@ const store = createStore((key) => {
     ? call({ type: "bots.list" })
     : kind === "whiteboard"
       ? call({ botId, type: "whiteboard.get" })
-      : call({ botId, type: "bot.get" });
+      : kind === "feature"
+        ? call({ ...featureAsk(key), type: "feature" })
+        : call({ botId, type: "bot.get" });
 });
 export const { patch, refresh } = store;
 export { botKey, botsKey };
@@ -124,3 +137,23 @@ export const useBotDetail = (botId: string | null) =>
 
 export const useWhiteboard = (botId: string) =>
   useEntry<ResultOf<"whiteboard.get">>(whiteboardKey(botId));
+
+// A feature's commands, as its window asks them, about a bot or about none:
+// `call` asks one now, and `use` shows what one answers, asked again whenever
+// its server says that changed; undefined until it is known.
+export const featureClient = <C extends FeatureCommands>(feature: string) => ({
+  call: <K extends keyof C & string>(
+    name: K,
+    input: C[K]["input"],
+    botId?: string,
+  ) =>
+    call({ botId, feature, input, name, type: "feature" }) as Promise<
+      C[K]["result"]
+    >,
+  use: <K extends keyof C & string>(
+    name: K,
+    input: C[K]["input"],
+    botId?: string,
+  ) =>
+    useEntry<C[K]["result"]>(featureKey(feature, name, botId ?? null, input)),
+});

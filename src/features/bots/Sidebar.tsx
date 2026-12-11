@@ -4,7 +4,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { UpdateState } from "@wrkrsh/electron-update/state";
 import { cn } from "@/lib/utils";
 import { botPreview, listTime } from "../../shared/preview";
-import { draftsWaiting, type Bot, type Host } from "@wrkrsh/multibots-runtime";
+import {
+  cardsWaiting,
+  draftsWaiting,
+  type Bot,
+  type Host,
+} from "@wrkrsh/multibots-runtime";
 import {
   botsKey,
   bridge,
@@ -14,6 +19,7 @@ import {
   refresh,
   useBotsFailure,
 } from "../data";
+import type { FeaturePane } from "../feature";
 import { Failure } from "../shell/Failure";
 import { Hint } from "../shell/Hint";
 import {
@@ -22,6 +28,7 @@ import {
   HoverCardLine,
 } from "../shell/HoverCard";
 import { PlusIcon } from "../shell/icons";
+import { PaneButtons, SidebarSections } from "../slots";
 import { SidebarUpdate } from "../shell/SidebarUpdate";
 import { toastError } from "../shell/Toasts";
 import { UserAvatar } from "../shell/UserAvatar";
@@ -99,17 +106,26 @@ const remove = async (bot: Bot) => {
   );
 };
 
-// What the mark on its avatar says, for who can't see it.
+// What of a bot's waits for the user, which the mark on its avatar says: the
+// drafts to send or not, and the cards to decide.
+const waits = (bot: Bot) => [
+  ...(bot.drafts ? [draftsWaiting(bot.drafts)] : []),
+  ...(bot.waiting ? [cardsWaiting(bot.waiting)] : []),
+];
+
+// What the mark says, for who can't see it.
 const Waiting = ({ bot }: { bot: Bot }) =>
-  bot.drafts ? (
-    <span className="sr-only">{draftsWaiting(bot.drafts)}.</span>
-  ) : null;
+  waits(bot).map((line) => (
+    <span className="sr-only" key={line}>
+      {line}.
+    </span>
+  ));
 
 // When a bot last did something, which orders the list, newest first.
 const activity = (bot: Bot) => bot.last?.at ?? bot.createdAt;
 
 // A page the window shows in place of a conversation.
-export type Pane = "plugins" | "settings";
+export type Pane = "plugins" | "settings" | FeaturePane;
 
 // The chats as Messages lists them: the pinned bots in a grid at the top,
 // every other bot of the user's below them, whichever computer runs it,
@@ -151,7 +167,7 @@ export const Sidebar = ({
     for (const bot of bots ?? [])
       settle(
         bot,
-        bot.working ? "working" : bot.drafts ? "asking" : "resting",
+        bot.working ? "working" : waits(bot).length ? "asking" : "resting",
         bot.working,
       );
   }, [bots]);
@@ -184,9 +200,9 @@ export const Sidebar = ({
           <HoverCardLine kind="text">{bot.instructions}</HoverCardLine>
         ) : null}
         {bot.working ? <HoverCardLine>{bot.working}</HoverCardLine> : null}
-        {bot.drafts ? (
-          <HoverCardLine>{draftsWaiting(bot.drafts)}</HoverCardLine>
-        ) : null}
+        {waits(bot).map((line) => (
+          <HoverCardLine key={line}>{line}</HoverCardLine>
+        ))}
         {host && !host.self ? (
           <HoverCardLine>On {host.name}</HoverCardLine>
         ) : null}
@@ -262,7 +278,7 @@ export const Sidebar = ({
                   <BotAvatar
                     bot={bot}
                     size={56}
-                    waiting={Boolean(bot.drafts)}
+                    waiting={waits(bot).length > 0}
                     working={Boolean(bot.working)}
                   />
                   <Waiting bot={bot} />
@@ -288,6 +304,12 @@ export const Sidebar = ({
         </div>
       ) : null}
       <div className="sidebar-scroll">
+        <SidebarSections
+          active={active}
+          bots={bots}
+          hosts={hosts}
+          onSelect={onSelect}
+        />
         <div className="sidebar-chats">
           {failure ? (
             <div className="sidebar-failure">
@@ -310,7 +332,7 @@ export const Sidebar = ({
                         <BotAvatar
                           bot={bot}
                           size={avatarSize}
-                          waiting={Boolean(bot.drafts)}
+                          waiting={waits(bot).length > 0}
                           working={Boolean(bot.working)}
                         />
                         <Waiting bot={bot} />
@@ -388,6 +410,7 @@ export const Sidebar = ({
             </button>
           </Hint>
         ) : null}
+        <PaneButtons onPane={onPane} pane={pane} />
         <Hint label="Settings">
           <button
             aria-current={pane === "settings" ? "page" : undefined}

@@ -1,0 +1,5 @@
+import type { Feature } from "../features";
+
+// The features every server has, by name in the order of the alphabet: one
+// line each, for a file beside this one (README, "Adding a feature").
+export const features: Feature[] = [];

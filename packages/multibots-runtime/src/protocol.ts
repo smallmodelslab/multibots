@@ -9,7 +9,22 @@ import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 // The protocol this package speaks. A runtime answers GUIs of any protocol
 // from its `minimum` to its own; a GUI of a newer one has the runtime
 // update, and one of an older one than the runtime's `minimum` is too old.
+// A feature doesn't raise it: runtimes and GUIs say what they can do by name
+// (`can`).
 export const protocol = 6;
+
+// What every runtime that takes features can do: their commands and cards,
+// a message from one bot to another, and the folder all the bots share.
+export const featuresName = "features";
+
+// Whether a computer's runtime can do something beyond its protocol, by
+// name: a feature's, or `featuresName`. One of a release before it can't.
+export const can = (host: Pick<Host, "can"> | undefined, name: string) =>
+  Boolean(host?.can?.includes(name));
+
+// The folder all of the user's bots share, which every server keeps as it
+// keeps a bot's, by its id among them. It is no bot: no server lists it.
+export const sharedId = "shared";
 
 // When a routine wakes its bot: a time, once or every week on chosen days,
 // or every so many minutes within hours of chosen days; or whenever its
@@ -104,6 +119,9 @@ export type Host = {
   protocol?: number;
   // It is Multibots Cloud.
   cloud?: boolean;
+  // What its runtime can do beyond its protocol, by name (`can`); left out
+  // by one of before features.
+  can?: string[];
 };
 
 // The server a bot runs on when the user picked one, by its host's id and its
@@ -146,6 +164,69 @@ export type Message = {
   // Don't send (`draft.decide`). `text` says the same in plain words, for a
   // GUI that doesn't know it.
   draft?: Draft;
+  // What a feature shows in it for the user to decide (`card.decide`), each a
+  // card of its kind. `text` says the same in plain words, for a GUI that
+  // doesn't know cards.
+  cards?: Card[];
+  // The bot of the user's that sent it, for one a bot sends another: its
+  // role is the user's, for a GUI that doesn't know it.
+  from?: { botId: string; name: string };
+};
+
+// Something a feature shows in a bot's conversation for the user to decide,
+// such as a bot it suggests or an action it asks leave for: `waiting` for
+// them, then `done`. `data` is its kind's own, as that feature's window
+// draws it; `text` says it, and what came of it, in plain words, for a
+// window that doesn't know the kind and for the bot's next run.
+export type Card<D = unknown> = {
+  id: string;
+  kind: string;
+  state: "waiting" | "done";
+  // What the user chose, once they did.
+  choice?: string;
+  // When it came to this state, later than the one before.
+  at: number;
+  text: string;
+  data: D;
+};
+
+// How many of a message's cards wait for the user.
+export const waitingCards = ({ cards }: Pick<Message, "cards">) =>
+  cards?.reduce((sum, { state }) => sum + Number(state === "waiting"), 0) ?? 0;
+
+// What a bot whose cards wait says of itself.
+export const cardsWaiting = (cards: number) =>
+  cards === 1
+    ? "A card waits for your answer"
+    : `${cards} cards wait for your answer`;
+
+// Why a GUI cannot ask anything of features now; null when it can. The
+// runtime it asks through sends what it asks to a server that knows it, and
+// one of before features would send it to any, which may drop it unanswered.
+export const featuresHold = (hosts: Pick<Host, "name" | "can" | "self">[]) => {
+  const here = hosts.find(({ self }) => self);
+  return !here || can(here, featuresName)
+    ? null
+    : `Update Multibots on ${here.name} first.`;
+};
+
+// Why the user cannot decide a card of a feature's now, as its buttons say
+// it; null when they can. The server writing the bot decides it, so one that
+// doesn't know the feature, or can't be seen to, holds it.
+export const cardHold = (
+  feature: string,
+  { server }: Pick<Bot, "server">,
+  hosts: Pick<Host, "id" | "name" | "can" | "self">[],
+) => {
+  const writer = hosts.find(({ id }) => id === server);
+  return (
+    featuresHold(hosts) ??
+    (!writer
+      ? "The computer running this bot can't be reached."
+      : can(writer, feature)
+        ? null
+        : `Update Multibots on ${writer.name} first.`)
+  );
 };
 
 // A text to send from the user's Messages, which leaves only once they press
@@ -319,6 +400,9 @@ export type Bot = {
   // How many of its drafts wait for the user to send them or not; left out
   // by a server of before them.
   drafts?: number;
+  // How many of its cards wait for the user to decide them; left out by a
+  // server of before them, and with none.
+  waiting?: number;
 };
 
 export type Routine = {
@@ -400,6 +484,8 @@ export type Commands = {
       // The id of the message of this conversation it replies to.
       replyTo?: string;
       forwarded?: Forwarded;
+      // The bot sending it, by id, when another of the user's bots does.
+      from?: string;
     };
     result: Message;
   };
@@ -429,6 +515,28 @@ export type Commands = {
   "draft.send": {
     args: { hostId: string; botId: string; messageId: string };
     result: DraftOutcome;
+  };
+  // The user decides a message's card: `choice` is one its kind offers, and
+  // `input` what they entered with it. It settles once its feature has done
+  // what that takes and the card is kept; one decided already settles for
+  // the same choice, and fails for another.
+  "card.decide": {
+    args: {
+      botId: string;
+      messageId: string;
+      cardId: string;
+      choice: string;
+      input?: unknown;
+    };
+    result: null;
+  };
+  // A command of a feature's, by the feature's name and its own: about a
+  // bot, which goes to the server writing it, or about none, which any
+  // server that knows the feature answers. Each feature types its own
+  // (`FeatureCommands`).
+  feature: {
+    args: { feature: string; name: string; botId?: string; input?: unknown };
+    result: unknown;
   };
   // A voice chat: on ChatGPT, the bot's host places the call for the
   // window's WebRTC offer and answers with the call's. On the user's own
@@ -493,6 +601,11 @@ export type Commands = {
   };
 };
 
+// A feature's commands, by name: what each takes and answers.
+export type FeatureCommands = {
+  [name: string]: { input: unknown; result: unknown };
+};
+
 export type CommandName = keyof Commands;
 export type Command = {
   [K in CommandName]: { type: K } & Commands[K]["args"];
@@ -500,10 +613,12 @@ export type Command = {
 export type ResultOf<K extends CommandName> = Commands[K]["result"];
 
 // Something about the bots changed: one of them, only its whiteboard, or
-// which there are.
+// which there are; or, with `sharedId` for its bot, what a feature keeps in
+// the folder they share, by the feature's name.
 export type Change = {
   botId: string | null;
   whiteboard?: true;
+  feature?: string;
 };
 
 export type ChatgptState = {
@@ -726,6 +841,10 @@ export type Runtime = {
   // The feature flags on in the GUI, by id, which analytics and log records
   // name. The first report of a launch means a GUI opened.
   setFlags: (flags: string[]) => void;
+  // What the GUI asking can do beyond its protocol, by name, as a runtime
+  // says of itself (`Host.can`): the features it has a window for. A runtime
+  // of before features has no such method.
+  windowCan: (names: string[]) => void;
   // An action the user took in a GUI alone, and whether it worked.
   track: (action: string, succeeded: boolean) => void;
   // What a GUI failed at, for analytics: never its message.

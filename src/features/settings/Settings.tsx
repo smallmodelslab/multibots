@@ -1,5 +1,6 @@
 import type { AppState } from "../../shared/bridge";
 import { useFlag } from "../flags";
+import { SettingsSections } from "../slots";
 import { AnalyticsSetting } from "./AnalyticsSetting";
 import { ChannelSetting } from "./ChannelSetting";
 import { ChatgptSetting } from "./ChatgptSetting";
@@ -28,8 +29,8 @@ const tailscaleNotes = {
 // either or both, and the order each capability tries them in; and the
 // Multidesktop through which its bots use its screen and the user's other
 // computers, the user's Messages, which its bots read, and its link to the
-// user's Multiwork; then the channel updates
-// follow, the flags of features in progress, and whether this computer
+// user's Multiwork; then what the features set (../slots.tsx), the channel
+// updates follow, the flags of features in progress, and whether this computer
 // tells us how Multibots is used.
 export const Settings = ({ state }: { state: AppState }) => {
   const self = state.hosts[0]!;
@@ -107,6 +108,7 @@ export const Settings = ({ state }: { state: AppState }) => {
               </SettingsSection>
             </>
           ) : null}
+          <SettingsSections state={state} />
           <SettingsSection title="Updates">
             <ChannelSetting channel={state.channel} />
           </SettingsSection>

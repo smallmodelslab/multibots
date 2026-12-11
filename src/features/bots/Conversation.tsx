@@ -52,6 +52,7 @@ import {
 } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { BotAvatar } from "./BotAvatar";
+import { MessageCards } from "../slots";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
@@ -155,6 +156,8 @@ const Bubble = ({
     </div>
   ) : message.draft ? (
     <DraftCard bot={bot} draft={message.draft} message={message} />
+  ) : message.cards?.length ? (
+    <MessageCards bot={bot} cards={message.cards} message={message} />
   ) : (
     <div
       className={cn(

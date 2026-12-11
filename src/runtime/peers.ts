@@ -628,7 +628,11 @@ export class Peers {
   // A bot changed on another computer.
   private heard(from: string, event: Exclude<HostEvent, { host: Info }>) {
     this.options.onChange(
-      { botId: event.botId, ...(event.whiteboard && { whiteboard: true }) },
+      {
+        botId: event.botId,
+        ...(event.whiteboard && { whiteboard: true }),
+        ...(event.feature && { feature: event.feature }),
+      },
       from,
       event.status,
     );
@@ -649,7 +653,7 @@ export class Peers {
   // are; or what this server is doing with a bot it writes.
   changed(
     botId: string | null,
-    extra?: { whiteboard?: true; status?: BotStatus },
+    extra?: { whiteboard?: true; status?: BotStatus; feature?: string },
   ) {
     this.send({ botId, ...extra });
   }

@@ -380,6 +380,141 @@ them, and the data folder is yours alone to read. Anything that runs as you
 can, as it could run the commands itself. A new code in Settings cuts off
 every computer and phone until they are given it.
 
+## Adding a feature
+
+A feature is files of its own and one line in a list on each side. It edits
+nothing the features share: not the protocol, `src/runtime/bots.ts` or
+`tools.ts`, the conversation, Details, Settings or the sidebar. One nobody
+uses costs a bot's run, the lists and the app's start nothing.
+
+| File                             | Holds                                                                                                                                              | Listed in                       |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `src/runtime/features/<name>.ts` | The bot's tools, what its instructions say, the commands windows ask, its kinds of card, and what it keeps (`Feature`, `src/runtime/features.ts`)  | `src/runtime/features/index.ts` |
+| `src/features/<name>/window.tsx` | How its cards look, and its sections in a bot's details, in Settings and in the sidebar, and its page (`WindowFeature`, `src/features/feature.ts`) | `src/features/features.ts`      |
+| `src/shared/features/<name>.ts`  | The types both sides share: its commands and what its cards hold. The phone reads them from here too                                               |                                 |
+
+```ts
+// src/shared/features/notes.ts
+export type NotesCommands = {
+  list: { input: null; result: string[] };
+};
+
+// src/runtime/features/notes.ts
+export const notes = defineFeature<NotesCommands>({
+  name: "notes",
+  prompt: () => "Suggest a note with suggest_note when the user may want one.",
+  tools: (run) => ({
+    suggest_note: tool({
+      description: "Asks the user whether to keep a note.",
+      inputSchema: z.object({ note: z.string() }),
+      execute: async ({ note }) => {
+        await run.card("note", { note });
+        return "Asked. You are woken with their answer.";
+      },
+    }),
+  }),
+  cards: {
+    note: defineCard<{ note: string }>({
+      text: ({ data, state, choice }) =>
+        state === "waiting"
+          ? `Keep the note “${data.note}”?`
+          : `${choice === "keep" ? "Kept" : "Dropped"} the note “${data.note}”.`,
+      decide: async (card, { choice }, { botId, host }) => {
+        if (choice !== "keep") return;
+        await host
+          .bot(botId)
+          .update("notes.json", [], (kept: string[]) => [
+            ...kept,
+            card.data.note,
+          ]);
+        return { wake: "The user kept the note." };
+      },
+    }),
+  },
+  commands: {
+    list: (_input, { botId, host }) => host.bot(botId!).read("notes.json", []),
+  },
+});
+
+// src/features/notes/window.tsx
+const notes = featureClient<NotesCommands>("notes");
+export const notesWindow: WindowFeature = {
+  name: "notes",
+  cards: { note: NoteCard },
+  details: [{ tab: "details", Section: lazy(() => import("./NotesSection")) }],
+};
+```
+
+- **Its name** is small letters and digits, a small letter first. Servers and
+  windows say what they can do by it (`Host.can`, `can()`), so a feature
+  never raises `protocol`, which stays for what every feature shares. A
+  command for a server of a release before the feature fails with “Update
+  Multibots on … first.”, and a window says the same on what it disables
+  (`cardHold`, `featuresHold`). A runtime asks whether a window open on its
+  computer has the feature with `host.window(name)`.
+- **Tools and what it tells the bot** (`tools`, `prompt`) are gathered as a
+  run begins, beside its model. Name a tool for the feature: one named as a tool
+  the bot already has is left out. One that fails is left out of the run, and the bot told
+  why. Keep both quick, and read nothing a run may not need: they run every
+  run of every bot.
+- **Commands** are asked by windows with one command of the protocol,
+  `feature`. One about a bot goes to the server writing it and takes the
+  bot's turn, so nothing else changes the bot meanwhile; one about none is
+  answered by any server that has the feature. They answer at once: what
+  takes long wakes the bot instead. `host.changed(botId?)` has the windows
+  that asked ask again; a file written says so itself.
+- **Cards** are what a bot shows for the user to decide. `run.card(kind,
+  data)` or `host.cards.show(botId, kind, data)` adds one, waiting, in a
+  message of its own: the bot is marked in every list (`Bot.waiting`), and
+  its next run is told the cards it showed last and what came of them. The
+  user's answer is one command, `card.decide`, which the kind's `decide`
+  handles on the server writing the bot, in the bot's turn: it settles with
+  what the card then holds and, with `wake`, what to wake the bot with;
+  failing, it leaves the card waiting. It may be asked again for a card whose
+  outcome could not be kept, so what it does goes by the card's id. `text`
+  says the card in plain words, in its state: a window, phone or app that
+  doesn't know the kind shows that. To wake the card's own bot return `wake`
+  rather than sending it a message, which would wait on the turn `decide`
+  holds.
+- **What it keeps** is JSON named for it: `<name>.json`, `<name>.sealed`,
+  sealed with each server's own key, and files under `<name>/`. `host.bot(botId)` keeps them in the bot's folder, which
+  the server writing the bot writes, and `host.shared` in the folder all the
+  bots share, which any server writes. Every server keeps both, as it keeps
+  a bot's folder. In the shared folder the newest write of a file wins, unless
+  the feature's `merge` makes one file of two servers' `<name>.json` written
+  while they could not reach each other. Files that are no JSON, such as a
+  skill's, go in `host.shared.folder`, sent on by `host.shared.scan()` and
+  once a minute. Features run in Multibots Cloud too: reach files through
+  `host.disk`, never `node:fs`.
+- **One bot reaches another** through `host.bots`: `send(from, to, text)`
+  puts a message in the other's conversation, marked as from the bot
+  (`Message.from`) and told to its model as such, and wakes it; `create`
+  makes a bot, with the files its folder starts with; `list` is every bot as
+  a window lists them.
+- **In the window**, a card's look is a component given the card, why it is
+  held and `decide`; build it from `CardFrame` and `CardAction`
+  (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint
+  rather than hide it. A section in a bot's details names its tab, and
+  renders a `Section`; one in Settings a `SettingsSection`. `sidebar` is a
+  section above the list of bots, and `pane` a page with its button at the
+  foot of the sidebar. `featureClient<Commands>(name)` asks the feature's
+  commands: `use` shows what one answers, asked again when its server says it
+  changed, and `call` asks one now. Load what is more than a few lines with
+  React's `lazy`, so the window starts as fast with the feature as without. A
+  part that fails is left out, and the rest of the window stays. The phone
+  (`mobile/`) and Multiwork's apps show cards as their text until they are
+  given a look.
+- **Testing and measuring**: `src/runtime/rig.ts` makes servers in folders of
+  their own whose model says what a test has it say, as
+  `src/runtime/features.test.ts` does for a feature like the one above, with
+  two servers for what they share. `bun run bench` times a run, the lists and
+  a server's start: run it before and after.
+- A feature in progress ships behind a flag (`src/features/flags.ts`).
+
+The iMessage draft is older than cards and stays as it is, with its own
+commands (`draft.decide`, `draft.send`) and `Message.draft`, which released
+runtimes, the phone and Multiwork's apps read.
+
 ## Development
 
 Bots use colored squircle avatars with saved hats and glasses. The new-bot

@@ -1,0 +1,222 @@
+import { MockLanguageModelV4 } from "ai/test";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { BotDetail } from "@wrkrsh/multibots-runtime";
+import { Bots } from "./bots";
+import { localDisk } from "./disk";
+import type { Feature } from "./features";
+import { largestFile, Replica } from "./replica";
+
+// Servers for tests and measurements (README, "Adding a feature"): the
+// runtime's own bots and copies in folders of their own, but for the model,
+// which says what it is told to, and the keychain, which seals nothing here.
+// Nothing of the user's is read: no Messages, screen, Chrome or tailnet.
+
+const usage = {
+  inputTokens: {
+    cacheRead: undefined,
+    cacheWrite: undefined,
+    noCache: 1,
+    total: 1,
+  },
+  outputTokens: { reasoning: undefined, text: 1, total: 1 },
+};
+
+// What the model is asked, each time, and what it answers: the next of
+// `says`, a tool's call or words, then "Done.".
+export type Said = string | { tool: string; input: unknown };
+const stubModel = (says: Said[], asked: string[]) => () => ({
+  about: "a stub",
+  contextWindow: 200_000,
+  model: new MockLanguageModelV4({
+    doGenerate: async (options) => {
+      asked.push(JSON.stringify([options.prompt, options.tools]));
+      const next = says.shift() ?? "Done.";
+      return typeof next === "string"
+        ? {
+            content: [{ text: next, type: "text" as const }],
+            finishReason: { raw: undefined, unified: "stop" as const },
+            usage,
+            warnings: [],
+          }
+        : {
+            content: [
+              {
+                input: JSON.stringify(next.input),
+                toolCallId: crypto.randomUUID(),
+                toolName: next.tool,
+                type: "tool-call" as const,
+              },
+            ],
+            finishReason: { raw: undefined, unified: "tool-calls" as const },
+            usage,
+            warnings: [],
+          };
+    },
+  }),
+  providerOptions: {},
+  tools: {},
+});
+
+const disk = {
+  ...localDisk,
+  readSealed: async <T>(path: string) =>
+    JSON.parse((await readFile(path)).toString()) as T,
+  unseal: async <T>(saved: Buffer) => JSON.parse(saved.toString()) as T,
+  writeSealed: (path: string, value: unknown) =>
+    writeFile(path, JSON.stringify(value)),
+};
+
+const no = (what: string) => () => Promise.reject(new Error(what));
+
+export type Server = {
+  bots: Bots;
+  replica: Replica;
+  // What it told windows changed, in order, and who hears each as it does.
+  changes: unknown[];
+  heard: Set<() => void>;
+};
+
+// A server in a folder of its own, with the features given, or every one:
+// its model says `says` in turn, what it is asked each time added to `asked`,
+// and its copies go to the `others` it reaches now, by id.
+export const server = ({
+  asked = [],
+  dir,
+  features,
+  hostId = "one",
+  others = () => new Map(),
+  says = [],
+}: {
+  dir: string;
+  features?: Feature[];
+  hostId?: string;
+  says?: Said[];
+  asked?: string[];
+  others?: () => Map<string, Server>;
+}): Server => {
+  const changes: unknown[] = [];
+  const heard = new Set<() => void>();
+  const replica: Replica = new Replica({
+    dir,
+    disk,
+    fetch: (from, botId, path) => others().get(from)!.replica.copy(botId, path),
+    hostId,
+    largest: () => largestFile,
+    manifest: async (of) => others().get(of)!.replica.manifest(),
+    merge: (path, older, newer) => bots.merge(path, older, newer),
+    onApplied: (botId, path) => bots.applied(botId, path),
+    onBehind: () => {},
+    send: async (to, copy) => {
+      await others().get(to)!.replica.apply(copy);
+    },
+    servers: () => [...others().keys()],
+  });
+  const bots: Bots = new Bots({
+    analytics: { capture: () => {}, captureError: () => {} },
+    ask: (command) => bots.handle(command),
+    awaited: () => null,
+    browser: {
+      send: no("no Chrome"),
+      state: () => ({ connected: false, setUp: false }),
+    },
+    chatgpt: {
+      state: () => ({ email: null, pending: null, signedIn: false }),
+      voiceCall: no("no voice"),
+    },
+    computer: {
+      edits: () => false,
+      others: () => [],
+      reads: () => false,
+      regions: () => false,
+      repls: () => {
+        throw new Error("no screen");
+      },
+      screen: () => null,
+    },
+    dir,
+    disk,
+    features,
+    hostId,
+    hostName: hostId,
+    imessage: {
+      conversations: no("no Messages"),
+      reads: () => false,
+      recipient: no("no Messages"),
+      state: () => "none",
+      texts: no("no Messages"),
+    },
+    largest: largestFile,
+    models: () => [{ model: stubModel(says, asked), name: "Stub" }],
+    multiwork: {
+      answer: no("no Multiwork"),
+      answers: () => false,
+      forBot: async () => ({ about: "", tools: {} }),
+      showDrafts: no("no Multiwork"),
+    },
+    onChange: (botId, extra) => {
+      changes.push({ botId, ...extra });
+      for (const each of [...heard]) each();
+    },
+    onError: (_botId, error) => {
+      throw error;
+    },
+    onRunning: () => {},
+    own: { voice: () => [] },
+    plugins: { forBots: async () => ({ about: "", tools: {} }) },
+    reach: "",
+    renderBoard: no("no board"),
+    replica,
+    servers: () => [
+      { cloud: false, id: hostId, pins: true, ready: true, running: 0 },
+    ],
+    shell: { name: "sh", run: no("no shell") },
+    system: "test",
+    timeZone: () => "UTC",
+    timers: false,
+    webhooks: {
+      change: () => null,
+      delete: () => {},
+      listen: () => {},
+      make: () => {
+        throw new Error("no webhooks");
+      },
+      view: () => {
+        throw new Error("no webhooks");
+      },
+    },
+  });
+  return { bots, changes, heard, replica };
+};
+
+export const started = async (made: Server) => {
+  await made.replica.load();
+  await made.bots.load();
+  made.bots.start();
+  return made;
+};
+
+// A bot's conversation once it rests with `replies` of its own.
+export const rested = (at: Server, botId: string, replies: number) =>
+  new Promise<BotDetail>((done, fail) => {
+    const never = setTimeout(() => {
+      at.heard.delete(look);
+      fail(new Error("The bot never rested."));
+    }, 5000);
+    const look = async () => {
+      const detail = await at.bots.handle({ botId, type: "bot.get" });
+      const said = detail?.messages.filter(({ role }) => role === "bot");
+      if (!detail || detail.bot.working || said!.length < replies) return;
+      clearTimeout(never);
+      at.heard.delete(look);
+      done(detail);
+    };
+    at.heard.add(look);
+    void look();
+  });
+
+export const folder = () => mkdtemp(join(tmpdir(), "multibots-features-"));
+export const bot = (name: string) =>
+  ({ hue: 1, instructions: "", name, type: "bot.create" }) as const;

@@ -504,34 +504,35 @@
   color: var(--red);
 }
 
-/* A text the bot wrote for the user to send: who it is to, over what it
-   says, and the two answers until they give one. */
-.draft-card {
+/* A card in a bot's conversation, such as a text it wrote for the user to
+   send: what it is about, over what it says, and its answers until they
+   give one. */
+.card {
   min-width: 220px;
 }
 
-.draft-to {
+.card-head {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 4px;
 }
 
-.draft-text {
+.card-text {
   white-space: pre-wrap;
 }
 
-.draft-card.is-not-sent .draft-text {
+.card.is-muted .card-text {
   color: var(--text-muted);
 }
 
-.draft-error {
+.card-error {
   color: var(--red);
   font-size: 12.5px;
   margin-top: 6px;
 }
 
-.draft-actions {
+.card-actions {
   display: flex;
   gap: 6px;
   justify-content: flex-end;

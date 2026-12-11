@@ -1,0 +1,5 @@
+import type { WindowFeature } from "./feature";
+
+// The features the window has, by name in the order of the alphabet: one line
+// each, for a file of the feature's own (README, "Adding a feature").
+export const features: WindowFeature[] = [];

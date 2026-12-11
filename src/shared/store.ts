@@ -1,4 +1,4 @@
-import type { Change } from "@wrkrsh/multibots-runtime";
+import { sharedId, type Change } from "@wrkrsh/multibots-runtime";
 
 // What a window reads of the bots, cached for the window's life so moving
 // between views never shows a reload. Each entry loads once it is first
@@ -9,9 +9,35 @@ export const botsKey = "bots";
 export const botKey = (botId: string) => `bot:${botId}`;
 export const whiteboardKey = (botId: string) => `whiteboard:${botId}`;
 
-// A key's kind and bot.
+// What a feature answers a command of its own: about a bot, or with none
+// about them all, as it keeps in the folder they share.
+export const featureKey = (
+  feature: string,
+  name: string,
+  botId: string | null,
+  input?: unknown,
+) =>
+  `feature:${botId ?? sharedId}:${feature}:${name}:${JSON.stringify(input ?? null)}`;
+
+// A key's kind and bot, and for a feature's its name.
 export const keyParts = (key: string) =>
-  key.split(":") as ["bots" | "bot" | "whiteboard", string];
+  key.split(":", 3) as [
+    "bots" | "bot" | "whiteboard" | "feature",
+    string,
+    string,
+  ];
+
+// What a feature's key asks.
+export const featureAsk = (key: string) => {
+  const [, botId, feature, name] = key.split(":", 4) as string[];
+  const asked = `feature:${botId}:${feature}:${name}:`.length;
+  return {
+    feature: feature!,
+    input: JSON.parse(key.slice(asked)) as unknown,
+    name: name!,
+    ...(botId !== sharedId && { botId }),
+  };
+};
 
 type Entry = {
   value: unknown;
@@ -93,21 +119,29 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
     notify(entry);
   };
 
-  // A bot's whiteboard changing reloads only it; anything else of a bot's
-  // reloads it and the list of bots, and of which there are, everything,
-  // whose failures, as with no server online, no longer hold.
-  const changed = ({ botId, whiteboard }: Change) => {
+  // A bot's whiteboard changing reloads only it, and what a feature answers
+  // about it, or about them all, only that; anything else of a bot's reloads
+  // it and the list of bots, and of which there are, everything, whose
+  // failures, as with no server online, no longer hold.
+  const changed = ({ botId, feature, whiteboard }: Change) => {
     if (!botId)
       for (const entry of entries.values())
         if (entry.failure) {
           entry.failure = null;
           notify(entry);
         }
-    if (!whiteboard) void refresh(botsKey);
+    const featured = feature !== undefined || botId === sharedId;
+    if (!whiteboard && !featured) void refresh(botsKey);
     for (const key of entries.keys()) {
-      const [kind, bot] = keyParts(key);
+      const [kind, bot, named] = keyParts(key);
       if (kind === "bots") continue;
-      if (!botId || (bot === botId && (kind === "whiteboard") === !!whiteboard))
+      if (
+        !botId ||
+        (bot === botId &&
+          (kind === "feature"
+            ? featured && (feature === undefined || named === feature)
+            : !featured && (kind === "whiteboard") === !!whiteboard))
+      )
         void refresh(key);
     }
   };

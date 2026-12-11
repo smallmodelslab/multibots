@@ -2,13 +2,15 @@ import { DurableObject } from "cloudflare:workers";
 import { timingSafeEqual } from "node:crypto";
 
 import {
+  featuresName,
   protocol,
   type BotStatus,
   type Command,
   type RunsOn,
 } from "@wrkrsh/multibots-runtime";
-import { Bots, mergeConversations } from "../../src/runtime/bots";
+import { Bots } from "../../src/runtime/bots";
 import { checkKey, claudeModel } from "../../src/runtime/claude";
+import { features } from "../../src/runtime/features/index";
 import {
   largestFile,
   Replica,
@@ -140,6 +142,7 @@ export class Cloud extends DurableObject<Env> {
     const failed = (what: string, error: unknown) =>
       console.error(what, messageOf(error));
     const self = (): HostInfo => ({
+      can: [featuresName, ...features.map((feature) => feature.name)],
       cloud: true,
       id: place.id,
       largest,
@@ -170,8 +173,7 @@ export class Cloud extends DurableObject<Env> {
       hostId: place.id,
       largest: (hostId) => (hostId === place.id ? largest : largestFile),
       manifest: (hostId) => this.ask<Manifests>(hostId, "/manifest"),
-      merge: (path, older, newer) =>
-        path === "messages.json" ? mergeConversations(older, newer) : null,
+      merge: (path, older, newer) => bots.merge(path, older, newer),
       onApplied: (botId, path) => bots.applied(botId, path),
       onBehind: (_hostId, error) =>
         failed("Could not catch up with a computer.", error),

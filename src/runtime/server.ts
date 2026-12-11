@@ -19,8 +19,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
+  featuresName,
   knowsRunsOn,
   protocol,
+  sharedId,
   type Bot,
   type Change,
   type Command,
@@ -58,6 +60,7 @@ import { Chatgpt } from "./chatgpt";
 import { Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
+import { features } from "./features/index";
 import { localGrokBots } from "./grokBot";
 import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
@@ -178,9 +181,18 @@ const untracked = new Set<Command["type"]>([
   "whiteboard.save",
 ]);
 
-// A GUI connected over the socket, by the name it gave. One of a protocol
-// this runtime doesn't speak may only ask it to `update`.
-type Client = { socket: Socket; name: string; limited: boolean };
+// A GUI connected over the socket, by the name it gave, with what it says it
+// can do beyond its protocol, by name. One of a protocol this runtime doesn't
+// speak may only ask it to `update`.
+type Client = {
+  socket: Socket;
+  name: string;
+  limited: boolean;
+  can: Set<string>;
+};
+
+// What this runtime can do beyond its protocol, by name.
+const canDo = [featuresName, ...features.map(({ name }) => name)];
 
 // Listens at the socket; null when another holds it, as a runtime of the
 // data folder does on Windows, where the pipe is the lock.
@@ -486,6 +498,15 @@ export const serve = async (again: string[]) => {
     },
   };
   // Commands the runtime is answering, which it lets end before it stops.
+  // A change, to the windows: what only a feature answers went to those that
+  // know features, as another would read the bot and the list again for it.
+  const tellChange = (change: Change) => {
+    const feature = change.feature !== undefined || change.botId === sharedId;
+    for (const client of clients)
+      if (!client.limited && (!feature || client.can.has(featuresName)))
+        send(client.socket, { event: "change", value: change });
+  };
+
   const answering = new Set<Promise<unknown>>();
   let admitting = true;
   const answer = async (
@@ -499,6 +520,11 @@ export const serve = async (again: string[]) => {
           "This app speaks another protocol than Multibots' runtime: it may only ask it to update.",
         );
       if (!admitting) throw new Error("Multibots' runtime is stopping.");
+      if (method === "windowCan") {
+        client.can = new Set(Array.isArray(args[0]) ? args[0] : []);
+        send(client.socket, { id, result: null });
+        return;
+      }
       if (!early.has(method)) {
         // Waiting to start: what it is waiting for, and nothing else.
         if (waiting && method === "state") {
@@ -573,6 +599,7 @@ export const serve = async (again: string[]) => {
       if (!proven(proof(token, "gui", hello.ours, hello.challenge), given))
         return socket.destroy();
       client = {
+        can: new Set(),
         limited: !(hello.theirs >= minimum && hello.theirs <= protocol),
         name: hello.client,
         socket,
@@ -640,6 +667,7 @@ export const serve = async (again: string[]) => {
     const [voice] = own.voice(signedIn);
     const first = own.bots().find((entry) => entry !== "chatgpt" || signedIn);
     return {
+      can: canDo,
       id: hostId,
       model: first === "chatgpt" ? "ChatGPT" : (first?.model ?? null),
       name,
@@ -693,7 +721,11 @@ export const serve = async (again: string[]) => {
     largest: (server) =>
       peers.servers().find(({ id }) => id === server)?.largest ?? largestFile,
     merge: (path, older, newer) =>
-      path === "messages.json" ? mergeConversations(older, newer) : null,
+      bots
+        ? bots.merge(path, older, newer)
+        : path === "messages.json"
+          ? mergeConversations(older, newer)
+          : null,
     onApplied: async (botId, path) => {
       await bots?.applied(botId, path);
     },
@@ -764,7 +796,7 @@ export const serve = async (again: string[]) => {
     file: join(home, "pairing.json"),
     onChange: (change, from, status) => {
       if (status && change.botId) bots?.hear(from, change.botId, status);
-      emit("change", change);
+      tellChange(change);
     },
     onHosts: () => {
       void pushState();
@@ -861,10 +893,11 @@ export const serve = async (again: string[]) => {
       hostId,
       hostName: name,
       onChange: (botId, extra) => {
-        emit("change", {
+        tellChange({
           botId,
           ...(extra?.whiteboard && { whiteboard: true }),
-        } satisfies Change);
+          ...(extra?.feature && { feature: extra.feature }),
+        });
         peers.changed(botId, extra);
         multiwork.changed();
       },
@@ -882,6 +915,7 @@ export const serve = async (again: string[]) => {
       webhooks,
       multiwork,
       ask: (command) => route(command),
+      window: (name) => [...clients].some(({ can }) => can.has(name)),
     });
     bots = made;
     await made.load();
@@ -1086,7 +1120,7 @@ export const serve = async (again: string[]) => {
   };
 
   // What a GUI asks, the user's actions recorded by name and outcome.
-  const all: Omit<Runtime, keyof typeof earlyMethods> = {
+  const all: Omit<Runtime, keyof typeof earlyMethods | "windowCan"> = {
     state: () => state(),
     call: ((command: Command) =>
       untracked.has(command.type)

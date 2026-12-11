@@ -69,6 +69,7 @@ export const runtimeMethods = [
   "turnOffCloud",
   "turnOnCloud",
   "unlinkMultiwork",
+  "windowCan",
 ] as const satisfies (keyof RuntimeMethods)[];
 
 export type Bridge = Remote<RuntimeMethods> & {

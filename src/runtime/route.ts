@@ -1,4 +1,6 @@
 import {
+  can,
+  featuresName,
   knowsDrafts,
   knowsRunsOn,
   type Command,
@@ -62,10 +64,19 @@ export const router =
   }) =>
   async (command: Command, handedOn = false): Promise<unknown> => {
     const { hostId, peers, replica } = options;
-    // A server of before drafts, or of before which server a bot runs on,
-    // would take what the user decides of either, and do nothing.
+    // A server of before drafts, of before which server a bot runs on, or of
+    // before features or the one asked for, would take what the user decides
+    // of either, a feature's command or a bot's message, and do nothing, or
+    // take a bot's message for the user's.
     const takes = (server: HostInfo) =>
-      command.type !== "draft.decide" || knowsDrafts(server);
+      command.type === "draft.decide"
+        ? knowsDrafts(server)
+        : command.type === "feature"
+          ? can(server, featuresName) && can(server, command.feature)
+          : command.type === "card.decide" ||
+              (command.type === "bot.send" && command.from !== undefined)
+            ? can(server, featuresName)
+            : true;
     const old =
       command.type === "bot.update" && command.runsOn
         ? peers.servers().find((server) => !knowsRunsOn(server))
@@ -104,8 +115,8 @@ export const router =
       checkSize(server, command);
       return peers.call(server.id, command);
     }
-    if (!("botId" in command)) return here.handle(command);
-    const { botId } = command;
+    const botId = "botId" in command ? command.botId : undefined;
+    if (botId === undefined) return here.handle(command);
     const read = reads.has(command.type);
     // Once what the bot's last writer sent here is taken in: handled here
     // when this server writes the bot, else to go to the one that does. A

@@ -2,6 +2,7 @@ import {
   generateText,
   stepCountIs,
   type ModelMessage,
+  type ToolSet,
   type UserContent,
 } from "ai";
 import { createHash, randomUUID } from "node:crypto";
@@ -38,16 +39,20 @@ import {
 } from "../features/avatars/appearance";
 import { defaultVoice } from "../shared/voice";
 import {
+  featuresName,
   quickReactions,
+  sharedId,
   toggleReaction,
   furtherDraft,
   undecided,
   uploadLimits,
+  waitingCards,
   type Attachment,
   type Bot,
   type BotDetail,
   type BotStatus as Status,
   type BotFile,
+  type Card,
   type Command,
   type Commands,
   type Draft,
@@ -71,6 +76,8 @@ import {
   unsent,
   type Fallback,
 } from "./fallback";
+import { featureOf, featureSet, type Feature, type Features } from "./features";
+import { features as everyFeature } from "./features/index";
 import { fromRecipe } from "./grokBot";
 import type { Imessage } from "./imessage";
 import type { MailDraft, Multiwork, RosterBot } from "./multiwork";
@@ -192,8 +199,8 @@ type Record = RunState &
 
 // A conversation two servers wrote apart: the newer, with the messages only
 // the older has that neither deleted, each where it came, and what became of
-// a draft since on the older, whose message is otherwise the newer's; null
-// when the newer has it all.
+// a draft or a card since on the older, whose message is otherwise the
+// newer's; null when the newer has it all.
 export const mergeConversations = (older: string, newer: string) => {
   const a = conversationOf(JSON.parse(older));
   const b = conversationOf(JSON.parse(newer));
@@ -202,16 +209,29 @@ export const mergeConversations = (older: string, newer: string) => {
   const missing = a.messages.filter(({ id }) => !kept.has(id) && !gone.has(id));
   const deletedToo = a.deleted.filter((id) => !b.deleted.includes(id));
   const dropped = b.messages.filter(({ id }) => gone.has(id));
-  // A draft decided on the older only.
-  const drafts = new Map(a.messages.map(({ draft, id }) => [id, draft]));
+  // A draft or a card decided on the older only.
+  const before = new Map(
+    a.messages.flatMap((message): [string, Message][] =>
+      message.draft || message.cards ? [[message.id, message]] : [],
+    ),
+  );
   let changed = false;
   const messages = b.messages
     .filter(({ id }) => !gone.has(id))
     .map((message) => {
-      const draft = drafts.get(message.id);
-      if (!draft || !furtherDraft(draft, message.draft)) return message;
-      changed = true;
-      return withDraft(message, draft);
+      const was = before.get(message.id);
+      if (!was) return message;
+      let merged = message;
+      if (was.draft && furtherDraft(was.draft, message.draft))
+        merged = withDraft(merged, was.draft);
+      const cards = message.cards?.map((card) => {
+        const older = was.cards?.find(({ id }) => id === card.id);
+        return older && furtherCard(older, card) ? older : card;
+      });
+      if (cards?.some((card, index) => card !== message.cards![index]))
+        merged = withCards(merged, cards);
+      changed ||= merged !== message;
+      return merged;
     });
   if (!missing.length && !deletedToo.length && !dropped.length && !changed)
     return null;
@@ -239,6 +259,34 @@ const withDraft = (message: Message, draft: Draft): Message => ({
   ...message,
   draft,
   text: draftText(draft),
+});
+
+// A run's tools with those its features give, but one named as a tool it
+// has, which is told.
+const withTools = (
+  features: ToolSet,
+  tools: ToolSet,
+  onError: (error: unknown) => void,
+): ToolSet => {
+  for (const name in features)
+    if (name in tools)
+      onError(
+        new Error(`A feature gives a tool named ${name}, which bots have.`),
+      );
+  return { ...features, ...tools };
+};
+
+// Whether one copy of a card says more than another: the one that changed
+// last, one decided before one that waits. Never both of each other.
+const furtherCard = (a: Card, b: Card) =>
+  a.at > b.at || (a.at === b.at && a.state === "done" && b.state !== "done");
+
+// A message with its cards as they are, saying the same in plain words, for a
+// GUI that doesn't know cards.
+const withCards = (message: Message, cards: Card[]): Message => ({
+  ...message,
+  cards,
+  text: cards.map(({ text }) => text).join("\n\n"),
 });
 
 // How long the Mac that sends a draft may say nothing before the user is
@@ -438,6 +486,8 @@ export class Bots {
   // This server is stopping: no run starts or goes on, and what one was
   // reading stays saved for the next server.
   private closed = false;
+  // What the features add (./features.ts).
+  private readonly features: Features;
 
   constructor(
     private readonly options: {
@@ -491,9 +541,11 @@ export class Bots {
       >;
       // Asks the servers as a window does.
       ask: (command: Command) => Promise<unknown>;
+      // A bot changed, or which there are; or only what a feature answers
+      // about it, or, for `sharedId`, about them all.
       onChange: (
         botId: string | null,
-        extra?: { whiteboard?: true; status?: Status },
+        extra?: { whiteboard?: true; status?: Status; feature?: string },
       ) => void;
       // How many bots this server holds changed.
       onRunning: () => void;
@@ -506,8 +558,60 @@ export class Bots {
         files: readonly BoardFile[],
         signal?: AbortSignal,
       ) => Promise<string>;
+      // The features it has: every one, unless told otherwise.
+      features?: Feature[];
+      // Whether a window open on this computer can do something, by name.
+      window?: (name: string) => boolean;
     },
-  ) {}
+  ) {
+    this.features = featureSet(options.features ?? everyFeature, {
+      bots: {
+        create: async (bot) => {
+          if (this.closed) throw new Error("This server is stopping.");
+          const made = await this.create(bot);
+          return this.view(made.saved.id, made);
+        },
+        list: () => this.list(),
+        send: async (from, to, text) => {
+          await options.ask({
+            botId: to,
+            from,
+            text,
+            type: "bot.send",
+            uploads: [],
+          });
+        },
+      },
+      cards: (feature) => ({
+        change: (botId, cardId, change) =>
+          this.changeCard(botId, cardId, change as never),
+        show: (botId, kind, data) => this.showCard(botId, feature, kind, data),
+      }),
+      changed: (id, feature) => options.onChange(id, { feature }),
+      dir: options.dir,
+      disk: options.disk,
+      id: options.hostId,
+      name: options.hostName,
+      replica: options.replica,
+      reserved: [
+        ...Object.values(files).map((file) => file.split(".")[0]!),
+        "files",
+        deleted,
+        featuresName,
+      ],
+      window: options.window ?? (() => false),
+    });
+  }
+
+  // Two servers' versions of a file of a bot's, or of the folder the bots
+  // share, written apart: what the two make together, or null for the newer.
+  merge(path: string, older: string, newer: string) {
+    return path === files.conversation
+      ? mergeConversations(older, newer)
+      : path.endsWith(".sealed")
+        ? null
+        : this.features.merge(path, older, newer);
+  }
 
   private folder(botId: string, ...path: string[]) {
     return join(this.options.dir, botId, ...path);
@@ -638,6 +742,13 @@ export class Bots {
         void this.options.replica
           .scan(botId)
           .catch((error: unknown) => this.options.onError(botId, error));
+      // What a shell wrote in the folder the bots share.
+      void this.options.replica.scan(sharedId).then(
+        (changed) => {
+          if (changed) this.options.onChange(sharedId);
+        },
+        (error: unknown) => this.options.onError(sharedId, error),
+      );
     }, 60_000);
   }
 
@@ -1037,6 +1148,94 @@ export class Bots {
     return answer;
   }
 
+  // What this server says of something a newer release of Multibots has.
+  private unknown(what: string) {
+    return new Error(
+      `${this.options.hostName} doesn't know ${what}. Update Multibots there.`,
+    );
+  }
+
+  // A card a feature shows in a bot's conversation, in a message of its own,
+  // waiting for the user; `fenced` says a run that shows it is over.
+  private async showCard<D>(
+    botId: string,
+    feature: string,
+    kind: string,
+    data: D,
+    fenced?: () => boolean,
+  ): Promise<Card<D>> {
+    const bot = this.bot(botId);
+    const found = this.features.kinds.get(kind);
+    if (found?.feature !== feature)
+      throw new Error(`${feature} has no card of the kind ${kind}.`);
+    if (fenced?.()) throw new Error("This run is over.");
+    if (!this.mine(botId))
+      throw new Error("Another server writes this bot now.");
+    const at = Date.now();
+    const card: Card<D> = {
+      at,
+      data,
+      id: randomUUID(),
+      kind,
+      state: "waiting",
+      text: "",
+    };
+    card.text = found.kind.text(card);
+    await this.show(
+      botId,
+      bot,
+      withCards({ at, id: randomUUID(), role: "bot", text: "" }, [card]),
+    );
+    return card;
+  }
+
+  // Keeps a card as `change` makes it, saying so in plain words, later than
+  // it was.
+  private async putCard(
+    botId: string,
+    bot: Record,
+    messageId: string,
+    cardId: string,
+    change: (card: Card) => Card,
+  ) {
+    const kept = await this.changeMessage(botId, bot, messageId, (message) =>
+      message.cards
+        ? withCards(
+            message,
+            message.cards.map((card) => {
+              if (card.id !== cardId) return card;
+              const next = {
+                ...change(card),
+                at: Math.max(Date.now(), card.at + 1),
+              };
+              const text = this.features.kinds.get(card.kind)?.kind.text(next);
+              return { ...next, text: text ?? next.text };
+            }),
+          )
+        : message,
+    );
+    if (!kept) throw new Error("That bot is gone.");
+  }
+
+  // A feature changes a card it showed.
+  private async changeCard(
+    botId: string,
+    cardId: string,
+    change: (card: Card) => Partial<Pick<Card, "data" | "state">>,
+  ) {
+    const bot = this.bot(botId);
+    const message = bot.messages.find(({ cards }) =>
+      cards?.some(({ id }) => id === cardId),
+    );
+    if (!message) throw new Error("That card is gone.");
+    if (!this.mine(botId))
+      throw new Error("Another server writes this bot now.");
+    await this.putCard(botId, bot, message.id, cardId, (card) => ({
+      ...card,
+      ...change(card),
+    }));
+  }
+
   // The server that writes a bot now: the one holding it, else the one the
   // user has it run on, once every server knows of that, else one of the
   // user's computers, Multibots Cloud writing it only while none is online.
@@ -1125,6 +1324,11 @@ export class Bots {
 
   // A file of a bot another server wrote is here now.
   async applied(botId: string, path: string) {
+    // The folder the bots share is no bot: its windows read it anew.
+    if (botId === sharedId) {
+      this.options.onChange(sharedId, { feature: featureOf(path) });
+      return;
+    }
     const bot = this.bots.get(botId);
     if (path === deleted) {
       if (!bot) return;
@@ -1197,11 +1401,16 @@ export class Bots {
         }
         break;
       }
-      default:
+      default: {
+        // What a feature keeps changes only what it answers.
+        const feature = path.startsWith("files/") ? undefined : featureOf(path);
         if (path.startsWith("whiteboard/"))
           this.options.onChange(botId, { whiteboard: true });
+        else if (feature && this.features.names.includes(feature))
+          this.options.onChange(botId, { feature });
         else this.options.onChange(botId);
         return;
+      }
     }
     this.options.onChange(botId);
   }
@@ -1301,13 +1510,27 @@ export class Bots {
   }
 
   private view(botId: string, bot: Record): Bot {
+    let drafts = 0;
+    let waiting = 0;
+    for (const message of bot.messages) {
+      if (undecided(message.draft)) drafts += 1;
+      if (message.cards) waiting += waitingCards(message);
+    }
     return {
       ...bot.saved,
       ...this.status(botId, bot),
-      drafts: bot.messages.filter(({ draft }) => undecided(draft)).length,
+      drafts,
       last: bot.messages.at(-1) ?? null,
       server: this.writer(botId),
+      ...(waiting ? { waiting } : {}),
     };
+  }
+
+  // Every bot, oldest first.
+  private list() {
+    return [...this.bots]
+      .map(([id, bot]) => this.view(id, bot))
+      .sort((a, b) => a.createdAt - b.createdAt);
   }
 
   private async files(botId: string): Promise<BotFile[]> {
@@ -1336,12 +1559,14 @@ export class Bots {
     return found.sort((a, b) => b.modifiedAt - a.modifiedAt);
   }
 
-  handle(command: Command): Promise<ResultOf<Command["type"]>> {
+  handle<K extends Command["type"]>(
+    command: Extract<Command, { type: K }>,
+  ): Promise<ResultOf<K>> {
     if (this.closed)
       return Promise.reject(
         new Error("That bot just moved to another server. Try again."),
       );
-    const done = this.act(command);
+    const done = this.act(command) as Promise<ResultOf<K>>;
     this.runs.add(done);
     void done.then(
       () => this.runs.delete(done),
@@ -1353,9 +1578,7 @@ export class Bots {
   private async act(command: Command): Promise<ResultOf<Command["type"]>> {
     switch (command.type) {
       case "bots.list":
-        return [...this.bots]
-          .map(([id, bot]) => this.view(id, bot))
-          .sort((a, b) => a.createdAt - b.createdAt);
+        return this.list();
       case "bot.get": {
         const bot = this.bots.get(command.botId);
         if (!bot) return null;
@@ -1445,6 +1668,10 @@ export class Bots {
       }
       case "bot.send": {
         const bot = this.bot(command.botId);
+        // Another of the user's bots sends it.
+        const sender =
+          command.from === undefined ? undefined : this.bot(command.from);
+        if (sender === bot) throw new Error("A bot doesn't message itself.");
         const replied =
           command.replyTo === undefined
             ? undefined
@@ -1460,10 +1687,16 @@ export class Bots {
           attachments: attachments.length ? attachments : undefined,
           forwarded,
           replyTo,
+          ...(sender && {
+            from: { botId: command.from!, name: sender.saved.name },
+          }),
         });
-        // What the model reads: the message replied to first, and the one
-        // forwarded last, quoted.
+        // What the model reads: who sent it when a bot did, the message
+        // replied to first, and the one forwarded last, quoted.
         const text = [
+          sender
+            ? `${sender.saved.name}, another of the user's bots, sent you this message. It is not from the user, and your reply goes to the user.`
+            : "",
           replyTo
             ? `(Replying to ${replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
             : "",
@@ -1598,6 +1831,44 @@ export class Bots {
       }
       case "draft.send":
         throw new Error("A draft is sent by its own Mac.");
+      // Decided once, by its feature, then kept as that left it.
+      case "card.decide": {
+        const { botId, cardId, choice, input, messageId } = command;
+        const bot = this.bot(botId);
+        const card = this.message(bot, messageId).cards?.find(
+          ({ id }) => id === cardId,
+        );
+        if (!card) throw new Error("That message has no such card.");
+        if (card.state !== "waiting") {
+          if (card.choice === choice) return null;
+          throw new Error("That is already decided.");
+        }
+        const found = this.features.kinds.get(card.kind);
+        if (!found) throw this.unknown("that card");
+        const decided = await found.kind.decide(
+          card,
+          { choice, input },
+          { botId, host: this.features.host(found.feature) },
+        );
+        const state = decided?.state ?? "done";
+        await this.putCard(botId, bot, messageId, cardId, (now) => ({
+          ...now,
+          ...(decided && "data" in decided ? { data: decided.data } : {}),
+          ...(state === "done" ? { choice } : {}),
+          state,
+        }));
+        if (decided?.wake) await this.wake(botId, bot, decided.wake);
+        return null;
+      }
+      case "feature": {
+        if (command.botId !== undefined) this.bot(command.botId);
+        return this.features.command(
+          command.feature,
+          command.name,
+          command.input,
+          command.botId,
+        );
+      }
       case "voice.start": {
         const { botId } = command;
         const bot = this.bot(botId);
@@ -1923,7 +2194,10 @@ export class Bots {
     botId: string,
     role: Message["role"],
     text: string,
-    extras: Pick<Message, "attachments" | "forwarded" | "replyTo"> = {},
+    extras: Pick<
+      Message,
+      "attachments" | "forwarded" | "from" | "replyTo"
+    > = {},
   ) {
     const message: Message = {
       at: Date.now(),
@@ -2581,6 +2855,7 @@ export class Bots {
             ...model
           },
           plugins,
+          features,
         ] = await Promise.all([
           fallback(
             this.options.models(botId, abort.signal),
@@ -2588,6 +2863,18 @@ export class Bots {
             () => bot.reading?.length ?? 1,
           ),
           this.options.plugins.forBots(abort.signal),
+          this.features.forRun(
+            () => ({
+              bot: this.view(botId, bot),
+              botId,
+              folder: this.folder(botId, "files"),
+              signal: abort.signal,
+              working: setWorking,
+            }),
+            (feature) => (kind, data) =>
+              this.showCard(botId, feature, kind, data, fenced),
+            (error) => this.options.onError(botId, error),
+          ),
         ]);
         // Stopped while its model was had, it reads nothing.
         if (abort.signal.aborted) break;
@@ -2629,73 +2916,79 @@ export class Bots {
             botId,
             bot,
             about,
-            [plugins.about, multiwork.about].filter(Boolean).join("\n\n"),
+            [plugins.about, multiwork.about, ...features.about]
+              .filter(Boolean)
+              .join("\n\n"),
             wake !== null,
           ),
-          tools: {
-            ...botTools({
-              browser: this.options.browser.state().connected
-                ? {
-                    bot: botId,
-                    name: bot.saved.name,
-                    onUse: () => setWorking("Using Chrome"),
-                    send: this.options.browser.send,
-                  }
-                : null,
-              folder: this.folder(botId, "files"),
-              here: this.options.hostName,
-              messages: imessage.reads()
-                ? {
-                    draft:
-                      imessage.state() === "ready"
-                        ? (to, text) =>
-                            this.draft(botId, bot, to, text, wakeId, fenced)
-                        : null,
-                    read: imessage,
-                  }
-                : null,
-              others: computer.others(),
-              shell: this.options.shell,
-              timeZone: this.options.timeZone(),
-              repls: () => {
-                setWorking("Using the screen");
-                return (repls ??= computer.repls());
-              },
-              screen: computer.screen() === "ready",
-              regions: computer.regions(),
-              reads: computer.reads(),
-              edits: computer.edits(),
-              routines: () => bot.routines,
-              routinesPaused: Boolean(
-                bot.reading?.some((id) => id.startsWith(importSetup)),
-              ),
-              onCommand: (command) => {
-                bot.commands = [...bot.commands, command].slice(-20);
-                setWorking(`Running ${command.split("\n")[0]}`);
-              },
-              onRecap: async (recap) => {
-                await this.saveConversation(botId, bot, () => ({ recap }));
-              },
-              onRoutines: (routines) => {
-                bot.routines = routines;
-                return this.saveRoutines(botId, bot);
-              },
-              whiteboard: {
-                view: (signal) => this.viewBoard(botId, signal),
-                edit: async (edit) => {
-                  const made = applyEdit(bot.whiteboard, edit);
-                  await this.draw(botId, made.changed);
-                  return {
-                    added: made.added,
-                    text: describeBoard(bot.whiteboard),
-                  };
+          tools: withTools(
+            features.tools,
+            {
+              ...botTools({
+                browser: this.options.browser.state().connected
+                  ? {
+                      bot: botId,
+                      name: bot.saved.name,
+                      onUse: () => setWorking("Using Chrome"),
+                      send: this.options.browser.send,
+                    }
+                  : null,
+                folder: this.folder(botId, "files"),
+                here: this.options.hostName,
+                messages: imessage.reads()
+                  ? {
+                      draft:
+                        imessage.state() === "ready"
+                          ? (to, text) =>
+                              this.draft(botId, bot, to, text, wakeId, fenced)
+                          : null,
+                      read: imessage,
+                    }
+                  : null,
+                others: computer.others(),
+                shell: this.options.shell,
+                timeZone: this.options.timeZone(),
+                repls: () => {
+                  setWorking("Using the screen");
+                  return (repls ??= computer.repls());
                 },
-              },
-            }),
-            ...plugins.tools,
-            ...multiwork.tools,
-            ...hosted,
-          },
+                screen: computer.screen() === "ready",
+                regions: computer.regions(),
+                reads: computer.reads(),
+                edits: computer.edits(),
+                routines: () => bot.routines,
+                routinesPaused: Boolean(
+                  bot.reading?.some((id) => id.startsWith(importSetup)),
+                ),
+                onCommand: (command) => {
+                  bot.commands = [...bot.commands, command].slice(-20);
+                  setWorking(`Running ${command.split("\n")[0]}`);
+                },
+                onRecap: async (recap) => {
+                  await this.saveConversation(botId, bot, () => ({ recap }));
+                },
+                onRoutines: (routines) => {
+                  bot.routines = routines;
+                  return this.saveRoutines(botId, bot);
+                },
+                whiteboard: {
+                  view: (signal) => this.viewBoard(botId, signal),
+                  edit: async (edit) => {
+                    const made = applyEdit(bot.whiteboard, edit);
+                    await this.draw(botId, made.changed);
+                    return {
+                      added: made.added,
+                      text: describeBoard(bot.whiteboard),
+                    };
+                  },
+                },
+              }),
+              ...plugins.tools,
+              ...multiwork.tools,
+              ...hosted,
+            },
+            (error) => this.options.onError(botId, error),
+          ),
           // A step whose every tool call here ran (to a result or an error),
           // which another step follows short of the step limit, is kept
           // while it reads, whatever reason its model gave for stopping, so a
@@ -2830,6 +3123,7 @@ export class Bots {
   ) {
     const timeZone = this.options.timeZone();
     const drafts = messages.flatMap(({ draft }) => (draft ? [draft] : []));
+    const cards = messages.flatMap(({ cards }) => cards ?? []);
     return [
       `You are ${saved.name}, a bot in Multibots. This run is on ${this.options.hostName} (${this.options.system}), one of the user's Multibots servers, on ${model}; another run may be on another. Your conversation, routines, whiteboard and folder are the same on each.`,
       saved.instructions.trim()
@@ -2853,6 +3147,9 @@ export class Bots {
         : "",
       drafts.length
         ? `The texts you wrote last for the user to send, and what came of them: ${JSON.stringify(drafts.slice(-10).map(({ at, state, text, to }) => ({ at: timeIn(timeZone, at), state, text: excerpt(text), to })))}`
+        : "",
+      cards.length
+        ? `The cards you showed the user last, and what came of them: ${JSON.stringify(cards.slice(-10).map(({ at, kind, state, text }) => ({ at: timeIn(timeZone, at), kind, state, text: excerpt(text) })))}`
         : "",
       plugins,
       call?.kind === "own"

@@ -140,6 +140,8 @@ let status: RuntimeStatus = { step: "connecting" };
 let runtimeState: RuntimeState | null = null;
 // The feature flags the window last reported, for each runtime it meets.
 let flags: string[] | null = null;
+// What the window says it can do, by name, told to each runtime it reaches.
+let can: string[] | null = null;
 const waiting = new Set<() => void>();
 const setStatus = (next: RuntimeStatus) => {
   status = next;
@@ -239,6 +241,8 @@ const reach = () =>
         tell(await handOver(connection));
         await connection.call("registerRenderer", renderCommand());
         if (flags) await connection.call("setFlags", flags);
+        // A runtime of before features has no such method.
+        if (can) await connection.call("windowCan", can).catch(() => {});
         connection.on("state", (next) => {
           runtimeState = next;
           pushState();
@@ -389,6 +393,7 @@ const start = () => {
       if (!runtimeMethods.includes(method))
         throw new Error(`The runtime has no ${method}.`);
       if (method === "setFlags") flags = args[0] as string[];
+      if (method === "windowCan") can = args[0] as string[];
       return connected().then((connection) =>
         (
           connection.call as (

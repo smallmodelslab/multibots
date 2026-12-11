@@ -9,6 +9,7 @@ import { useAppState, useBots, useRuntime } from "@/features/data";
 import { followChannel } from "@/features/flags";
 import { Plugins } from "@/features/plugins/Plugins";
 import { Settings } from "@/features/settings/Settings";
+import { featurePane } from "@/features/slots";
 import {
   SidebarResizer,
   useSidebarLayout,
@@ -123,6 +124,8 @@ export const App = () => {
           <Settings state={state} />
         ) : pane === "plugins" ? (
           <Plugins plugins={state.plugins} />
+        ) : pane ? (
+          featurePane(pane, state)
         ) : bot ? (
           <Conversation
             bot={bot}

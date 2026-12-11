@@ -1,0 +1,223 @@
+import {
+  Component,
+  Suspense,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
+
+import {
+  cardHold,
+  featuresName,
+  type Bot,
+  type BotDetail,
+  type Card,
+  type Host,
+  type Message,
+} from "@wrkrsh/multibots-runtime";
+import { serializeError } from "@wrkrsh/client-log";
+import type { AppState } from "../shared/bridge";
+import { botKey, bridge, call, messageOf, refresh, useAppState } from "./data";
+import type {
+  CardProps,
+  DetailsTab,
+  FeaturePane,
+  SidebarProps,
+} from "./feature";
+import { features } from "./features";
+import { Markdown } from "./messages/Markdown";
+import { Hint } from "./shell/Hint";
+import { toastError } from "./shell/Toasts";
+
+// The features' places in the window (./feature.ts): each drawn where it
+// belongs, and one that fails left out, with the rest of the window as it
+// was.
+
+const looks = new Map<
+  string,
+  { feature: string; Look: ComponentType<CardProps> }
+>();
+for (const feature of features)
+  for (const [kind, Look] of Object.entries(feature.cards ?? {}))
+    looks.set(kind, {
+      feature: feature.name,
+      Look: Look as unknown as ComponentType<CardProps>,
+    });
+const sections = features.flatMap(({ details = [], name }) =>
+  details.map((section, index) => ({ ...section, key: `${name}:${index}` })),
+);
+const withSettings = features.filter(({ settings }) => settings);
+const withSidebar = features.filter(({ sidebar }) => sidebar);
+const withPane = features.filter(({ pane }) => pane);
+
+// The runtime hears what this window can do, as it tells windows what it can:
+// one of before features has nowhere to hear it.
+void bridge
+  .windowCan([featuresName, ...features.map(({ name }) => name)])
+  .catch(() => {});
+
+// A feature's part of the window: nothing until it is loaded, and nothing
+// once it failed, which goes to the log.
+class Part extends Component<
+  { children: ReactNode; fallback?: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  override componentDidCatch(error: unknown) {
+    bridge.reportError(serializeError(error));
+  }
+  override render() {
+    const { children, fallback = null } = this.props;
+    return this.state.failed ? (
+      fallback
+    ) : (
+      <Suspense fallback={fallback}>{children}</Suspense>
+    );
+  }
+}
+
+// A card as plain words: one of a kind this window has no look for.
+const CardText = ({ card }: { card: Card }) => (
+  <div className="agent-bubble">
+    <Markdown text={card.text} />
+  </div>
+);
+
+const FeatureCard = ({
+  bot,
+  card,
+  feature,
+  Look,
+  message,
+}: {
+  bot: Bot;
+  card: Card;
+  feature: string;
+  Look: ComponentType<CardProps>;
+  message: Message;
+}) => {
+  const hosts = useAppState()?.hosts ?? [];
+  const [deciding, setDeciding] = useState(false);
+  // The card says what the user chose only once its server has it.
+  const decide = async (choice: string, input?: unknown) => {
+    setDeciding(true);
+    try {
+      await call({
+        botId: bot.id,
+        cardId: card.id,
+        choice,
+        input,
+        messageId: message.id,
+        type: "card.decide",
+      });
+    } catch (error) {
+      toastError(messageOf(error));
+    }
+    await refresh(botKey(bot.id));
+    setDeciding(false);
+  };
+  return (
+    <Part fallback={<CardText card={card} />}>
+      <Look
+        bot={bot}
+        card={card}
+        decide={(choice, input) => void decide(choice, input)}
+        deciding={deciding}
+        hold={cardHold(feature, bot, hosts)}
+        message={message}
+      />
+    </Part>
+  );
+};
+
+// A message's cards, each as its kind draws it.
+export const MessageCards = ({
+  bot,
+  cards,
+  message,
+}: {
+  bot: Bot;
+  cards: Card[];
+  message: Message;
+}) =>
+  cards.map((card) => {
+    const look = looks.get(card.kind);
+    return look ? (
+      <FeatureCard
+        bot={bot}
+        card={card}
+        feature={look.feature}
+        key={card.id}
+        Look={look.Look}
+        message={message}
+      />
+    ) : (
+      <CardText card={card} key={card.id} />
+    );
+  });
+
+// The features' sections under a tab of a bot's details.
+export const DetailsSections = ({
+  tab,
+  ...bot
+}: {
+  bot: Bot;
+  detail: BotDetail;
+  host: Host;
+  tab: DetailsTab;
+}) =>
+  sections.map(({ Section, key, tab: under }) =>
+    under === tab ? (
+      <Part key={key}>
+        <Section {...bot} />
+      </Part>
+    ) : null,
+  );
+
+export const SettingsSections = ({ state }: { state: AppState }) =>
+  withSettings.map(({ name, settings: Section }) => (
+    <Part key={name}>{Section ? <Section state={state} /> : null}</Part>
+  ));
+
+export const SidebarSections = (props: SidebarProps) =>
+  withSidebar.map(({ name, sidebar: Section }) => (
+    <Part key={name}>{Section ? <Section {...props} /> : null}</Part>
+  ));
+
+const paneOf = (name: string): FeaturePane => `feature:${name}`;
+
+// The buttons that open the features' pages, at the foot of the sidebar.
+export const PaneButtons = ({
+  onPane,
+  pane,
+}: {
+  onPane: (pane: FeaturePane) => void;
+  pane: string | null;
+}) =>
+  withPane.map(({ name, pane: page }) =>
+    page ? (
+      <Hint key={name} label={page.label}>
+        <button
+          aria-current={pane === paneOf(name) ? "page" : undefined}
+          aria-label={page.label}
+          className="icon-button sidebar-round"
+          onClick={() => onPane(paneOf(name))}
+          type="button"
+        >
+          <page.Icon aria-hidden size={16} strokeWidth={1.5} />
+        </button>
+      </Hint>
+    ) : null,
+  );
+
+// A feature's page, in place of a conversation; null for a page of no
+// feature's.
+export const featurePane = (pane: string | null, state: AppState) => {
+  const Pane = withPane.find(({ name }) => pane === paneOf(name))?.pane?.Pane;
+  return Pane ? (
+    <Part key={pane}>
+      <Pane state={state} />
+    </Part>
+  ) : null;
+};
