@@ -222,6 +222,14 @@ export class Replica {
       .catch(absent);
   }
 
+  // What a sealed file here holds, or null when this server can't open it.
+  private opened(botId: string, path: string) {
+    return this.disk.readSealed<unknown>(this.file(botId, path)).then(
+      (value) => JSON.stringify(value),
+      () => null,
+    );
+  }
+
   private file(botId: string, path = "") {
     return join(this.options.dir, botId, ...path.split("/"));
   }
@@ -774,7 +782,9 @@ export class Replica {
       !this.has(botId, path) ||
       !(await this.disk.lstat(this.file(botId, path)).catch(absent))?.isFile()
         ? null
-        : ((await this.readOwn(this.file(botId, path)))?.toString() ?? null);
+        : sealed(path)
+          ? await this.opened(botId, path)
+          : ((await this.readOwn(this.file(botId, path)))?.toString() ?? null);
     const merged =
       older === null
         ? null

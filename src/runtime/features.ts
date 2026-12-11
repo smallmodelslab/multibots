@@ -423,13 +423,13 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
     host: FeatureHost,
     now: number,
   ) => number | null | Promise<number | null>;
-  // What its `<name>.json`, or JSON under `<name>/`, in a bot's folder or the
-  // one they share, holds once a newer version of it comes from another server
-  // over the one here:
-  // the newer, with what it lacks of the older, or nothing when the newer has
-  // it all. It is asked every time one comes, not only after servers wrote
-  // apart, so it builds on the newer and brings nothing back the newer took
-  // out: what is removed is marked so, not left out.
+  // What its `<name>.json`, JSON under `<name>/`, or a sealed file of its own
+  // (`file`), in a bot's folder or the one they share, holds once a newer
+  // version of it comes from another server over the one here: the newer, with
+  // what it lacks of the older, or nothing when the newer has it all. It is
+  // asked every time one comes, not only after servers wrote apart, so it
+  // builds on the newer and brings nothing back the newer took out: what is
+  // removed is marked so, not left out.
   merge?: (file: string, older: unknown, newer: unknown) => unknown;
 };
 

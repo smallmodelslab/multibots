@@ -627,11 +627,11 @@ export const notesWindow: WindowFeature = {
   `host.bot(botId)` keeps them in the bot's folder, which the server writing
   the bot writes, and `host.shared` in the folder all the bots share, which
   any server writes. Every server keeps both, as it keeps a bot's folder. The
-  newest write of a file wins. For its JSON, `merge` can keep what the newer
-  lacks of the version it replaces: it is asked every time a newer one
-  comes from another server, not only after two wrote apart, so it builds on
-  the newer and answers nothing when the newer has it all, and what was
-  removed is marked removed, not left out, or it comes back. Files that are
+  newest write of a file wins. For its JSON and its sealed files, `merge` can
+  keep what the newer lacks of the version it replaces: it is asked every time
+  a newer one comes from another server, not only after two wrote apart, so it
+  builds on the newer and answers nothing when the newer has it all, and what
+  was removed is marked removed, not left out, or it comes back. Files that are
   no JSON, such as a skill's, go in `host.shared.folder`, sent on by
   `host.shared.scan()` and once a minute. Features run in Multibots Cloud
   too: reach files through `host.disk`, never `node:fs`.

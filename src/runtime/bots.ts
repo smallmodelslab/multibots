@@ -773,9 +773,7 @@ export class Bots {
   merge(path: string, older: string, newer: string) {
     return path === files.conversation
       ? mergeConversations(older, newer)
-      : path.endsWith(".sealed")
-        ? null
-        : this.features.merge(path, older, newer);
+      : this.features.merge(path, older, newer);
   }
 
   private folder(botId: string, ...path: string[]) {
