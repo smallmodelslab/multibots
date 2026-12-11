@@ -515,7 +515,18 @@ input.details-name:focus {
   margin-left: auto;
 }
 
-.voice-hang-up {
+/* The composer's tools each sit on a soft disc, as attaching does. */
+.composer-tools .icon-button {
+  background: var(--bubble);
+  height: 30px;
+  width: 30px;
+}
+
+.composer-tools .icon-button:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--hover);
+}
+
+.composer-tools .voice-hang-up {
   color: var(--red);
 }
 

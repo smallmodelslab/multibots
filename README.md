@@ -63,7 +63,7 @@ detail:
    into the others.
 3. On macOS, allow what Multibots asks for: Local Network, to reach Multibots
    on your other computers (until it is allowed, they cannot connect);
-   the microphone, when you start a voice chat; and, for bots to see and use
+   the microphone, when you start a voice chat or dictate; and, for bots to see and use
    the screen, Screen Recording and Accessibility for Multidesktop Bridge,
    which Settings installs and the Computer tab asks for. For bots to read
    and write your iMessages, Allow under Messages in Settings opens Full Disk
@@ -512,7 +512,18 @@ detail:
   transcription model that answers writes down for the bot, and plays the
   first speech model's reading of what the bot says (`voice.listen`), not
   hearing meanwhile. The bot then writes its replies to be read aloud. The
-  call ends when no speech model answers.
+  call ends when no speech model answers. One in which something was said
+  leaves a card in the conversation with its length, which opens on what was
+  said.
+- **Dictation and voice memos** (`src/runtime/features/voice.ts`,
+  `src/features/voice`): the microphone in the composer, or Cmd/Ctrl+D while
+  it is focused, pressed or held, writes what the user says where their caret
+  is, a pause at a time. The bot's server writes it down, on ChatGPT's
+  transcription or the user's own transcription models, in the voice's order.
+  A bot sends a voice memo with `send_voice_memo`, read out by the user's
+  speech models in its voice, as ChatGPT reads nothing out outside a call.
+  Settings picks the microphone for both dictation and voice chats, on each
+  computer its own.
 - **Notifications** (`src/main/features/notifications.ts`) are the app's:
   each open one hears of every bot, whichever server runs it, and tells the
   user once, when a bot has answered or waits for them, if they are at that

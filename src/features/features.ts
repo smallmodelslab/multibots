@@ -13,6 +13,7 @@ import { takeoverWindow } from "./takeover/window";
 import { teamWindow } from "./team/window";
 import { templatesWindow } from "./templates/window";
 import { triggersWindow } from "./triggers/window";
+import { voiceWindow } from "./voice/window";
 
 // The features the window has, by name in the order of the alphabet: one line
 // each, for a file of the feature's own (README, "Adding a feature").
@@ -31,4 +32,5 @@ export const features: WindowFeature[] = [
   teamWindow,
   templatesWindow,
   triggersWindow,
+  voiceWindow,
 ];

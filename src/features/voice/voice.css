@@ -1,0 +1,216 @@
+/* Dictating: the microphone's button becomes its levels, red as anything that
+   records is. */
+.composer-tools .icon-button.dictate.is-listening:enabled {
+  background: color-mix(in oklab, var(--red) 14%, var(--background-0));
+  color: var(--red);
+}
+
+.dictate-levels {
+  align-items: center;
+  display: flex;
+  gap: 2px;
+  height: 16px;
+}
+
+.dictate-levels > span {
+  background: currentColor;
+  border-radius: 1px;
+  height: calc(3px + var(--level, 0) * var(--reach) * 13px);
+  transition: height 90ms linear;
+  width: 2px;
+}
+
+.dictate-levels > :nth-child(1) {
+  --reach: 0.55;
+}
+
+.dictate-levels > :nth-child(2) {
+  --reach: 1;
+}
+
+.dictate-levels > :nth-child(3) {
+  --reach: 0.75;
+}
+
+.dictate-levels > :nth-child(4) {
+  --reach: 0.45;
+}
+
+/* Waiting, a button shows only its spinner, until that has come to rest. */
+.dictate:not(.is-listening) > [data-slot="spinner"] ~ *,
+.dictate.is-listening > [data-slot="spinner"],
+.voice-play > [data-slot="spinner"] ~ *,
+.voice-open > [data-slot="spinner"] ~ svg {
+  display: none;
+}
+
+/* A voice memo or a voice chat in a conversation: one line, opening on its
+   transcript in a box of its own, both as wide. */
+.voice-card {
+  border: 1px solid var(--border-strong);
+  container-type: inline-size;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  width: 400px;
+}
+
+.voice-row {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px;
+}
+
+.voice-memo,
+.voice-chat {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.voice-chat {
+  gap: 8px;
+  padding-left: 4px;
+  white-space: nowrap;
+}
+
+.voice-play {
+  align-items: center;
+  background: var(--text);
+  border: 0;
+  border-radius: 50%;
+  color: var(--background-0);
+  display: flex;
+  flex-shrink: 0;
+  height: 32px;
+  justify-content: center;
+  width: 32px;
+}
+
+.voice-play[aria-disabled] {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.voice-levels {
+  fill: none;
+  min-width: 0;
+  stroke: var(--text-muted);
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.voice-levels > .voice-played {
+  clip-path: inset(0 calc(100% - var(--played, 0) * 100%) 0 0) view-box;
+  stroke: var(--text);
+}
+
+.voice-length {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-open {
+  align-items: center;
+  background: var(--background-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  display: flex;
+  flex-shrink: 0;
+  font-size: 12.5px;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px 0 10px;
+}
+
+.voice-open[aria-disabled] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.voice-open > svg {
+  color: var(--text-secondary);
+  transition: rotate 180ms var(--ease);
+}
+
+.voice-open[aria-expanded="true"] > svg {
+  rotate: 180deg;
+}
+
+/* Too narrow for it beside the levels, the button is its chevron alone. */
+@container (width < 340px) {
+  .voice-open {
+    padding: 0 6px;
+  }
+
+  .voice-open-name {
+    display: none;
+  }
+}
+
+/* The narrowest keep what they are and their length. */
+@container (width < 240px) {
+  .voice-row {
+    gap: 8px;
+  }
+
+  .voice-levels,
+  .voice-chat > svg {
+    display: none;
+  }
+}
+
+.voice-transcript {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms var(--ease),
+    opacity 160ms ease;
+}
+
+.voice-transcript:not([inert]) {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.voice-transcript > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.voice-words-box {
+  background: var(--background-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  margin: 0 8px 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.voice-words {
+  margin: 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+}
+
+.voice-words + .voice-words {
+  border-top: 1px solid var(--border);
+}
+
+.voice-speaker {
+  color: var(--text-secondary);
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-open > svg,
+  .voice-transcript {
+    transition: none;
+  }
+}

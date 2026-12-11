@@ -21,14 +21,14 @@ export default {
     target: ["zip", "dmg"],
     category: "public.app-category.productivity",
     notarize: true,
-    // Voice chat uses the microphone.
+    // Voice chats and dictation use the microphone.
     entitlements: "build/entitlements.mac.plist",
     entitlementsInherit: "build/entitlements.mac.plist",
     extendInfo: {
       NSLocalNetworkUsageDescription:
         "Multibots talks to Multibots on your other computers over your tailnet.",
       NSMicrophoneUsageDescription:
-        "Multibots listens while you talk with a bot in a voice chat.",
+        "Multibots listens while you talk with a bot in a voice chat or dictate to one.",
     },
   },
   win: {
