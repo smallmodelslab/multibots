@@ -310,6 +310,7 @@ detail:
   them, and hand the user a link to connect an app that is not connected
   yet. Every computer given the same key shares its connections, since its
   Composio project has the one user `openbots`.
+  <<<<<<< HEAD
 - **Skills** (`src/runtime/features/skills.ts`) say how to do a task: when to
   use one, what it needs, its steps, how to check the result, what to return
   and what the user approves. A bot saves one with `save_skill` when the user
@@ -319,6 +320,23 @@ detail:
   it uses it. The user reads, deletes and turns skills on or off for a bot
   under Skills in its details. One brought over with a Grok Bot is off for the
   other bots until then.
+  \=======
+- **Drafts** (`src/runtime/features/drafts.ts`): an email or a chat message a
+  bot sends through an app waits as a card in its conversation, marked Needs
+  approval, with whom it goes to, what it says and its files, all of which the
+  user may change, and Send and Discard. Disable drafts, on a card, has that
+  bot send at once what the user asks it to; what it writes unasked, as in a
+  routine, waits all the same. A file that changed since the user last saw the
+  draft stops the send and brings the card back with it marked. One goes out
+  through the apps of the server it was written on; when that is offline,
+  through those of the server writing the bot. None goes out twice: one whose
+  app never answered says so, for the user to look there first. Composio's
+  tools that send are known by name, the rest by what they are called
+  (`src/runtime/features/appMessages.ts`). This covers what bots send with
+  the apps' tools, not what they could do in their shell or a browser.
+
+> > > > > > > 126ba05 (Drafts: how they work, in the README)
+
 - **Grok Bot's bots** come over in the new-bot wizard (`src/runtime/grokBot.ts`):
   one of those Grok Bot's app keeps on this computer, with its name,
   instructions and colour, or one from a Grok Bot template recipe, a JSON
