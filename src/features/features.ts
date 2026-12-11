@@ -6,6 +6,7 @@ import { handoffsWindow } from "./handoffs/window";
 import { memoryWindow } from "./memory/window";
 import { newbotsWindow } from "./newbots/window";
 import { notificationsWindow } from "./notifications/window";
+import { pagesWindow } from "./pages/window";
 import { primaryWindow } from "./primary/window";
 import { skillsWindow } from "./skills/window";
 import { triggersWindow } from "./triggers/window";
@@ -20,6 +21,7 @@ export const features: WindowFeature[] = [
   memoryWindow,
   newbotsWindow,
   notificationsWindow,
+  pagesWindow,
   primaryWindow,
   skillsWindow,
   triggersWindow,

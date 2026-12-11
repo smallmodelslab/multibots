@@ -252,6 +252,22 @@ detail:
   `src/renderer/whiteboard.html`), with or without a window open; with no app
   installed the bot gets the elements alone and is told why. It draws with
   `edit_whiteboard`.
+- **Pages** (`src/runtime/features/pages.ts`) are what a bot turns work into:
+  a report, a dashboard or a tracker, in its own HTML, which stays in its
+  library, shows in the conversation as a card and opens beside it. A page's
+  numbers are kept apart from its layout, so `edit_page` refreshes them, as a
+  routine does, without touching the rest, and the page takes them where it
+  is open without losing the filter or tab it is on. The user comments on one
+  part of a page, and the comments go to the bot with their next message,
+  each with that part's HTML. A button on a page runs one of the bot's
+  routines once the user confirms. A page is the user's alone until they share
+  it by a link anyone opens, which the relay serves
+  ([`relay/src/pages.ts`](relay/src/pages.ts)) and every change reaches; it
+  keeps its address for as long as it is shared. The relay knows a page by a
+  secret made here, its id being the secret's hash, so only the bot's servers
+  change it or take it down, and one taken down stays down. Where a change
+  can't reach the relay, the link shows the page before it, and the Share menu
+  has it sent again; a deleted bot's links are taken down once it is reached.
 - **The screen** of a bot's server on a Mac or Linux is its own to see and
   use, as Grok Bot's bots have theirs (`src/runtime/computer.ts`), through the
   server's own
@@ -506,6 +522,17 @@ press Send itself through the screen or the runtime's local socket. To stop
 bots reading and sending, turn Multibots Messages off in System Settings,
 Privacy & Security, under Full Disk Access and Automation.
 
+A page is a bot's own HTML, and what the bot read may have steered what it
+wrote. It runs in a frame of its own, in the window and at its link: it has
+no network, no storage and no way to the app or the site around it
+(`src/shared/frame.ts`). The app asks before it opens a link of a page's,
+showing where it leads, or runs a routine for it. One way out is left that no
+browser closes: a page's script can make a WebRTC connection, which tells a
+server it names that the page was opened, and may tell it what the page holds.
+Once you share a page, anyone who has its link can read
+it, and the relay's Worker keeps a copy it can read, until you stop sharing it
+or delete it.
+
 Your bots answer only your computers and phone that hold your pairing code;
 other users of a computer, and other devices on your tailnet, cannot reach
 them, and the data folder is yours alone to read. Anything that runs as you
@@ -519,12 +546,12 @@ nothing the features share: not the protocol, `src/runtime/bots.ts` or
 `tools.ts`, the conversation, Details, Settings or the sidebar. One nobody
 uses costs a bot's run, the lists and the app's start nothing.
 
-| File                             | Holds                                                                                                                                              | Listed in                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `src/runtime/features/<name>.ts` | The bot's tools, what its instructions say, the commands windows ask, its kinds of card, and what it keeps (`Feature`, `src/runtime/features.ts`)  | `src/runtime/features/index.ts` |
-| `src/features/<name>/window.tsx` | How its cards look, and its sections in a bot's details, in Settings and in the sidebar, and its page (`WindowFeature`, `src/features/feature.ts`) | `src/features/features.ts`      |
-| `src/main/features/<name>.ts`    | What only the app can do, beside its window and with it closed, such as notifications (`AppFeature`, `src/main/feature.ts`)                        | `src/main/features/index.ts`    |
-| `src/shared/features/<name>.ts`  | The types both sides share: its commands and what its cards hold. The phone reads them from here too                                               |                                 |
+| File                             | Holds                                                                                                                                                                           | Listed in                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `src/runtime/features/<name>.ts` | The bot's tools, what its instructions say, the commands windows ask, its kinds of card, and what it keeps (`Feature`, `src/runtime/features.ts`)                               | `src/runtime/features/index.ts` |
+| `src/features/<name>/window.tsx` | How its cards look, its sections in a bot's details, in Settings and in the sidebar, its page, and its panel beside a conversation (`WindowFeature`, `src/features/feature.ts`) | `src/features/features.ts`      |
+| `src/main/features/<name>.ts`    | What only the app can do, beside its window and with it closed, such as notifications (`AppFeature`, `src/main/feature.ts`)                                                     | `src/main/features/index.ts`    |
+| `src/shared/features/<name>.ts`  | The types both sides share: its commands and what its cards hold. The phone reads them from here too                                                                            |                                 |
 
 ```ts
 // src/shared/features/notes.ts
@@ -608,7 +635,9 @@ export const notesWindow: WindowFeature = {
   long wakes the bot with `host.wake(botId, text)` and is done in its run.
   A feature asks one of a server of its choice with
   `host.askServer(hostId, command, input)`, for what that computer alone has:
-  `host.servers()` are those online that have the feature.
+  `host.servers()` are those online that have the feature. Those named in
+  `anytime` take no turn, as they only read or wait on the internet, so
+  nothing else the user asks of the bot waits for them.
   `host.changed(botId?)` has the windows that asked ask again; a file written
   says so itself. Analytics counts each one by name; list in `quiet` those no
   press of the user's asks, such as what only reads.
@@ -623,7 +652,8 @@ export const notesWindow: WindowFeature = {
   outcome could not be kept, so what it does goes by the card's id, as the
   note above is kept under it. `text` says the card in plain words, in its
   state: a window, phone or app that doesn't know the kind shows that, and
-  for one that waits, that it takes an update to answer.
+  for one that waits, that it takes an update to answer. A kind with no
+  `decide` only shows something, such as a page, and waits for nothing.
 - **A tool the bot already has**, its own or an app's, is stood in for by
   `wrap(tools, run)`, given every tool of the run and answering with those it
   has in their place: to ask the user first, or keep what was done.
@@ -679,7 +709,8 @@ export const notesWindow: WindowFeature = {
   settles once every server online has that, or fails, to be fired again. The
   runs kept of a routine and the hour's limits are the bots' own
   (`src/runtime/routines.ts`), as for a time. `host.routines` reads and
-  changes a bot's routines, and `setRoutine`
+  changes a bot's routines, `run` starts one now, telling the bot how the
+  user asked for it, as with a button on a page, and `setRoutine`
   (`src/runtime/features/triggers.ts`) sets one as `set_routine` does, as for
   one the user adds from a card.
 - **Outside a run**, in the background, `host.writes(botId)` says whether this
@@ -717,6 +748,15 @@ export const notesWindow: WindowFeature = {
   Grok Bot recipe in the new bot's folder before the bot is there, and
   `onDelete` removes what it keeps of a deleted bot outside its folder, which
   goes by itself.
+- **The internet**: `host.relay(path, init)` asks the relay, for what has to
+  be reached from anywhere.
+- **What a bot made** is never put in the window itself. A feature shows it
+  in a frame, `<iframe sandbox={frameSandbox} src={…}>` at
+  `window.multibots.frames` + `<feature>/<bot>/<path>`, whose HTML the
+  feature's `frame` command answers for that path, and which has no network
+  and no way to the window (`src/shared/frame.ts`). What it sends with
+  `postMessage` is a stranger's word: check each, and act only on what the
+  user pressed. `window.multibots.savePdf(url, title)` saves a frame as a PDF.
 - **In the window**, a card's look is a component given the card, why it is
   held and `decide`; build it from `CardFrame` and `CardAction`
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint
@@ -758,6 +798,13 @@ export const notesWindow: WindowFeature = {
   (`src/main/links.ts`), brings its window to the front and hands it over
   once the bots are known. Anyone can write a link, so one only shows or
   fills in something for the user to agree to.
+- **Beside a conversation**, `beside` is a panel in place of the bot's details,
+  opened with `showBeside(botId, { feature, input })` (`src/features/beside.ts`).
+  A section in a bot's details comes over its tab's own when it is `first`.
+  `changeComments` (`src/features/bots/comments.ts`) adds what the user says of
+  a part of something to their next message, which carries it to the bot
+  (`Message.comments`). `confirm` asks before something can't be undone, or,
+  `harmless`, before it does more than its button shows.
 - **Testing and measuring**: `src/runtime/rig.ts` makes servers in folders of
   their own whose model says what a test has it say, as
   `src/runtime/features.test.ts` does for a feature like the one above, with
@@ -804,12 +851,12 @@ another port, so more clients, servers or not, run beside the first on one
 computer. Each finds the first on this computer's tailnet address, and the
 rest through it.
 
-`MULTIBOTS_RELAY` points a client's webhooks and Multibots Cloud at another
-relay, such as `wrangler dev`'s at `http://127.0.0.1:8787` (`bun run dev` in
-`relay/`). For a cloud there, give `relay/.dev.vars` the Worker's secrets:
-`CLOUD_INVITES`, the invites it takes; `CLOUD_KEY`, 32 random bytes in hex that
-seal what it keeps; and `E2B_API_KEY` for shells. The address a cloud is
-reached at is the one it is asked at, so run `wrangler dev` with
+`MULTIBOTS_RELAY` points a client's webhooks, shared pages and Multibots Cloud
+at another relay, such as `wrangler dev`'s at `http://127.0.0.1:8787` (`bun
+run dev` in `relay/`). For a cloud there, give `relay/.dev.vars` the Worker's
+secrets: `CLOUD_INVITES`, the invites it takes; `CLOUD_KEY`, 32 random bytes
+in hex that seal what it keeps; and `E2B_API_KEY` for shells. The address a
+cloud is reached at is the one it is asked at, so run `wrangler dev` with
 `--local-upstream` set to its own.
 
 `MULTIWORK_APP_URL` links to another Multiwork, such as a local one, in place

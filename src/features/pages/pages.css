@@ -1,0 +1,202 @@
+/* A page in a conversation, a row in its bot's library, and itself beside
+   the conversation. */
+.page-card {
+  align-items: center;
+  border: 1px solid var(--border);
+  color: inherit;
+  display: flex;
+  font: inherit;
+  gap: 10px;
+  text-align: start;
+}
+
+.page-card:is([aria-pressed="true"], :hover):not([aria-disabled="true"]) {
+  background: color-mix(in oklab, var(--bubble), var(--text) 5%);
+}
+
+.page-card[aria-disabled="true"],
+.page-rows .details-row[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.page-card .icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.page-card-title {
+  font-weight: 500;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-note {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.page-rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  flex-shrink: 0;
+  list-style: none;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.page-rows li + li {
+  border-top: 1px solid var(--border);
+}
+
+/* No files, but pages. */
+.page-rows ~ .library-empty {
+  display: none;
+}
+
+.page-rows li {
+  align-items: center;
+  background: var(--background-0);
+  display: flex;
+  padding-right: 8px;
+}
+
+.page-rows .details-row {
+  border-radius: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+}
+
+.page-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* As wide as its column is when it is open, so it doesn't reflow as the
+   column opens and closes. */
+.page-panel {
+  --surface: var(--background-0);
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: var(--beside-width);
+}
+
+.page-top {
+  -webkit-app-region: drag;
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  height: var(--titlebar);
+  padding: 0 12px;
+}
+
+.page-top > :not(span) {
+  -webkit-app-region: no-drag;
+}
+
+.page-title {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  margin-right: 6px;
+  min-width: 0;
+  outline: none;
+  overflow: hidden;
+  padding: 4px 8px;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease;
+}
+
+input.page-title:is(:hover, :focus):not(:read-only) {
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+
+.page-frame {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+/* The page passes under what floats over its top, rather than stopping at a
+   line. */
+.page-frame::before {
+  background: linear-gradient(var(--surface), transparent);
+  content: "";
+  height: 16px;
+  inset: 0 0 auto;
+  pointer-events: none;
+  position: absolute;
+}
+
+.page-frame iframe {
+  border: 0;
+  color-scheme: light dark;
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+.page-missing {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: auto;
+  padding: 24px;
+}
+
+/* Over the page until it has come, once that takes a moment. */
+.page-frame > .page-missing {
+  animation: page-late 200ms ease 300ms backwards;
+  background: var(--surface);
+  inset: 0;
+  justify-content: center;
+  position: absolute;
+}
+
+@keyframes page-late {
+  from {
+    opacity: 0;
+  }
+}
+
+.page-comment {
+  --width: min(320px, calc(100% - 24px));
+  left: clamp(12px, var(--left), calc(100% - var(--width) - 12px));
+  position: absolute;
+  top: clamp(12px, var(--top), calc(100% - 60px));
+  width: var(--width);
+}
+
+.page-share {
+  min-width: 200px;
+}
+
+.page-share [aria-disabled="true"] {
+  background: none;
+  color: var(--text-muted);
+}
+
+.page-share [aria-disabled="true"]::before,
+.page-share [aria-disabled="true"]::after {
+  display: none;
+}
+
+.page-mark {
+  margin-left: auto;
+}

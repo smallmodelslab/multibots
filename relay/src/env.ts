@@ -1,12 +1,14 @@
 import type { Cloud } from "./cloud";
 import type { Hook } from "./hook";
+import type { Page } from "./pages";
 
 export type Env = {
   HOOKS: DurableObjectNamespace<Hook>;
   CLOUDS: DurableObjectNamespace<Cloud>;
+  PAGES: DurableObjectNamespace<Page>;
   // Listens and deletes a minute from one address, which bounds how fast it
-  // makes webhooks and wakes their objects to forget them; and turning clouds
-  // on.
+  // makes webhooks and wakes their objects to forget them; turning clouds on;
+  // and sharing pages.
   COMPUTERS: RateLimit;
   // Requests a minute to one webhook, refused before its object wakes.
   POSTS: RateLimit;

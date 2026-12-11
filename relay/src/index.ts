@@ -2,9 +2,11 @@ import { isSender } from "@wrkrsh/webhooks";
 
 import { codeLength } from "../../src/shared/peer";
 import type { Env } from "./env";
+import { answerPage } from "./pages";
 
 export { Cloud } from "./cloud";
 export { Hook } from "./hook";
+export { Page } from "./pages";
 
 // Webhooks for Multibots, which has no server: a sender POSTs to a webhook's
 // URL here, and the relay holds each request until the computer whose bot it
@@ -40,6 +42,8 @@ export { Hook } from "./hook";
 //               Its address is /cloud/<32 hex digits of its invite's hash>,
 //               and every request there is signed as between computers.
 //
+// /page/<id>    A page shared from Multibots (./pages.ts).
+//
 // Listening and deleting answer 429 past 60 a minute from one address. A
 // POST is limited only per webhook, as senders such as GitHub, Stripe and
 // Slack post for all their customers from shared addresses.
@@ -69,13 +73,13 @@ const answer = (status: number, text?: string) =>
   });
 
 // The body as text, or null once it passes the limit, read no further.
-const readBody = async (request: Request) => {
+const readBody = async (request: Request, limit = bodyLimit) => {
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
   for await (const chunk of (request.body ??
     new ReadableStream()) as ReadableStream<Uint8Array<ArrayBuffer>>) {
     size += chunk.byteLength;
-    if (size > bodyLimit) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   return new Blob(chunks).text();
@@ -118,6 +122,14 @@ const turnOn = async (request: Request, env: Env) => {
   return error ? json(400, { error }) : json(200, { address });
 };
 
+// Whether a request shows the secret a webhook's or a page's id is of.
+const holds = async (request: Request, id: string) => {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(
+    request.headers.get("authorization") ?? "",
+  )?.[1];
+  return Boolean(bearer && (await sha256(bearer)).slice(0, 32) === id);
+};
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
@@ -131,6 +143,17 @@ export default {
         return answer(413);
       return env.CLOUDS.getByName(cloud).fetch(request);
     }
+    const [, page, view] =
+      /^\/page\/([0-9a-f]{32})(\/view)?$/.exec(pathname) ?? [];
+    if (page)
+      return answerPage(
+        request,
+        env,
+        page,
+        Boolean(view),
+        await holds(request, page),
+        (limit) => readBody(request, limit),
+      );
     const id = pathname.slice(1);
     if (!/^[0-9a-f]{32}$/.test(id)) return answer(404);
     const hook = env.HOOKS.getByName(id);
@@ -142,11 +165,7 @@ export default {
       return answer(status, text);
     }
     // What only the webhook's computer does.
-    const bearer = /^Bearer\s+(\S+)$/i.exec(
-      request.headers.get("authorization") ?? "",
-    )?.[1];
-    if (!bearer || (await sha256(bearer)).slice(0, 32) !== id)
-      return answer(401);
+    if (!(await holds(request, id))) return answer(401);
     const from = request.headers.get("cf-connecting-ip") ?? "";
     if (!(await env.COMPUTERS.limit({ key: from })).success) return answer(429);
     if (request.method === "DELETE") {
