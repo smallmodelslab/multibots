@@ -29,10 +29,12 @@ export const takeLinks = async () => {
   );
   const name = "multibots-links.desktop";
   const type = `x-scheme-handler/${linkScheme}`;
-  // As the desktop entry format quotes a program's path.
-  const program = process.env.APPIMAGE.replace(/(["`$\\])/g, "\\$1")
-    .replaceAll("\\", "\\\\")
-    .replaceAll("%", "%%");
+  // As the desktop entry format writes a program's path: quoted, where four
+  // characters take a backslash, then as a string, where each backslash is
+  // two.
+  const program = process.env.APPIMAGE.replace(/["`$\\%]/g, (each) =>
+    each === "%" ? "%%" : each === "\\" ? "\\\\\\\\" : `\\\\${each}`,
+  );
   const entry = `[Desktop Entry]
 Type=Application
 Name=Multibots
