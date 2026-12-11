@@ -194,6 +194,7 @@ const conversationOf = (saved: Partial<Conversation> | Message[]) =>
 // can do by name, as a feature (`Host.can`).
 export type Server = {
   id: string;
+  name: string;
   running: number;
   ready: boolean;
   cloud: boolean;
@@ -702,6 +703,7 @@ export class Bots {
             throw new Error("Another server writes this bot now.");
           return act();
         }),
+      servers: options.servers,
       writes: (botId) => this.writes(botId),
       failed: (botId, error) => options.onError(botId, error),
       ask: (feature) => async (name, input, botId) => {

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { z } from "zod";
 
 import {
+  can,
   sharedId,
   type Attachment,
   type Bot,
@@ -16,6 +17,7 @@ import {
   type Trigger,
 } from "@wrkrsh/multibots-runtime";
 import type { Written } from "../shared/features/drafts";
+import type { Server } from "./bots";
 import type { Disk } from "./disk";
 import type { Plugins } from "./plugins";
 import { absent, type Replica } from "./replica";
@@ -149,6 +151,8 @@ export type FeatureHost = {
   // Composio key of its own, or none.
   // `apps` is what they are, those that need a new sign-in too.
   plugins: Pick<Plugins, "apps" | "ready" | "run" | "upload">;
+  // The user's servers online that have the feature, this one first.
+  servers: () => Pick<Server, "cloud" | "id" | "name">[];
   // Asks a server, by its id, one of the feature's commands about no bot,
   // for what that server alone has, as its plugins.
   askServer: (
@@ -463,9 +467,11 @@ type Base = Omit<
   | "look"
   | "routines"
   | "send"
+  | "servers"
   | "tools"
   | "wake"
 > & {
+  servers: () => Server[];
   // Asks a server a feature's command about no bot.
   askServer: (
     hostId: string,
@@ -655,6 +661,11 @@ export const featureSet = (features: Feature[], base: Base) => {
             );
           return sender.send(message, { botId, host: host(sender.feature) });
         },
+        servers: () =>
+          base
+            .servers()
+            .filter((server) => can(server, feature))
+            .map(({ cloud, id, name }) => ({ cloud, id, name })),
         routines: { ...base.routines, kinds: triggers },
         shell: base.shell,
         timeZone: base.timeZone,

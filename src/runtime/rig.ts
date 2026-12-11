@@ -3,12 +3,19 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { looksName, type BotDetail } from "@wrkrsh/multibots-runtime";
+import {
+  featuresName,
+  looksName,
+  type BotDetail,
+  type Command,
+} from "@wrkrsh/multibots-runtime";
+import type { HostInfo } from "../shared/peer";
 import { Bots } from "./bots";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
 import { features as everyFeature } from "./features/index";
 import { largestFile, Replica } from "./replica";
+import { router } from "./route";
 import type { Shell } from "./tools";
 import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
 
@@ -98,12 +105,15 @@ export type Server = {
   // What it told windows changed, in order, and who hears each as it does.
   changes: unknown[];
   heard: Set<() => void>;
+  // Asks it as a window there or another server does.
+  ask: (command: Command, handedOn?: boolean) => Promise<unknown>;
+  can: string[];
 };
 
 // A server in a folder of its own, with the features given, or every one:
 // its model says `says` in turn, what it is asked each time added to `asked`,
-// and its copies go to the `others` it reaches now, by id. Its shell
-// and its plugins are what a test gives.
+// and its copies go to the `others` it reaches now, by id, which answer what
+// it asks of them. Its shell and its plugins are what a test gives.
 export const server = ({
   asked = [],
   dir,
@@ -123,6 +133,11 @@ export const server = ({
   plugins?: typeof noPlugins;
   shell?: Shell["run"];
 }): Server => {
+  const can = [
+    featuresName,
+    looksName,
+    ...(features ?? everyFeature).map(({ name }) => name),
+  ];
   const changes: unknown[] = [];
   const heard = new Set<() => void>();
   const replica: Replica = new Replica({
@@ -142,14 +157,7 @@ export const server = ({
   });
   const bots: Bots = new Bots({
     analytics: { capture: () => {}, captureError: () => {} },
-    // To the server a feature's command names, or the one writing the bot,
-    // as `router` does.
-    ask: (command) => {
-      if (command.type === "feature" && command.hostId)
-        return (others().get(command.hostId)?.bots ?? bots).handle(command);
-      const writer = "botId" in command && bots.writer(command.botId!);
-      return (others().get(writer || hostId)?.bots ?? bots).handle(command);
-    },
+    ask: (command) => ask(command),
     awaited: () => null,
     browser: {
       send: no("no Chrome"),
@@ -203,10 +211,13 @@ export const server = ({
     renderBoard: no("no board"),
     replica,
     servers: () =>
-      [hostId, ...others().keys()].map((id) => ({
-        can: [looksName, ...(features ?? everyFeature).map(({ name }) => name)],
+      [
+        { can, id: hostId },
+        ...[...others()].map(([id, other]) => ({ can: other.can, id })),
+      ].map((each) => ({
+        ...each,
         cloud: false,
-        id,
+        name: each.id,
         pins: true,
         ready: true,
         running: 0,
@@ -223,7 +234,25 @@ export const server = ({
       view: viewWebhook,
     },
   });
-  return { bots, changes, heard, replica };
+  const ask = router({
+    bots: () => bots,
+    computer: () => null,
+    hostId,
+    imessage: () => null,
+    peers: {
+      call: (id, command) => others().get(id)!.ask(command),
+      handOn: (id, command) => others().get(id)!.ask(command, true),
+      servers: () =>
+        [...others()].map(([id, other]) => ({
+          can: other.can,
+          id,
+          name: id,
+          server: true,
+        })) as HostInfo[],
+    },
+    replica,
+  });
+  return { ask, bots, can, changes, heard, replica };
 };
 
 export const started = async (made: Server) => {

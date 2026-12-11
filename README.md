@@ -561,7 +561,8 @@ export const notesWindow: WindowFeature = {
   answered by a server that has the feature. They answer at once: what takes
   long wakes the bot with `host.wake(botId, text)` and is done in its run.
   A feature asks one of a server of its choice with
-  `host.askServer(hostId, command, input)`, for what that computer alone has.
+  `host.askServer(hostId, command, input)`, for what that computer alone has:
+  `host.servers()` are those online that have the feature.
   `host.changed(botId?)` has the windows that asked ask again; a file written
   says so itself.
 - **Cards** are what a bot shows for the user to decide. `run.card(kind,

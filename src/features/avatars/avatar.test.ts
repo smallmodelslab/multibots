@@ -150,6 +150,7 @@ test("a bot's chosen color and accessories survive saving and restarting", async
           can: [],
           cloud: false,
           id: "test-host",
+          name: "test",
           pins: true,
           ready: true,
           running: 0,
