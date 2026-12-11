@@ -296,11 +296,12 @@ const newestServer = () =>
 export const call = async <K extends CommandName>(
   command: { type: K } & Commands[K]["args"],
 ) => {
-  const connection =
-    "hostId" in command ? connections.get(command.hostId) : newestServer();
+  // A feature's command may name a computer, or leave it to any server.
+  const hostId = "hostId" in command ? command.hostId : undefined;
+  const connection = hostId ? connections.get(hostId) : newestServer();
   if (!connection)
     throw new Error(
-      "hostId" in command
+      hostId
         ? "That computer is offline."
         : "None of your Multibots servers is online.",
     );
