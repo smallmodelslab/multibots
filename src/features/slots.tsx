@@ -53,6 +53,7 @@ const sections = features.flatMap(({ details = [], name }) =>
 );
 const withSettings = features.filter(({ settings }) => settings);
 const withSidebar = features.filter(({ sidebar }) => sidebar);
+const withMark = features.filter(({ mark }) => mark);
 const withMenu = features.filter(({ menu }) => menu);
 const withPane = features.filter(({ pane }) => pane);
 const mentioned = features.flatMap(({ mentions }) => mentions ?? []);
@@ -220,6 +221,17 @@ export const WorkingOn = ({ bot }: { bot: Bot }) => {
     </Part>
   ) : null;
 };
+
+export const BotMarks = ({
+  bot,
+  inCard = false,
+}: {
+  bot: Bot;
+  inCard?: boolean;
+}) =>
+  withMark.map(({ name, mark: Mark }) => (
+    <Part key={name}>{Mark ? <Mark bot={bot} inCard={inCard} /> : null}</Part>
+  ));
 
 export const BotMenuItems = (props: BotMenuProps) =>
   withMenu.map(({ name, menu: Items }) => (

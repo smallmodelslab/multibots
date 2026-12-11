@@ -40,6 +40,8 @@ type ChatRowProps = {
   avatar: ReactNode;
   card: ReactNode;
   cards: HoverCards;
+  // After its name.
+  marks?: ReactNode;
   name: string;
   onSelect: () => void;
   // Null while it is still on its way.
@@ -54,6 +56,7 @@ const Row = ({
   avatar,
   card,
   cards,
+  marks,
   name,
   onSelect,
   preview,
@@ -74,7 +77,10 @@ const Row = ({
     {avatar}
     <span className="chat-row-text">
       <span className="chat-row-head">
-        <span className="chat-row-name">{name}</span>
+        <span className="chat-row-name">
+          <span className="truncate">{name}</span>
+          {marks}
+        </span>
         {time ? <span className="chat-row-time">{time}</span> : null}
         {unread && !active ? (
           <span aria-label="Unread" className="chat-row-unread" />

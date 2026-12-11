@@ -29,6 +29,7 @@ import {
 } from "../shell/HoverCard";
 import { PlusIcon } from "../shell/icons";
 import {
+  BotMarks,
   BotMenuItems,
   CreateItems,
   PaneButtons,
@@ -204,6 +205,7 @@ export const Sidebar = ({
     const host = hosts.find((each) => each.id === bot.server);
     return (
       <HoverCardBody title={bot.name}>
+        <BotMarks bot={bot} inCard />
         {bot.instructions ? (
           <HoverCardLine kind="text">{bot.instructions}</HoverCardLine>
         ) : null}
@@ -308,6 +310,7 @@ export const Sidebar = ({
                       <span aria-label="Unread" className="chat-row-unread" />
                     ) : null}
                     <span className="truncate">{bot.name}</span>
+                    <BotMarks bot={bot} />
                   </span>
                 </cards.Trigger>
               </ContextMenuTrigger>
@@ -365,6 +368,7 @@ export const Sidebar = ({
                     }
                     card={card(bot)}
                     cards={cards}
+                    marks={<BotMarks bot={bot} />}
                     name={bot.name}
                     onSelect={() => select(bot)}
                     preview={botPreview(bot)}

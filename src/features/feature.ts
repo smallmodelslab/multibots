@@ -101,6 +101,10 @@ export type WindowFeature = {
   settings?: ComponentType<SettingsProps>;
   // Its section in the sidebar, above the list of bots.
   sidebar?: ComponentType<SidebarProps>;
+  // Its mark after a bot's name in the sidebar, for those that have one; and,
+  // `inCard`, what it means as a `HoverCardLine` in the card hovering the bot
+  // shows.
+  mark?: ComponentType<{ bot: Bot; inCard: boolean }>;
   // Its items (`MenuItem`) in the menu right-clicking a bot in the sidebar
   // opens, after Pin. Not `lazy`: an open menu doesn't grow.
   menu?: ComponentType<BotMenuProps>;

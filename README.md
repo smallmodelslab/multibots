@@ -658,7 +658,8 @@ export const notesWindow: WindowFeature = {
   rather than hide it. A section in a bot's details names its tab, and
   renders a `Section`; one in Settings a `SettingsSection`, and may open a
   bot's conversation with `onSelect`. `sidebar` is a section above the list of
-  bots, `menu` a bot's items in the menu right-clicking it there opens, whose
+  bots, `mark` a mark after a bot's name and what it means in the bot's hover
+  card, `menu` a bot's items in the menu right-clicking it there opens, whose
   `MenuItem`s take why they can't be used now as `hold`, and `pane` a page,
   with its button at the foot of the sidebar when it has an `Icon`. One with
   many pages names each by a `place` of its own, which its section in the
