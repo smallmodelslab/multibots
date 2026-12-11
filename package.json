@@ -8,6 +8,12 @@
   "private": true,
   "type": "module",
   "main": "out/bootstrap/index.js",
+  "imports": {
+    "#quickjs": {
+      "workerd": "./src/runtime/connectors/quickjs.workerd.ts",
+      "default": "./src/runtime/connectors/quickjs.ts"
+    }
+  },
   "engines": {
     "node": ">=24 <25"
   },
@@ -41,6 +47,7 @@
     "@composio/core": "0.27.0",
     "@composio/vercel": "0.13.0",
     "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@resvg/resvg-js": "2.6.2",

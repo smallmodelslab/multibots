@@ -201,10 +201,7 @@ const bootstrap = (ids: Apps["ids"]) => `(() => {
 
 const load = async () => {
   const [{ newQuickJSWASMModuleFromVariant }, { default: variant }] =
-    await Promise.all([
-      import("quickjs-emscripten-core"),
-      import("@jitl/quickjs-singlefile-mjs-release-sync"),
-    ]);
+    await Promise.all([import("quickjs-emscripten-core"), import("#quickjs")]);
   // Each has a module of its own, which is let go of with all it holds.
   return newQuickJSWASMModuleFromVariant(variant);
 };
