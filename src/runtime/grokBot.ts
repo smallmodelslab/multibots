@@ -87,38 +87,20 @@ export const localGrokBots = async (appData: string): Promise<GrokRecipe[]> => {
 
 // A bot made from a recipe: its name and instructions, the files its folder
 // starts with, by path, and what it sets up itself on its first run, null
-// when nothing. Its skills and the log of its work become files, listed in
-// its instructions with the rest of what it remembers; it sets up its
-// routines, whose schedules Grok Bot says in words, and its apps itself.
+// when nothing. The log of its work becomes a file, named in its instructions
+// with the rest of what it remembers; it sets up its routines, whose
+// schedules Grok Bot says in words, and its apps itself. Its skills are the
+// skills feature's to take (./features/skills.ts).
 export const fromRecipe = ({
   gettingStarted,
   memory,
   plugins,
   profile,
   routines,
-  ...recipe
 }: GrokRecipe) => {
-  const taken = new Set<string>();
-  const skills = recipe.skills.map((skill) => {
-    const base =
-      skill.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .slice(0, 60)
-        .replace(/^-|-$/g, "") || "skill";
-    let file = `${base}.md`;
-    for (let n = 2; taken.has(file); n += 1) file = `${base}-${n}.md`;
-    taken.add(file);
-    return { ...skill, path: `skills/${file}` };
-  });
   const known = memory.filter((entry) => entry.kind !== "log");
   const log = memory.filter((entry) => entry.kind === "log");
-  const files = skills.map(
-    ({ content, description, path }): [path: string, content: string] => [
-      path,
-      content || description,
-    ],
-  );
+  const files: [path: string, content: string][] = [];
   if (log.length)
     files.push([
       "memory.md",
@@ -146,9 +128,6 @@ export const fromRecipe = ({
       profile.description,
       known.length
         ? `What you know of the user:\n${known.map(({ content }) => `- ${content}`).join("\n")}`
-        : "",
-      skills.length
-        ? `Your skills, each a file in your folder to read before doing what it is for:\n${skills.map(({ description, name, path }) => `- ${name}${description ? `: ${description}` : ""} (${path})`).join("\n")}`
         : "",
       log.length
         ? "What you did before is logged in memory.md in your folder."

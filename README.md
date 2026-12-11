@@ -302,12 +302,21 @@ detail:
   them, and hand the user a link to connect an app that is not connected
   yet. Every computer given the same key shares its connections, since its
   Composio project has the one user `openbots`.
+- **Skills** (`src/runtime/features/skills.ts`) say how to do a task: when to
+  use one, what it needs, its steps, how to check the result, what to return
+  and what the user approves. A bot saves one with `save_skill` when the user
+  asks it to keep a process, and all the user's bots share it, as a Markdown
+  file in the folder they share. Each run, a bot is told only the names and
+  one-line descriptions of those it has, and reads one with `read_skill` when
+  it uses it. The user reads, deletes and turns skills on or off for a bot
+  under Skills in its details. One brought over with a Grok Bot is off for the
+  other bots until then.
 - **Grok Bot's bots** come over in the new-bot wizard (`src/runtime/grokBot.ts`):
   one of those Grok Bot's app keeps on this computer, with its name,
   instructions and colour, or one from a Grok Bot template recipe, a JSON
-  file the user asks their Grok bot for. A recipe's skills and the log of its
-  work become files in the bot's folder, listed in its instructions with the
-  rest of what it remembers; on its first run the bot sets up its routines,
+  file the user asks their Grok bot for. A recipe's skills become skills here,
+  and the log of its work a file in the bot's folder, named in its instructions
+  with the rest of what it remembers; on its first run the bot sets up its routines,
   whose schedules Grok Bot gives in words, paused until the user turns them
   on, and links the apps it used.
 - **Peers** (`src/runtime/peers.ts`) come from `tailscale status`: the online
