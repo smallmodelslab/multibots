@@ -354,11 +354,10 @@ detail:
   through Resend, and holds each mail, for 30 days at most, until a server
   keeps it: one of the user's computers, over a WebSocket, or Multibots Cloud
   while none is online, looking every 5 minutes and leaving what is over 10 MB
-  for a computer. What came and what was sent
-  stay in the folder the bots share, each mail as it came
-  (`shared/files/email/`) and what is read and searched of it
-  (`shared/email/`), so every server has them and every bot of the user's can
-  read them. Mail to `name+anything@` is the same address's.
+  for a computer. What came and what was sent stay in the folder the bots
+  share, each mail as it came (`shared/files/email/`) and what is read and
+  searched of it (`shared/email/`), so every server has them and every bot of
+  the user's can read them. Mail to `name+anything@` is the same address's.
   A mail the user asks for in the conversation goes out at once; one a routine,
   another bot or anything else brings about waits as a draft. Routines can wait
   for mail, from the senders the user names, and only from those whose domain
@@ -872,7 +871,8 @@ export const notesWindow: WindowFeature = {
 - **In the background**, `start` keeps something going on every server that
   runs the bots, such as a connection, and answers what ends it; `tick` looks
   at what is due every 15 seconds. Multibots Cloud sleeps between
-  (`host.sleeps`), so it keeps no connection, and wakes by when `next` says. What changes a bot does so only on the server writing it.
+  (`host.sleeps`), so it keeps no connection, and wakes by when `next` says.
+  What changes a bot does so only on the server writing it.
 - **Having a bot look at something** nobody asked it to, as when a time comes:
   `host.look(botId, text)`, in the bot's turn, while `host.canLook(botId)`. It
   is a run that can change nothing (`Run.looks`): it has web search, the tools
