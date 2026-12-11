@@ -201,6 +201,27 @@
   white-space: nowrap;
 }
 
+/* Back to the newest messages, over the foot of older ones. */
+.to-newest {
+  display: flex;
+  height: 0;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+
+.icon-button.to-newest-button {
+  animation: rise-in 180ms var(--ease);
+  background: var(--float);
+  box-shadow:
+    0 0 0 1px var(--border),
+    var(--float-shadow);
+  height: 32px;
+  position: absolute;
+  top: -40px;
+  width: 32px;
+}
+
 /* Separate bubbles share a tighter seam on their sender's side. */
 .message-group[data-joins-before] {
   margin-top: -6px;

@@ -6,7 +6,8 @@ import { sharedId, type Bot } from "@wrkrsh/multibots-runtime";
 import { groupName, type GroupMessage } from "../../shared/features/groups";
 import { previewOf } from "../../shared/preview";
 import { BotAvatar } from "../bots/BotAvatar";
-import { excerpt, Sent, SentFile, useStickToEnd } from "../bots/Conversation";
+import { excerpt, Sent, SentFile } from "../bots/Conversation";
+import { useReading } from "../bots/reading";
 import { call, useBots } from "../data";
 import type { PaneProps } from "../feature";
 import { Mentioned } from "../mentions/Mentioned";
@@ -204,7 +205,10 @@ export const GroupChat = ({
     else sessionStorage.removeItem(replyingKey);
     setRepliedState(next);
   };
-  const { content, onScroll, scroller } = useStickToEnd(groupId);
+  const { content, from, onScroll, scroller, to } = useReading(
+    groupId,
+    opened?.messages,
+  );
   const gone = opened === null;
   useEffect(() => {
     if (gone) onPlace();
@@ -224,7 +228,8 @@ export const GroupChat = ({
   const name = group && bots ? groupName(group, bots) : null;
   const mentions = offers(members);
   const busy = writing(groupId, all);
-  const entries = (opened?.messages ?? []).map((message, index, messages) => ({
+  const drawn = opened?.messages.slice(from, to ?? undefined) ?? [];
+  const entries = drawn.map((message, index, messages) => ({
     at: message.at,
     message,
     sender: isNote(message) ? null : (message.from?.botId ?? "user"),

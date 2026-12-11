@@ -110,6 +110,9 @@ export const useMessageAsked = (botId: string) => {
   const asked = message.use();
   return asked?.botId === botId ? asked.id : null;
 };
+// Shows a message of the conversation on screen.
+export const openMessage = (id: string) =>
+  message.set({ botId: here().botId!, id });
 export const messageShown = () => message.set(null);
 export const useRevealAsked = () => reveal.use();
 export const revealed = () => reveal.set(null);

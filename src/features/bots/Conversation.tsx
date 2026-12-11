@@ -1,10 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { ArrowDown } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 
 import { bytes, cn } from "@/lib/utils";
@@ -36,7 +31,6 @@ import { BotHead } from "../messages/BotHead";
 import {
   ForwardedBlock,
   MessageActions,
-  messageElement,
   QuoteBlock,
   Reactions,
   textOf,
@@ -47,7 +41,6 @@ import {
   stretchGapMs,
 } from "../messages/MessageGroup";
 import { useFiles } from "../messages/useFiles";
-import { messageShown, pointAt, useMessageAsked } from "../open";
 import { Composer } from "../shell/Composer";
 import { Hint } from "../shell/Hint";
 import {
@@ -70,6 +63,7 @@ import {
 } from "../slots";
 import { useComposing } from "./composing";
 import { DraftCard } from "./DraftCard";
+import { useReading } from "./reading";
 import { botColor } from "./colors";
 import { changeComments, useComments } from "./comments";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
@@ -290,39 +284,6 @@ const VoiceControls = ({
     </Hint>
   );
 
-// Keeps a chat at its newest message while the reader is there, whatever
-// makes it taller, and opens each chat at its end.
-export const useStickToEnd = (key: string) => {
-  const scroller = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
-  useEffect(() => {
-    const element = scroller.current!;
-    atEnd.current = true;
-    element.scrollTop = element.scrollHeight;
-    const observer = new ResizeObserver(() => {
-      if (atEnd.current) element.scrollTop = element.scrollHeight;
-    });
-    observer.observe(content.current!);
-    return () => observer.disconnect();
-  }, [key]);
-  // Only going up leaves the end: what comes there, before it is gone to,
-  // doesn't.
-  const top = useRef(0);
-  const onScroll = () => {
-    const { clientHeight, scrollHeight, scrollTop } = scroller.current!;
-    atEnd.current =
-      scrollHeight - scrollTop - clientHeight < 48 ||
-      (atEnd.current && scrollTop >= top.current);
-    top.current = scrollTop;
-  };
-  // Goes elsewhere in the chat, which what loads meanwhile doesn't undo.
-  const leaveEnd = useCallback(() => {
-    atEnd.current = false;
-  }, []);
-  return { content, leaveEnd, onScroll, scroller };
-};
-
 // A bot's conversation: the bot floating over its top, opening its details,
 // its messages, and the composer.
 export const Conversation = ({
@@ -398,17 +359,11 @@ export const Conversation = ({
   useEffect(() => endVoiceChat, []);
   useAvatarListening(bot.id, Boolean(text.trim()) || files.length > 0);
   useAvatarTalking(bot, working || Boolean(chat?.speaking));
-  const { content, leaveEnd, onScroll, scroller } = useStickToEnd(id);
-  // A message opened from elsewhere, such as a search, once it is here.
-  const asked = useMessageAsked(id);
-  const loaded = detail?.messages;
-  useEffect(() => {
-    const element = asked && loaded ? messageElement(asked) : null;
-    if (!element) return;
-    leaveEnd();
-    pointAt(element);
-    messageShown();
-  }, [asked, leaveEnd, loaded]);
+  const messages = detail?.messages;
+  const { content, from, onScroll, scroller, to, toNewest } = useReading(
+    id,
+    messages,
+  );
 
   const send = () => {
     if (other?.hold) return;
@@ -439,6 +394,8 @@ export const Conversation = ({
     setSent(sent + 1);
     setText("");
     setFiles([]);
+    // Where it shows.
+    if (to !== null) toNewest();
     setDraft(null);
     changeComments(id, () => []);
     cue(bot.id, "told");
@@ -503,8 +460,8 @@ export const Conversation = ({
     send,
   });
 
-  const messages = detail?.messages ?? [];
-  const entries = messages.map((message, index) => ({
+  const drawn = messages?.slice(from, to ?? undefined) ?? [];
+  const entries = drawn.map((message, index) => ({
     at: message.at,
     message,
     // What another bot sent, or was sent, stands apart from what this bot
@@ -516,7 +473,7 @@ export const Conversation = ({
         : message.role === "user"
           ? "user"
           : "bot",
-    stamp: message.at - (messages[index - 1]?.at ?? 0) > stretchGapMs,
+    stamp: message.at - (messages![from + index - 1]?.at ?? 0) > stretchGapMs,
   }));
   // Another server with a model runs what the bot is sent, though not in
   // a voice chat, which stays with its server, nor for a bot the user keeps
@@ -603,9 +560,9 @@ export const Conversation = ({
               </MessageGroup>
             </div>
           ))}
-          {working && bot.workingOn ? (
+          {working && to === null && bot.workingOn ? (
             <WorkingOn bot={bot} />
-          ) : working ? (
+          ) : working && to === null ? (
             <div className="message flex items-end gap-2">
               <Hint label={bot.working ?? ""}>
                 <div
@@ -620,9 +577,25 @@ export const Conversation = ({
               </Hint>
             </div>
           ) : null}
-          {detail?.recap ? <p className="recap">{detail.recap}</p> : null}
+          {detail?.recap && to === null ? (
+            <p className="recap">{detail.recap}</p>
+          ) : null}
         </div>
       </div>
+      {to === null ? null : (
+        <div className="to-newest">
+          <Hint label="Newest messages">
+            <button
+              aria-label="Newest messages"
+              className="icon-button to-newest-button"
+              onClick={toNewest}
+              type="button"
+            >
+              <ArrowDown aria-hidden size={16} strokeWidth={1.5} />
+            </button>
+          </Hint>
+        </div>
+      )}
       {offline ? (
         <p className="conversation-notice">
           {host.self ? (

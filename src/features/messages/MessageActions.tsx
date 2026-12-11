@@ -12,7 +12,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../bots/BotAvatar";
 import { botKey, call, messageOf, patch, refresh, useBots } from "../data";
-import { pointAt } from "../open";
+import { openMessage, pointAt } from "../open";
 import { Hint } from "../shell/Hint";
 import { useFeatureBots } from "../slots";
 import { ForwardIcon, PencilIcon, ReplyIcon, TrashIcon } from "../shell/icons";
@@ -329,6 +329,7 @@ export const QuoteBlock = ({
     onClick={() => {
       const element = messageElement(quote.messageId);
       if (element) pointAt(element, "smooth");
+      else openMessage(quote.messageId);
     }}
     type="button"
   >
