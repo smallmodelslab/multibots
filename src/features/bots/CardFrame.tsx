@@ -57,7 +57,7 @@ export const CardAction = ({
       focusableWhenDisabled
       onClick={onClick}
       size="sm"
-      variant={quiet ? "ghost" : undefined}
+      variant={quiet ? "outline" : undefined}
     >
       {children}
     </Button>
