@@ -19,6 +19,7 @@ import {
   type Server,
 } from "../rig";
 import { newbots } from "./newbots";
+import { triggers } from "./triggers";
 
 const scout = {
   color: "purple",
@@ -155,8 +156,8 @@ test("a bot made with a first message starts on it whichever server its id picks
 test("a copy of a bot has its look, instructions and routines, paused, and not its conversation", async () => {
   const dir = await folder();
   const weekly = { days: ["monday"], kind: "weekly", time: "09:00" };
-  const set = (title: string, schedule: unknown, enabled?: boolean): Said => ({
-    input: { enabled, instructions: `Do ${title}.`, schedule, title },
+  const set = (title: string, starts: unknown[], enabled?: boolean): Said => ({
+    input: { enabled, instructions: `Do ${title}.`, title, triggers: starts },
     tool: "set_routine",
   });
   // A feature with a bot's settings, and what came of its conversation.
@@ -175,11 +176,11 @@ test("a copy of a bot has its look, instructions and routines, paused, and not i
   const one = await started(
     server({
       dir,
-      features: [newbots, tone],
+      features: [newbots, tone, triggers],
       says: [
-        set("the report", weekly),
-        set("the digest", weekly, false),
-        set("the alert", { kind: "webhook" }),
+        set("the report", [weekly]),
+        set("the digest", [weekly], false),
+        set("the alert", [weekly, { kind: "webhook", only: "an outage" }]),
       ],
     }),
   );
@@ -230,6 +231,10 @@ test("a copy of a bot has its look, instructions and routines, paused, and not i
       ],
     );
     const [report, , alert] = made.routines;
+    assert.deepEqual(
+      alert!.triggers?.map(({ kind }) => kind),
+      ["schedule", "webhook"],
+    );
     assert.deepEqual(paused, [report!.id, alert!.id]);
     // Its webhook is its own.
     const url = Object.values(made.webhooks)[0]!.url;
@@ -243,7 +248,9 @@ test("a copy of a bot has its look, instructions and routines, paused, and not i
 
     // All of it is there when the server starts again.
     await bots.close();
-    const again = await started(server({ dir, features: [newbots, tone] }));
+    const again = await started(
+      server({ dir, features: [newbots, tone, triggers] }),
+    );
     try {
       const after = await again.bots.handle({
         botId: copy.id,
