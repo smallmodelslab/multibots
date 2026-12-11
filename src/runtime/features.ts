@@ -210,6 +210,11 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // model; one that fails is left out, and the bot told why, and so is a
   // tool named as one the bot already has.
   tools?: (run: Run) => ToolSet | Promise<ToolSet>;
+  // A run's tools as they are called, every one of them, the bot's own, the
+  // plugins' and the features': one the feature stands in for is put in place
+  // of its own, such as with another `execute`. Where several do, the last of
+  // them in the list is called first. Failing, it fails the run.
+  wrap?: (tools: ToolSet, run: Run) => ToolSet;
   // What the bot's instructions say of it, if anything.
   prompt?: (run: Run) => string | Promise<string>;
   // What windows ask of it (`feature`), by name: about a bot, on the server
@@ -339,7 +344,11 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
   };
 };
 
-const nothing = { about: [] as string[], tools: {} as ToolSet };
+const nothing = {
+  about: [] as string[],
+  tools: {} as ToolSet,
+  wrap: (tools: ToolSet): ToolSet => tools,
+};
 
 // The features of a server: what each is handed, and what they add together.
 export const featureSet = (features: Feature[], base: Base) => {
@@ -371,6 +380,7 @@ export const featureSet = (features: Feature[], base: Base) => {
   const drafter = features.find(({ drafts }) => drafts);
   const tooled = features.filter(({ tools }) => tools);
   const prompted = features.filter(({ prompt }) => prompt);
+  const wrapping = features.filter(({ wrap }) => wrap);
   const hosts = new Map<string, FeatureHost>();
   const host = (feature: string): FeatureHost => {
     let made = hosts.get(feature);
@@ -482,15 +492,16 @@ export const featureSet = (features: Feature[], base: Base) => {
         return null;
       }
     },
-    // What the features give a run: their tools, the first of a name, and
-    // what each tells the bot. One that fails gives none, and the bot is told
-    // so; a run stopped meanwhile fails.
+    // What the features give a run: their tools, the first of a name, what
+    // each tells the bot, and what they make of all its tools. One that fails
+    // gives none, and the bot is told so; a run stopped meanwhile fails.
     forRun: async (
       begun: () => Omit<Run, "host" | "card" | "send">,
       card: (feature: string) => Run["card"],
       onError: (error: unknown) => void,
     ): Promise<typeof nothing> => {
-      if (!tooled.length && !prompted.length) return nothing;
+      if (!tooled.length && !prompted.length && !wrapping.length)
+        return nothing;
       const run = begun();
       const of = (feature: Feature): Run => ({
         ...run,
@@ -546,6 +557,11 @@ export const featureSet = (features: Feature[], base: Base) => {
           ...gave.flatMap(({ failure }) => (failure ? [failure] : [])),
         ].filter(Boolean),
         tools,
+        wrap: (all) =>
+          wrapping.reduce(
+            (wrapped, feature) => feature.wrap!(wrapped, of(feature)),
+            all,
+          ),
       };
     },
   };

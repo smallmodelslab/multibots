@@ -512,6 +512,9 @@ export const notesWindow: WindowFeature = {
   note above is kept under it. `text` says the card in plain words, in its
   state: a window, phone or app that doesn't know the kind shows that, and
   for one that waits, that it takes an update to answer.
+- **A tool the bot already has**, its own or an app's, is stood in for by
+  `wrap(tools, run)`, given every tool of the run and answering with those it
+  has in their place: to ask the user first, or keep what was done.
 - **A message to someone**, such as an email or a chat message, goes out with
   `run.send(message)`, never by a tool of the feature's own: it waits in the
   conversation as a draft the user can change and send, or goes out at once

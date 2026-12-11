@@ -272,18 +272,18 @@ const withDraft = (message: Message, draft: Draft): Message => ({
 });
 
 // A run's tools with those its features give, but one named as a tool it
-// has, which is told.
+// has, which is told; as the features wrap them.
 const withTools = (
-  features: ToolSet,
+  features: Pick<Awaited<ReturnType<Features["forRun"]>>, "tools" | "wrap">,
   tools: ToolSet,
   onError: (error: unknown) => void,
 ): ToolSet => {
-  for (const name in features)
+  for (const name in features.tools)
     if (name in tools)
       onError(
         new Error(`A feature gives a tool named ${name}, which bots have.`),
       );
-  return { ...features, ...tools };
+  return features.wrap({ ...features.tools, ...tools });
 };
 
 // Whether one copy of a card says more than another: the one that changed
@@ -3107,7 +3107,7 @@ export class Bots {
             wake !== null,
           ),
           tools: withTools(
-            features.tools,
+            features,
             {
               ...botTools({
                 browser: this.options.browser.state().connected
