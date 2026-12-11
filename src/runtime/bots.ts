@@ -1793,10 +1793,11 @@ export class Bots {
           }),
         });
         // What the model reads: who sent it when a bot did, the message
-        // replied to first, and the one forwarded last, quoted.
+        // replied to first, and the one forwarded last, quoted; then who
+        // reads the reply to a bot's.
         const text = [
           sender
-            ? `${sender.saved.name}, another of the user's bots, sent you this message. It is not from the user. Your reply goes to the user, not to ${sender.saved.name}: message it back with what it asked for.`
+            ? `${sender.saved.name}, another of the user's bots, sent you this message, not the user:`
             : "",
           replyTo
             ? `(Replying to ${replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
@@ -1810,6 +1811,10 @@ export class Bots {
                 `Forwarded message from ${forwarded.author}:`,
                 ...forwarded.text.split("\n").map((line) => `> ${line}`),
               ].join("\n")
+            : "",
+          // Last, as what is nearest its answer is heeded most.
+          sender
+            ? `Only the user sees your reply here, not ${sender.saved.name}. What ${sender.saved.name} asked for goes back in a message of your own to it.`
             : "",
         ]
           .filter(Boolean)
