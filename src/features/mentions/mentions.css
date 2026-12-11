@@ -1,6 +1,7 @@
 /* What `@` offers over a composer, and a name picked from it in a message. */
 .mention-picker {
   background: var(--float);
+  border: 1px solid var(--border);
   border-radius: 10px;
   box-shadow: var(--float-shadow);
   max-height: min(280px, var(--available-height));
