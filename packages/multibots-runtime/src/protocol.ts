@@ -360,7 +360,13 @@ export const draftsWaiting = (drafts: number) =>
     ? "A text waits for you to send it"
     : `${drafts} texts wait for you to send them`;
 
-export type Quote = { messageId: string; role: Message["role"]; text: string };
+export type Quote = {
+  messageId: string;
+  role: Message["role"];
+  // The bot that sent it, when another of the user's did.
+  from?: string;
+  text: string;
+};
 export type Forwarded = { author: string; text: string };
 
 // The reactions a message offers.

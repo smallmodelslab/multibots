@@ -63,6 +63,11 @@ export const useMentions = (
   // An `@` that was dismissed, by where it is, or that one was picked for,
   // until its name is changed.
   const done = useRef<{ at: number; name: string } | null>(null);
+  // Nor once the text no longer holds it, as in the next message.
+  useEffect(() => {
+    const past = done.current;
+    if (past && !text.startsWith(`@${past.name}`, past.at)) done.current = null;
+  }, [text]);
   const list = useId();
   const matches = written ? matching(mentions, written.query) : [];
   const open = matches.length > 0;

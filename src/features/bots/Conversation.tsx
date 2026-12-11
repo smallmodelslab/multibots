@@ -152,7 +152,7 @@ const Bubble = ({
     <div className="user-bubble">
       {message.replyTo ? (
         <QuoteBlock
-          author={authorOf(message.replyTo.role)}
+          author={message.replyTo.from ?? authorOf(message.replyTo.role)}
           quote={message.replyTo}
         />
       ) : null}
@@ -405,6 +405,7 @@ export const Conversation = ({
             replyTo: {
               messageId: replied.id,
               role: replied.role,
+              from: replied.from?.name,
               text: textOf(replied),
             },
           }

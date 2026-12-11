@@ -1781,6 +1781,7 @@ export class Bots {
         const replyTo = replied && {
           messageId: replied.id,
           role: replied.role,
+          from: replied.from?.name,
           text: excerpt(replied.text || replied.forwarded?.text || ""),
         };
         const { forwarded } = command;
@@ -1800,7 +1801,7 @@ export class Bots {
             ? `${sender.saved.name}, another of the user's bots, sent you this message, not the user:`
             : "",
           replyTo
-            ? `(Replying to ${replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
+            ? `(Replying to ${replyTo.from ? `${replyTo.from}'s message` : replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
             : "",
           command.text,
           attachments.length
@@ -2260,7 +2261,7 @@ export class Bots {
     if (paths.length > uploadLimits.count)
       throw new Error(`A message carries at most ${uploadLimits.count} files.`);
     const root = this.folder(from, "files");
-    const files = await Promise.all(
+    const found = await Promise.all(
       paths.map(async (named) => {
         const file = resolve(root, named);
         const path = relative(root, file).split(sep).join("/");
@@ -2272,6 +2273,18 @@ export class Bots {
           throw new Error(
             `${named} is larger than ${uploadLimits.bytes / (1024 * 1024)} MB.`,
           );
+        return { file, path, size: info.size };
+      }),
+    );
+    // Before any is read, as one that takes little has little memory too.
+    const { hostName, largest } = this.options;
+    if (
+      largest < uploadLimits.bytes &&
+      found.reduce((sum, { size }) => sum + size, 0) > largest
+    )
+      throw tooMuch(hostName, largest);
+    const files = await Promise.all(
+      found.map(async ({ file, path }) => {
         const data = await this.options.disk.readFile(file);
         const type = imageTypeOf(path);
         return {
