@@ -481,8 +481,15 @@ export class Connectors {
         { id, method },
         { hostId: server },
       )) as string;
-    const tools = methodsOf(id, (await this.open(id, name, entry)).tools);
-    if (method === null) return appHelp(id, name, tools);
+    const connection = await this.open(id, name, entry);
+    const tools = methodsOf(id, connection.tools);
+    if (method === null)
+      return [
+        connection.tools.find(isCode)?.description,
+        tools.length && appHelp(id, name, tools),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
     const names = tools.map((tool) => tool.name);
     const named = toolNamed(id, names, method);
     const tool = tools.find((each) => each.name === named);

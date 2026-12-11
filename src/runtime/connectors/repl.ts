@@ -189,6 +189,8 @@ const bootstrap = (ids: Apps["ids"]) => `(() => {
     const [id, method] = methods.get(about) ?? [];
     if (id) return __help(id, method);
     if (apps.has(about)) return __help(apps.get(about).split(":")[0], null);
+    // A program to run code in is no object here.
+    if (typeof about === "string") return __help(about, null);
     throw new TypeError("help takes an app or one of its methods, as help(${Object.keys(ids)[0] ?? "app"})");
   });
   own("__cell", (cell) => {

@@ -147,9 +147,9 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           )
           .join("\n")}`,
       programs.length &&
-        `Programs run_code also runs code in, named in its \`in\`, each with variables of its own: ${programs
+        `Programs run_code also runs code in, named in its \`in\`, each with variables and objects of its own, which help("<its name>") says here first: ${programs
           .map(({ id, name, on }) => `${id} (${name}${on ? ` on ${on}` : ""})`)
-          .join(", ")}. Run help() there first.`,
+          .join(", ")}.`,
       missing.length &&
         `Apps the user hasn't connected, which connect_app asks for once something you are asked to do needs one: ${missing
           .map(({ name }) => name)
@@ -236,7 +236,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     return {
       ...tools,
       run_code: tool({
-        description: `Runs JavaScript that uses the apps the user connected. Each is an object, such as \`const pages = await notion.search("launch plan")\`: a method takes an object of its fields, or its main one alone, and answers data. \`await help(notion)\` lists an app's methods and \`await help(notion.search)\` says what one takes: ask before you use one for the first time. Top-level await; variables last until your run ends, so keep what is long in one and print the part you need. The last value is printed, and console.log adds to it. wait(ms) waits; run things at once with Promise.all. There is no fetch, no files and no import here.${programs.length ? " `in` names a program to run the code in instead, which has its own language of objects." : ""}`,
+        description: `Runs JavaScript that uses the apps the user connected. Each is an object, such as \`const pages = await notion.search("launch plan")\`: a method takes an object of its fields, or its main one alone, and answers data. \`await help(notion)\` lists an app's methods and \`await help(notion.search)\` says what one takes: ask before you use one for the first time. Top-level await; variables last until your run ends, so keep what is long in one and print the part you need. The last value is printed, and console.log adds to it. wait(ms) waits; run things at once with Promise.all. There is no fetch, no files and no import here.${programs.length ? " `in` names a program to run the code in instead, with the objects it has instead of these." : ""}`,
         execute: async (input, { abortSignal }) => {
           const { code, timeoutSeconds } = input;
           const place = (input as { in?: string }).in;
