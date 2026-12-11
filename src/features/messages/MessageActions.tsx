@@ -1,4 +1,4 @@
-import { Copy, Ellipsis } from "lucide-react";
+import { Copy, Download, Ellipsis } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
@@ -11,13 +11,20 @@ import {
   type Quote,
 } from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../bots/BotAvatar";
-import { botKey, call, messageOf, patch, refresh, useBots } from "../data";
+import {
+  botKey,
+  bridge,
+  call,
+  messageOf,
+  patch,
+  refresh,
+  useBots,
+} from "../data";
 import { openMessage } from "../open";
 import { Hint } from "../shell/Hint";
-import { useFeatureBots } from "../slots";
 import { ForwardIcon, PencilIcon, ReplyIcon, TrashIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
-import { FilesMenu } from "../slots";
+import { FilesMenu, useFeatureBots } from "../slots";
 import { confirm } from "../ui/confirm";
 import {
   ContextMenu,
@@ -124,7 +131,24 @@ const MenuItems = ({ author, bot, message, onEdit, onReply }: Acts) => {
         <ReplyIcon />
         Reply
       </MenuItem>
-      {files ? <FilesMenu bot={bot} files={files} message={message} /> : null}
+      {files?.length ? (
+        <>
+          <FilesMenu bot={bot} files={files} message={message} />
+          <MenuItem
+            onClick={() =>
+              void bridge
+                .saveFiles(
+                  bot.id,
+                  files.map(({ path }) => path),
+                )
+                .catch(report)
+            }
+          >
+            <Download aria-hidden size={16} />
+            {files.length > 1 ? "Download all" : "Download"}
+          </MenuItem>
+        </>
+      ) : null}
       {text ? (
         <>
           <MenuSub

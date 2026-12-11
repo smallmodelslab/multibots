@@ -731,8 +731,8 @@ export const notesWindow: WindowFeature = {
   numbered when its name is taken, and `run.show(files, text)` shows files of
   the library in the conversation (`Message.files`). In the window, `files`
   says how a feature draws the types it takes, in the bot's messages and the
-  user's, and what their menu does with them; a file no feature takes is a
-  card that opens it.
+  user's, and what their menu does with them beside Download; a file no
+  feature takes is a card that opens it.
 - **What makes images and videos** on a server is `host.makers("images")` or
   `("videos")`: the user's own models, and ChatGPT while signed in, which
   `host.chatgpt(path, init)` asks. It is none in Multibots Cloud.
