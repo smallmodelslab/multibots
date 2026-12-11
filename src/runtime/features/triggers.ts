@@ -69,6 +69,8 @@ type Given =
   | ({ kind: "webhook" } & Narrowed)
   | ({ kind: string; spec: unknown } & Narrowed);
 
+export const triggersInput = (kinds: FeatureHost["routines"]["kinds"]) =>
+  z.array(triggerInput(kinds)).min(1).max(routineLimits.triggers);
 const triggerInput = (kinds: FeatureHost["routines"]["kinds"]) =>
   z.discriminatedUnion("kind", [
     ...times,
@@ -88,7 +90,7 @@ const isTime = (given: Given): given is Time =>
   times.some(({ shape }) => shape.kind.value === given.kind);
 
 // How a routine keeps what a bot gave, its times in `timeZone`.
-const triggerOf = (
+export const triggerOf = (
   given: Given,
   kinds: FeatureHost["routines"]["kinds"],
   timeZone: string,
@@ -111,10 +113,10 @@ const limit = (over: boolean, what: string) => {
   if (over) throw new Error(what);
 };
 
-// What holds a routine's triggers to their limits.
-const checkLimits = (
+// What holds a routine's triggers to their limits, a new one's without an id.
+export const checkLimits = (
   triggers: Trigger[],
-  routineId: string,
+  routineId: string | null,
   host: FeatureHost,
 ) => {
   limit(
@@ -146,6 +148,74 @@ const checkLimits = (
 const answer = (routines: Routine[]) =>
   routines.map(({ enabled, id, title }) => ({ enabled, id, title }));
 
+// Sets a routine of a bot's, from its run or turn: the one of its id as it is
+// changed, or a new one. It is on unless it says otherwise; one changed stays
+// as it was, and keeps its next time while its times stay the same. Settles
+// with what trying its new triggers found, for the bot.
+export const setRoutine = async (
+  host: FeatureHost,
+  botId: string,
+  {
+    enabled,
+    id,
+    instructions,
+    title,
+    triggers,
+  }: Pick<Routine, "id" | "instructions" | "title"> & {
+    enabled?: boolean;
+    triggers: Trigger[];
+  },
+  signal = new AbortController().signal,
+) => {
+  const current = host.routines.of(botId);
+  const changed = current.find((each) => each.id === id);
+  limit(
+    !changed && current.length >= routineLimits.routines,
+    `A bot has at most ${routineLimits.routines} routines.`,
+  );
+  checkLimits(triggers, id, host);
+  const checks: string[] = [];
+  const known = new Set(
+    (changed ? triggersOf(changed) : []).map((trigger) =>
+      JSON.stringify(trigger),
+    ),
+  );
+  for (const trigger of triggers) {
+    if (trigger.kind !== "event" || known.has(JSON.stringify(trigger)))
+      continue;
+    const said = await host.routines.kinds
+      .get(trigger.on)
+      ?.check?.(trigger.spec, { botId, host, routineId: id, signal });
+    if (said) checks.push(said);
+  }
+  const started = startedBy(triggers);
+  // Checks can take a while: the user may have paused it since, or
+  // deleted it.
+  await host.routines.change(botId, (routines) => {
+    const was = routines.find((each) => each.id === id);
+    if (changed && !was) throw new Error("The user has deleted that routine.");
+    const now = Date.now();
+    const routine: Routine = {
+      enabled: enabled ?? was?.enabled ?? true,
+      id,
+      instructions,
+      nextRunAt:
+        was &&
+        was.nextRunAt !== null &&
+        was.nextRunAt > now &&
+        sameTimes(schedulesOf(was), schedulesOf(started))
+          ? was.nextRunAt
+          : nextOf(started, now),
+      ...started,
+      title,
+    };
+    return was
+      ? routines.map((each) => (each === was ? routine : each))
+      : [...routines, routine];
+  });
+  return checks;
+};
+
 const tools = ({ botId, host, importing }: Run) => ({
   set_routine: tool({
     description:
@@ -159,10 +229,7 @@ const tools = ({ botId, host, importing }: Run) => ({
         ),
       title: z.string().min(1).max(100),
       instructions: z.string().min(1).max(2000),
-      triggers: z
-        .array(triggerInput(host.routines.kinds))
-        .min(1)
-        .max(routineLimits.triggers)
+      triggers: triggersInput(host.routines.kinds)
         .optional()
         .describe(
           "What starts it, any one of them; left out, one you change keeps its own",
@@ -174,8 +241,7 @@ const tools = ({ botId, host, importing }: Run) => ({
           "false to leave it paused, for the user to turn on among your details; left out, one you change stays as it is",
         ),
     }),
-    // One changed keeps its time zone, and its next time while its times stay
-    // the same.
+    // One changed keeps its time zone.
     execute: async (
       { enabled, id, instructions, title, triggers: given },
       { abortSignal },
@@ -183,61 +249,27 @@ const tools = ({ botId, host, importing }: Run) => ({
       const current = host.routines.of(botId);
       const changed = id ? current.find((each) => each.id === id) : undefined;
       if (id && !changed) throw new Error(`No routine has the id ${id}.`);
-      limit(
-        !changed && current.length >= routineLimits.routines,
-        `A bot has at most ${routineLimits.routines} routines.`,
-      );
       if (!given && !changed) throw new Error("Say what starts it: triggers.");
-      const before = changed ? triggersOf(changed) : [];
       const timeZone =
         (changed ? schedulesOf(changed) : []).flatMap((schedule) =>
           "timeZone" in schedule ? [schedule.timeZone] : [],
         )[0] ?? host.timeZone();
-      const triggers = given
-        ? given.map((each) => triggerOf(each, host.routines.kinds, timeZone))
-        : before;
-      const routineId = changed?.id ?? randomUUID();
-      checkLimits(triggers, routineId, host);
-      const checks: string[] = [];
-      const known = new Set(before.map((trigger) => JSON.stringify(trigger)));
-      for (const trigger of triggers) {
-        if (trigger.kind !== "event" || known.has(JSON.stringify(trigger)))
-          continue;
-        const said = await host.routines.kinds
-          .get(trigger.on)
-          ?.check?.(trigger.spec, {
-            botId,
-            host,
-            routineId,
-            signal: abortSignal ?? new AbortController().signal,
-          });
-        if (said) checks.push(said);
-      }
-      const started = startedBy(triggers);
-      // Checks can take a while: the user may have paused it since, or
-      // deleted it.
-      await host.routines.change(botId, (routines) => {
-        const was = routines.find((each) => each.id === routineId);
-        if (id && !was) throw new Error("The user has deleted that routine.");
-        const now = Date.now();
-        const routine: Routine = {
-          enabled: (enabled ?? was?.enabled ?? true) && !importing(),
-          id: routineId,
+      const checks = await setRoutine(
+        host,
+        botId,
+        {
+          enabled: importing() ? false : enabled,
+          id: changed?.id ?? randomUUID(),
           instructions,
-          nextRunAt:
-            was &&
-            was.nextRunAt !== null &&
-            was.nextRunAt > now &&
-            sameTimes(schedulesOf(was), schedulesOf(started))
-              ? was.nextRunAt
-              : nextOf(started, now),
-          ...started,
           title,
-        };
-        return was
-          ? routines.map((each) => (each === was ? routine : each))
-          : [...routines, routine];
-      });
+          triggers: given
+            ? given.map((each) =>
+                triggerOf(each, host.routines.kinds, timeZone),
+              )
+            : triggersOf(changed!),
+        },
+        abortSignal,
+      );
       return { checks, routines: answer(host.routines.of(botId)) };
     },
   }),

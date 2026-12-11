@@ -616,7 +616,9 @@ export const notesWindow: WindowFeature = {
   settles once every server online has that, or fails, to be fired again. The
   runs kept of a routine and the hour's limits are the bots' own
   (`src/runtime/routines.ts`), as for a time. `host.routines` reads and
-  changes a bot's routines.
+  changes a bot's routines, and `setRoutine`
+  (`src/runtime/features/triggers.ts`) sets one as `set_routine` does, as for
+  one the user adds from a card.
 - **Outside a run**, in the background, `host.writes(botId)` says whether this
   server writes a bot, `host.turn(botId, act)` takes the bot's turn to change
   it, and `host.shell` and `host.tools` do what its run would with no model.
