@@ -325,6 +325,13 @@ const imageTypes = new Set([
   "image/webp",
 ]);
 const shownImages = 4;
+// The type of a file a bot sends another, for an image the other is to see;
+// none for any other.
+const imageTypeOf = (path: string) => {
+  const extension = extname(path).slice(1).toLowerCase();
+  const type = `image/${extension === "jpg" ? "jpeg" : extension}`;
+  return imageTypes.has(type) ? type : "";
+};
 
 const withImages = async (
   messages: ModelMessage[],
@@ -582,15 +589,8 @@ export class Bots {
           return this.view(made.saved.id, made);
         },
         list: () => this.list(),
-        send: async (from, to, text) => {
-          await options.ask({
-            botId: to,
-            from,
-            text,
-            type: "bot.send",
-            uploads: [],
-          });
-        },
+        send: (from, to, text, files = []) =>
+          this.sendTo(from, to, text, files),
         routines: (botId) => this.bot(botId).routines,
       },
       cards: (feature) => ({
@@ -1795,7 +1795,9 @@ export class Bots {
         // What the model reads: who sent it when a bot did, the message
         // replied to first, and the one forwarded last, quoted.
         const text = [
-          sender ? sentBy(sender.saved.name) : "",
+          sender
+            ? `${sender.saved.name}, another of the user's bots, sent you this message. It is not from the user. Your reply goes to the user, not to ${sender.saved.name}: message it back with what it asked for.`
+            : "",
           replyTo
             ? `(Replying to ${replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
             : "",
@@ -2240,6 +2242,55 @@ export class Bots {
     return kept;
   }
 
+  // A message from a bot this server writes to another, with files of its
+  // folder: in the other's conversation, which wakes it, then in the
+  // sender's, whose copy opens the files where they are.
+  private async sendTo(
+    from: string,
+    to: string,
+    text: string,
+    paths: string[],
+  ) {
+    const { name } = this.bot(to).saved;
+    if (paths.length > uploadLimits.count)
+      throw new Error(`A message carries at most ${uploadLimits.count} files.`);
+    const root = this.folder(from, "files");
+    const files = await Promise.all(
+      paths.map(async (named) => {
+        const file = resolve(root, named);
+        const path = relative(root, file).split(sep).join("/");
+        const info = file.startsWith(root + sep)
+          ? await this.options.disk.lstat(file).catch(() => null)
+          : null;
+        if (!info?.isFile()) throw new Error(`${named} is no file of yours.`);
+        if (info.size > uploadLimits.bytes)
+          throw new Error(
+            `${named} is larger than ${uploadLimits.bytes / (1024 * 1024)} MB.`,
+          );
+        const data = await this.options.disk.readFile(file);
+        const type = imageTypeOf(path);
+        return {
+          kept: { name: basename(path), path, size: data.length, type },
+          upload: { data: data.toString("base64"), name: basename(path), type },
+        };
+      }),
+    );
+    await this.options.ask({
+      botId: to,
+      from,
+      text,
+      type: "bot.send",
+      uploads: files.map(({ upload }) => upload),
+    });
+    // Another server that took the sender meanwhile writes its conversation.
+    // Sent, it stays so whether or not the sender's own copy is kept.
+    if (!this.mine(from)) return;
+    await this.say(from, "bot", text, {
+      attachments: files.length ? files.map(({ kept }) => kept) : undefined,
+      to: { botId: to, name },
+    }).catch((error: unknown) => this.options.onError(from, error));
+  }
+
   // One of the bot's messages, which may have to be the user's own.
   private message(bot: Record, messageId: string, role?: "user") {
     const message = bot.messages.find((each) => each.id === messageId);
@@ -2295,7 +2346,7 @@ export class Bots {
     text: string,
     extras: Pick<
       Message,
-      "attachments" | "forwarded" | "from" | "replyTo"
+      "attachments" | "forwarded" | "from" | "replyTo" | "to"
     > = {},
   ) {
     const message: Message = {
@@ -2317,7 +2368,7 @@ export class Bots {
         ? {}
         : { messages: [...messages, message] },
     );
-    if (message.role !== "user") bot.call?.speak(message.text);
+    if (message.role !== "user" && !message.to) bot.call?.speak(message.text);
   }
 
   // Saves the bot's routines as they are when the save before has ended.

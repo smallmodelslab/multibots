@@ -74,12 +74,19 @@ export type FeatureHost = {
   bots: {
     // Every bot of the user's, as a window lists them.
     list: () => Bot[];
-    // A message from one bot to another, in the other's conversation, which
-    // wakes it; settles once it is there. In a bot's turn (a command about
-    // it, or one of its cards decided) it settles once it is on its way, as
-    // waiting on another bot's turn there could wait for good, and what
-    // fails is logged; to the bot whose turn it is, it fails: use `wake`.
-    send: (from: string, to: string, text: string) => Promise<void>;
+    // A message from a bot this server writes to another, in both their
+    // conversations, which wakes the other; settles once it is there. The
+    // `files` go with it, by their paths in the sender's folder. In a bot's
+    // turn (a command about it, or one of its cards decided) it settles once
+    // it is on its way, as waiting on another bot's turn there could wait for
+    // good, and what fails is logged; to the bot whose turn it is, it fails:
+    // use `wake`.
+    send: (
+      from: string,
+      to: string,
+      text: string,
+      files?: string[],
+    ) => Promise<void>;
     // A new bot, whole on every server online once it settles.
     create: (bot: NewBot) => Promise<Bot>;
     // A bot's routines.
@@ -330,13 +337,13 @@ export const featureSet = (features: Feature[], base: Base) => {
       ...whole,
       bots: {
         ...whole.bots,
-        send: async (from, to, text) => {
+        send: async (from, to, text, files) => {
           if (to === botId)
             throw new Error(
               "A bot is woken in its own turn with wake, not sent a message.",
             );
           void whole.bots
-            .send(from, to, text)
+            .send(from, to, text, files)
             .catch((error: unknown) => base.failed(to, error));
         },
       },

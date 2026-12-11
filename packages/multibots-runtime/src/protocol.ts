@@ -171,6 +171,9 @@ export type Message = {
   // The bot of the user's that sent it, for one a bot sends another: its
   // role is the user's, for a GUI that doesn't know it.
   from?: { botId: string; name: string };
+  // The bot of the user's it went to, for one this bot sent another: there it
+  // is the message `from` this one.
+  to?: { botId: string; name: string };
 };
 
 // Something a feature shows in a bot's conversation for the user to decide,

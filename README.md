@@ -517,9 +517,11 @@ export const notesWindow: WindowFeature = {
   no JSON, such as a skill's, go in `host.shared.folder`, sent on by
   `host.shared.scan()` and once a minute. Features run in Multibots Cloud
   too: reach files through `host.disk`, never `node:fs`.
-- **One bot reaches another** through `host.bots`: `send(from, to, text)`
-  puts a message in the other's conversation, shown and told to its model as
-  from the bot (`Message.from`), and wakes it; `create` makes a bot, with the
+- **One bot reaches another** through `host.bots`: `send(from, to, text,
+  files?)` puts a message in the other's conversation, shown and told to its
+  model as from the bot (`Message.from`), and wakes it, and shows it in the
+  sender's too, as to the other (`Message.to`); its files are named by their
+  paths in the sender's folder. `create` makes a bot, with the
   files its folder starts with, its routines, and a first message from another
   bot, and answers the one there is for an `id` made before, such as a card's;
   `list` is every bot as a window lists them, and `routines` a bot's. A copy of
