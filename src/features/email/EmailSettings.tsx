@@ -118,7 +118,7 @@ export default function EmailSettings() {
     >
       {address ? (
         <SettingRow
-          action={<CopyMessage message={address} />}
+          action={<CopyMessage message={address} variant="outline" />}
           detail={<span className="select-all">{address}</span>}
           label="Address"
         />
