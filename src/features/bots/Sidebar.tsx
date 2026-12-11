@@ -1,15 +1,11 @@
 import { Grid2x2Plus, LogIn, LogOut, Search, Settings } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { UpdateState } from "@wrkrsh/electron-update/state";
 import { cn } from "@/lib/utils";
 import { botPreview, listTime } from "../../shared/preview";
-import {
-  cardsWaiting,
-  draftsWaiting,
-  type Bot,
-  type Host,
-} from "@wrkrsh/multibots-runtime";
+import { unread as isUnread, waits } from "../../shared/attention";
+import type { Bot, Host } from "@wrkrsh/multibots-runtime";
 import {
   botsKey,
   bridge,
@@ -53,37 +49,9 @@ import { BotAvatar } from "./BotAvatar";
 import { avatarSize, ChatRow, ChatRowPlaceholders } from "./ChatRow";
 import { cue, settle } from "./avatars";
 import { NewBotDialog } from "./NewBotDialog";
+import { useSeen } from "./seen";
 
 const cards = createHoverCard();
-
-// The newest message of each bot the user has seen, so a row marks what
-// arrived while they were elsewhere.
-const seenKey = "openbots.seen";
-let seen: Record<string, string> = (() => {
-  try {
-    return JSON.parse(localStorage.getItem(seenKey) ?? "{}") as Record<
-      string,
-      string
-    >;
-  } catch {
-    return {};
-  }
-})();
-const seenListeners = new Set<() => void>();
-export const markSeen = (bot: Bot) => {
-  if (!bot.last || seen[bot.id] === bot.last.id) return;
-  seen = { ...seen, [bot.id]: bot.last.id };
-  localStorage.setItem(seenKey, JSON.stringify(seen));
-  for (const listener of seenListeners) listener();
-};
-const useSeen = () =>
-  useSyncExternalStore(
-    (listener) => {
-      seenListeners.add(listener);
-      return () => seenListeners.delete(listener);
-    },
-    () => seen,
-  );
 
 const pin = (bot: Bot, pinned: boolean) => {
   patch<Bot[]>(botsKey, (list) =>
@@ -111,13 +79,6 @@ const remove = async (bot: Bot) => {
     toastError(messageOf(error)),
   );
 };
-
-// What of a bot's waits for the user, which the mark on its avatar says: the
-// drafts to send or not, and the cards to decide.
-const waits = (bot: Bot) => [
-  ...(bot.drafts ? [draftsWaiting(bot.drafts)] : []),
-  ...(bot.waiting ? [cardsWaiting(bot.waiting)] : []),
-];
 
 // What the mark says, for who can't see it.
 const Waiting = ({ bot }: { bot: Bot }) =>
@@ -168,7 +129,7 @@ export const Sidebar = ({
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const seenIds = useSeen();
+  const seen = useSeen();
   const failure = useBotsFailure();
   const self = hosts[0]!;
 
@@ -199,8 +160,21 @@ export const Sidebar = ({
     onSelect(bot);
   };
   const isActive = (bot: Bot) => !pane && active?.id === bot.id;
+  // What the conversation on screen says is seen as it comes; marked unread
+  // by the user, it stays so until they come back to it.
   const unread = (bot: Bot) =>
-    bot.last?.role === "bot" && seenIds[bot.id] !== bot.last.id;
+    isUnread(bot, seen[bot.id]) &&
+    (!isActive(bot) || seen[bot.id]?.id === null);
+  // What it asks of the user, then what it is doing, in place of what it last
+  // said.
+  const status = (bot: Bot) => {
+    const asks = waits(bot)[0];
+    return asks
+      ? { kind: "asking" as const, text: asks }
+      : bot.working
+        ? { kind: "working" as const, text: bot.working }
+        : null;
+  };
   const card = (bot: Bot) => {
     const host = hosts.find((each) => each.id === bot.server);
     return (
@@ -306,7 +280,7 @@ export const Sidebar = ({
                   />
                   <Waiting bot={bot} />
                   <span className="sidebar-pin-name">
-                    {unread(bot) && !isActive(bot) ? (
+                    {unread(bot) ? (
                       <span aria-label="Unread" className="chat-row-unread" />
                     ) : null}
                     <span className="truncate">{bot.name}</span>
@@ -372,6 +346,7 @@ export const Sidebar = ({
                     name={bot.name}
                     onSelect={() => select(bot)}
                     preview={botPreview(bot)}
+                    status={status(bot)}
                     remove={{
                       label: `Delete ${bot.name}`,
                       onRemove: () => void remove(bot),

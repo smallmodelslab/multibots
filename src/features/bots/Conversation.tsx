@@ -53,7 +53,14 @@ import { MessageCards, useOffered, WorkingOn } from "../slots";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
-import { useComposed } from "../compose";
+import {
+  keepReplying,
+  keepWritten,
+  replyingTo,
+  useComposed,
+  writtenTo,
+  type Draft,
+} from "../compose";
 import {
   endVoiceChat,
   muteVoiceChat,
@@ -61,14 +68,6 @@ import {
   useVoiceChat,
   type VoiceChat,
 } from "./voiceChat";
-
-// What the user had written to each bot and not yet sent, and the message
-// it replies to or edits, kept for the window's session so that leaving
-// the conversation or reloading into an update keeps them.
-const keep = (key: string, value: string) =>
-  value ? sessionStorage.setItem(key, value) : sessionStorage.removeItem(key);
-
-type Draft = { mode: "reply" | "edit"; message: Message } | null;
 
 // A file the user sent, as a card that opens it from the bot's folder.
 export const SentFile = ({
@@ -305,20 +304,16 @@ export const Conversation = ({
   const detail = useBotDetail(bot.id);
   const user = useAppState()?.user ?? "You";
   const authorOf: AuthorOf = (role) => (role === "user" ? user : bot.name);
-  const [text, setTextState] = useState(
-    () => sessionStorage.getItem(`openbots.draft.${id}`) ?? "",
-  );
+  const [text, setTextState] = useState(() => writtenTo(id));
   const setText = (next: string) => {
-    keep(`openbots.draft.${id}`, next);
+    keepWritten(id, next);
     setTextState(next);
   };
   // Replying to a message, or editing one of the user's own, puts the caret
   // in the composer.
-  const [draft, setDraftState] = useState<Draft>(() =>
-    JSON.parse(sessionStorage.getItem(`openbots.replying.${id}`) ?? "null"),
-  );
+  const [draft, setDraftState] = useState<Draft>(() => replyingTo(id));
   const setDraft = (next: Draft) => {
-    keep(`openbots.replying.${id}`, next ? JSON.stringify(next) : "");
+    keepReplying(id, next);
     setDraftState(next);
   };
   const textarea = useRef<HTMLTextAreaElement>(null);

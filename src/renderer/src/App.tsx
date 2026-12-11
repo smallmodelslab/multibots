@@ -1,9 +1,10 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { followPointerLight } from "@wrkrsh/glow/pointer";
 import { Conversation } from "@/features/bots/Conversation";
 import { Details } from "@/features/bots/Details";
-import { markSeen, type Pane, Sidebar } from "@/features/bots/Sidebar";
+import { markRead } from "@/features/bots/seen";
+import { type Pane, Sidebar } from "@/features/bots/Sidebar";
 import { followVoiceChat } from "@/features/bots/voiceChat";
 import { bridge, useAppState, useBots, useRuntime } from "@/features/data";
 import { followChannel } from "@/features/flags";
@@ -102,14 +103,20 @@ export const App = () => {
   }, [bot, bots, link]);
 
   // Its conversation on screen, while the window has the user's attention,
-  // means its newest message is seen.
+  // means its newest message is seen: as each comes, and on coming to it, so
+  // marking it unread meanwhile holds.
+  const shown = pane ? null : bot;
+  const onScreen = useRef(shown);
+  onScreen.current = shown;
+  const newest = shown && `${shown.id} ${shown.last?.id}`;
   useEffect(() => {
-    if (!bot || pane) return;
-    const see = () => document.hasFocus() && markSeen(bot);
+    if (!newest) return;
+    const see = () =>
+      document.hasFocus() && onScreen.current && markRead(onScreen.current);
     see();
     window.addEventListener("focus", see);
     return () => window.removeEventListener("focus", see);
-  }, [bot, pane]);
+  }, [newest]);
 
   // Until the runtime first answers; after, what the window showed stays as
   // the connection comes and goes.
@@ -179,7 +186,7 @@ export const App = () => {
             />
           ) : null)}
       </div>
-      <AlwaysParts bots={bots} hosts={state.hosts} shown={pane ? null : bot} />
+      <AlwaysParts bots={bots} hosts={state.hosts} shown={shown} />
       <Confirmations />
       <SidebarResizer
         onResize={layout.resize}

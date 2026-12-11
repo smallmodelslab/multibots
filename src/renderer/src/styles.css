@@ -426,6 +426,15 @@
   color: var(--text);
 }
 
+/* What a chat asks of the user, or is doing. */
+.chat-row .chat-row-preview.is-asking {
+  color: var(--amber);
+}
+
+.chat-row .chat-row-preview.is-working {
+  color: var(--green);
+}
+
 /* Something unseen: a dot after the time. */
 .chat-row-unread {
   background: var(--focus);

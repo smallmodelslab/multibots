@@ -68,11 +68,12 @@ export const links = (show: () => BrowserWindow) => {
   };
   return {
     open,
-    // A window drew the app; loading again, it has to once more.
+    // A window drew the app; loaded again, it has to once more. A page the
+    // app keeps it from going to starts loading too, so that isn't asked.
     drew: (page: Electron.WebContents) => {
       if (!drawn.has(page)) {
         drawn.add(page);
-        page.once("did-start-loading", () => drawn.delete(page));
+        page.once("did-navigate", () => drawn.delete(page));
       }
       deliver(page);
     },

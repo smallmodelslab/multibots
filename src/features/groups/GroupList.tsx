@@ -128,6 +128,7 @@ export default function GroupList({
             }}
             time={listTime(activity(group), now)}
             unread={
+              place !== group.id &&
               Boolean(last && last.role !== "user") &&
               seen[group.id] !== last?.messageId
             }

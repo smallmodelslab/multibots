@@ -46,6 +46,8 @@ type ChatRowProps = {
   onSelect: () => void;
   // Null while it is still on its way.
   preview: string | null;
+  // What it asks of the user or is doing, in its preview's place.
+  status?: { kind: "asking" | "working"; text: string } | null;
   time: string | null;
   // Something in it the user has not seen, or they marked it unread.
   unread?: boolean;
@@ -60,6 +62,7 @@ const Row = ({
   name,
   onSelect,
   preview,
+  status,
   time,
   unread = false,
 }: ChatRowProps) => (
@@ -69,7 +72,7 @@ const Row = ({
     className={cn(
       "chat-row glow",
       active && "is-active",
-      unread && !active && "is-unread",
+      unread && "is-unread",
     )}
     onClick={onSelect}
     type="button"
@@ -82,12 +85,12 @@ const Row = ({
           {marks}
         </span>
         {time ? <span className="chat-row-time">{time}</span> : null}
-        {unread && !active ? (
+        {unread ? (
           <span aria-label="Unread" className="chat-row-unread" />
         ) : null}
       </span>
-      <span className="chat-row-preview">
-        {preview ?? <span className="placeholder-bar" />}
+      <span className={cn("chat-row-preview", status && `is-${status.kind}`)}>
+        {status?.text ?? preview ?? <span className="placeholder-bar" />}
       </span>
     </span>
   </cards.Trigger>
