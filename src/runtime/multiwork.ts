@@ -207,8 +207,10 @@ export const wakeText = (wake: Envelope) => {
           `The agents ${data(wake.agents)}`,
         ];
       default:
-        // A kind a newer Multiwork sends that this runtime has no words for: the bot reads the
-        // wake whole, where throwing here had Multiwork send it again for a week.
+        // A kind a newer Multiwork sends that this runtime has no words
+        // for: the bot reads the wake whole, where throwing here had the
+        // relay hold it and send it again for a week.
+        wake satisfies never;
         return [`Multiwork woke you. What happened ${data(wake)}`];
     }
   })();
