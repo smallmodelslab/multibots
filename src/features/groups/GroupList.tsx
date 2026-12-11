@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { groupName, type Group } from "../../shared/features/groups";
 import { listTime, previewOf } from "../../shared/preview";
@@ -46,24 +46,6 @@ export default function GroupList({
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  // Cmd or Ctrl with Shift and N starts one from anywhere in the window.
-  const start = useRef(onPlace);
-  start.current = onPlace;
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        !event.shiftKey ||
-        event.key.toLowerCase() !== "n"
-      )
-        return;
-      event.preventDefault();
-      start.current(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
   const count = list?.length;
   useEffect(() => {
     if (count !== undefined) localStorage.setItem(countKey, String(count));

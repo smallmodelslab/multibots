@@ -23,6 +23,9 @@ const held = <D,>(Look: ComponentType<CardProps<D>>) =>
   };
 
 export const voiceWindow: WindowFeature = {
+  // The composer's own: pressed, it starts or stops; held, it stops on
+  // letting go.
+  actions: [{ id: "voice.dictate", keys: ["mod+d"], label: "Voice input" }],
   cards: {
     memo: held<MemoCard>(lazy(async () => ({ default: (await load()).Memo }))),
     voiceChat: held<ChatCard>(

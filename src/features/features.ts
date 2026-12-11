@@ -10,6 +10,7 @@ import { pagesWindow } from "./pages/window";
 import { primaryWindow } from "./primary/window";
 import { rosterWindow } from "./roster/window";
 import { searchWindow } from "./search/window";
+import { shortcutsWindow } from "./shortcuts/window";
 import { skillsWindow } from "./skills/window";
 import { takeoverWindow } from "./takeover/window";
 import { teamWindow } from "./team/window";
@@ -31,6 +32,7 @@ export const features: WindowFeature[] = [
   primaryWindow,
   rosterWindow,
   searchWindow,
+  shortcutsWindow,
   skillsWindow,
   takeoverWindow,
   teamWindow,

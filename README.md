@@ -545,7 +545,17 @@ detail:
   installs and starts the runtime, connects and relays) is Multiwork's
   desktop GUI in Grok Bot's layout, without a bar along the top: pinned bots in a grid over
   the rest of the user's bots, the conversation, and the bot's details beside
-  it.
+  it. Of a long conversation it draws only the part being read
+  (`src/features/bots/reading.ts`).
+- **Sections and hidden bots** (`src/features/roster`) are how the user
+  organises the sidebar: a bot's menu moves it to a section, and hides it in
+  Hidden Bots at the foot, where it works as before. Every server keeps them,
+  and of each section and bot what changed last wins.
+- **Search** (`src/features/search`) goes through what the server it asks has
+  in memory, with no index: ⌘K finds bots, messages, files, links and
+  routines across every chat and opens each where it is, through the newest
+  50,000 messages first and older ones on request, and ⌘F finds words in the
+  chat on screen. ⌘/ lists every shortcut (`src/features/shortcuts`).
 
 ## Security
 
