@@ -816,6 +816,8 @@ export const notesWindow: WindowFeature = {
   (`src/features/mentions`). `Always` is a part with no place of its own, there
   for as long as the window is, such as a dialog that opens over any of it.
   `openBot` (`src/features/open.ts`) opens a bot's conversation from anywhere.
+  `screen` adds to another computer's live screen in a bot's details, and
+  `viewScreen` (`src/features/bots/screen.ts`) shows one live anywhere.
   `featureClient<Commands>(name)` asks the feature's
   commands: `use` shows what one answers, asked again when its server says it
   changed, and `call` asks one now; `useFeatureHold(name)` is why neither can

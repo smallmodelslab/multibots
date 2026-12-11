@@ -21,7 +21,7 @@ import type { DetailsTab as Tab } from "../feature";
 import { useFlag } from "../flags";
 import { Hint } from "../shell/Hint";
 import { CloseIcon, FileIcon } from "../shell/icons";
-import { DetailsSections } from "../slots";
+import { DetailsSections, ScreenParts } from "../slots";
 import { toastError } from "../shell/Toasts";
 import { Button } from "../ui/button";
 import {
@@ -328,7 +328,7 @@ const ComputerTab = ({
           </span>
         </div>
       </Section>
-      <ScreenSection host={host} />
+      <ScreenSection bot={bot} detail={detail} host={host} />
       {server ? (
         <Section title="Folder">
           <Button
@@ -352,10 +352,23 @@ const ComputerTab = ({
 
 // The screen the bot sees and uses: live from another computer; on this one,
 // the user's own, so only what it takes to let bots use it.
-const ScreenSection = ({ host }: { host: Host }) =>
+const ScreenSection = ({
+  bot,
+  detail,
+  host,
+}: {
+  bot: Bot;
+  detail: BotDetail;
+  host: Host;
+}) =>
   host.screen === "ready" && !host.self ? (
     <Section title="Screen">
-      <LiveScreen hostId={host.id} />
+      <div className="grid gap-2">
+        <div className="[grid-area:1/1]">
+          <LiveScreen hostId={host.id} />
+        </div>
+        <ScreenParts bot={bot} detail={detail} host={host} />
+      </div>
     </Section>
   ) : host.screen === "blocked" ? (
     <Section title="Screen">

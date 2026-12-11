@@ -57,6 +57,7 @@ for (const feature of features)
 const sections = features.flatMap(({ details = [], name }) =>
   details.map((section, index) => ({ ...section, key: `${name}:${index}` })),
 );
+const withScreen = features.filter(({ screen }) => screen);
 const withSettings = features.filter(({ settings }) => settings);
 const withSidebar = features.filter(({ sidebar }) => sidebar);
 const withMark = features.filter(({ mark }) => mark);
@@ -226,6 +227,12 @@ export const DetailsSections = ({
       </Part>
     ) : null,
   );
+
+// What the features add to a bot's live screen.
+export const ScreenParts = (bot: { bot: Bot; detail: BotDetail; host: Host }) =>
+  withScreen.map(({ name, screen: Screen }) => (
+    <Part key={name}>{Screen ? <Screen {...bot} /> : null}</Part>
+  ));
 
 export const SettingsSections = (props: SettingsProps) =>
   withSettings.map(({ name, settings: Section }) => (

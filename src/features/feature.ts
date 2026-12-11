@@ -142,6 +142,9 @@ export type WindowFeature = {
     input: string;
     onClose: () => void;
   }>;
+  // What it adds to another computer's screen, live in the details of a bot
+  // there: rows of the grid whose first is the screen.
+  screen?: ComponentType<{ bot: Bot; detail: BotDetail; host: Host }>;
   // Its section in Settings (`SettingsSection`), above Updates; `onSelect`
   // opens a bot's conversation in place of Settings.
   settings?: ComponentType<SettingsProps>;
