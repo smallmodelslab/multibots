@@ -381,6 +381,15 @@ detail:
   copies its look, instructions, voice, the server it runs on and its
   routines, not its conversation or files. The copy's routines are off, as the
   bot copied still runs them, until the user turns them on.
+- **The primary bot** (`src/runtime/features/primary.ts`) is the one the user
+  picks as their main point of contact, with a star after its name. Its
+  instructions say how the user's other bots are doing, for it to hand them
+  work. Every four hours between 9:00 and 21:00 it checks in: a run that only
+  looks, through its conversation, its routines and the connected apps, and
+  says one thing worth offering or, mostly, nothing, which leaves no trace.
+  Nobody asked for it, so a message it writes to someone waits as a draft. A
+  routine it thinks of is a card the user adds or dismisses, and it tells them
+  once of each app that signed them out.
 - **Peers** (`src/runtime/peers.ts`) come from `tailscale status`: the online
   devices of the same Tailscale user, not tagged devices such as shared
   servers. Each client listens on its own tailnet
@@ -430,6 +439,11 @@ page, an email, a webhook's request or a file, can try to steer it into running 
 sending your data elsewhere (prompt injection). Give a bot only the apps you
 would let it act in, and make servers only of computers you would let it
 use.
+
+Your primary bot also reads without being asked: when it checks in, what it
+finds in your connected apps goes to its model. It then has no shell, browser
+or computer, and only those tools of your apps that say they change nothing;
+iMessage is not among them.
 
 Multibots Cloud, when you turn it on, keeps a copy of every bot, with its
 conversation and files, and your pairing code, which lets it run commands on your

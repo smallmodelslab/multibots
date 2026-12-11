@@ -1,0 +1,98 @@
+/* The primary bot's star, after its name in the sidebar. */
+.primary-mark {
+  color: var(--text-secondary);
+  fill: currentColor;
+  flex-shrink: 0;
+}
+
+/* The row that introduces it, whose height opens and closes, below the fade at
+   the top of the list. */
+.primary-row {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 280ms var(--ease),
+    opacity 180ms ease;
+}
+
+.primary-row[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.primary-row > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.primary-row .chat-row {
+  margin-top: 6px;
+}
+
+/* Its star, where a bot's avatar would be. */
+.primary-row-star {
+  align-items: center;
+  background: var(--active);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-shrink: 0;
+  height: 32px;
+  justify-content: center;
+  width: 32px;
+}
+
+.primary-dialog h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0 0 6px;
+  text-align: center;
+}
+
+.primary-dialog p:not(.wizard-error) {
+  color: var(--text-secondary);
+  margin: 0;
+  max-width: 290px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.primary-introduce {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 22px;
+  width: 100%;
+}
+
+.primary-dialog .wizard-choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 12px;
+  max-height: 290px;
+}
+
+.primary-dialog .wizard-choice-name {
+  margin-top: 6px;
+}
+
+.primary-dialog .wizard-foot {
+  justify-content: flex-end;
+}
+
+/* A routine in its card: its name, when, and what it does. */
+.suggested-routine {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+
+.suggested-routine > span {
+  color: var(--text-secondary);
+}
+
+.suggested-routine > p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
