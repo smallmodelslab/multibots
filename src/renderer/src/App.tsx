@@ -102,10 +102,18 @@ export const App = () => {
     openLink(link, { bot, bots });
   }, [bot, bots, link]);
 
+  const onFeature = state
+    ? featurePane(pane, state, setPane, {
+        onClose: () => setDetails(false),
+        onOpen: () => setDetails(true),
+      })
+    : null;
+  // A page of a feature's this window no longer has is no page.
+  const conversation = !pane || (!onFeature && pane.startsWith("feature:"));
   // Its conversation on screen, while the window has the user's attention,
   // means its newest message is seen: as each comes, and on coming to it, so
   // marking it unread meanwhile holds.
-  const shown = pane ? null : bot;
+  const shown = conversation ? bot : null;
   const onScreen = useRef(shown);
   onScreen.current = shown;
   const newest = shown && `${shown.id} ${shown.last?.id}`;
@@ -122,12 +130,6 @@ export const App = () => {
   // the connection comes and goes.
   if (!state || !self) return <RuntimeScreen status={runtime} />;
   const mac = window.multibots.platform === "darwin";
-  const onFeature = featurePane(pane, state, setPane, {
-    onClose: () => setDetails(false),
-    onOpen: () => setDetails(true),
-  });
-  // A page of a feature's this window no longer has is no page.
-  const conversation = !pane || (!onFeature && pane.startsWith("feature:"));
   const shownDetails = Boolean(
     details && (conversation ? bot && host : onFeature?.details),
   );

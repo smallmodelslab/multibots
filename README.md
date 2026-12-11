@@ -452,9 +452,10 @@ detail:
   each open one hears of every bot, whichever server runs it, and tells the
   user once, when a bot has answered or waits for them, if they are at that
   computer (used in the last two minutes, and not by a bot), the bot's chat
-  isn't in front of them and the bot's are on. Back at a computer, they are told there of what
-  came meanwhile. The switch, which the bot turns too when asked, and how far
-  the user has seen each bot are kept in the folder the bots share
+  isn't in front of them and the bot's are on. Back at a computer, they are
+  told there of what came meanwhile. What bots say in a group chat is marked in
+  the sidebar alone. The switch, which the bot turns too when asked, and how
+  far the user has seen each bot are kept in the folder the bots share
   (`notifications.json`), so what they read on one computer is read on all.
 - **Links** to a bot's chat are `multibots://app/v1/prompt?id=…&text=…`, the
   text put in the message box for the user to send, or the same after the #

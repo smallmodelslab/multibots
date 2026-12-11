@@ -415,6 +415,7 @@ export const draftsFeature = defineFeature<DraftsCommands>({
   },
   drafts,
   name: "drafts",
+  quiet: ["off"],
   sends: { plugins: sendByApp },
   // Off, the user has no draft to turn them on from.
   tools: async ({ botId, host }): Promise<ToolSet> =>

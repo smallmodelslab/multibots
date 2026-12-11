@@ -342,6 +342,7 @@ const cleanName = (name: string) => name.trim().slice(0, 60) || null;
 
 export const groups = defineFeature<GroupsCommands>({
   name: "groups",
+  quiet: ["get", "list"],
 
   prompt: async (run) => {
     const mine = await groupsOf(run);

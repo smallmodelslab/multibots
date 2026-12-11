@@ -221,6 +221,7 @@ export const skills = defineFeature<SkillsCommands>({
     await choose(host, botId, choices);
   },
   name: "skills",
+  quiet: ["choices", "library", "read"],
   prompt: async ({ botId, host }) => {
     const all = await library(host);
     if (!all.length) return "";

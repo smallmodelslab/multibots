@@ -156,7 +156,8 @@ export const notifications: AppFeature = {
           news.delete(bot.id);
           continue;
         }
-        if (bot.working) {
+        // At work in a group chat, it has said here what it had to.
+        if (bot.working && !bot.workingOn) {
           if (fresh.asked === null) continue;
           const left = fresh.asked + askedMs - Date.now();
           if (left > 0) {
@@ -247,7 +248,8 @@ export const notifications: AppFeature = {
                 asked: Date.now(),
                 ready: null,
               });
-            else if (now.last !== before.last)
+            // What another bot wrote to it is for it to answer.
+            else if (now.last !== before.last && !bot.last?.from)
               news.set(bot.id, {
                 asked: null,
                 ready: null,

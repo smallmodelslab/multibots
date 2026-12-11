@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { can, featuresHold, type Bot } from "@wrkrsh/multibots-runtime";
+import type { Bot } from "@wrkrsh/multibots-runtime";
 import { notifies } from "../../shared/features/notifications";
-import { messageOf, useAppState } from "../data";
+import { messageOf, useFeatureHold } from "../data";
 import { Section } from "../bots/Section";
 import { Hint } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";
@@ -14,14 +14,7 @@ const label = "When it answers or needs you";
 // Whether the user is told when the bot answers or waits for them, on the
 // computer they are at.
 const NotificationsSection = ({ bot }: { bot: Bot }) => {
-  const hosts = useAppState()?.hosts ?? [];
-  const servers = hosts.filter(({ server }) => server);
-  // A server is online while a bot's details show.
-  const hold =
-    featuresHold(hosts) ??
-    (servers.some((each) => can(each, "notifications"))
-      ? null
-      : `Update Multibots on ${servers[0]?.name} first.`);
+  const hold = useFeatureHold("notifications");
   return (
     <Section title="Notifications">
       {hold ? (

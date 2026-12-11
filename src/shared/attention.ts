@@ -31,9 +31,11 @@ export const after = (before: number | undefined) =>
 // Whether one says more than another: the one that came later.
 export const laterSeen = (a: Seen, b: Seen | undefined) => !b || a.at > b.at;
 
-// Whether a bot said something the user hasn't seen, or they marked it
-// unread and haven't written to it since.
-export const unread = ({ last }: Pick<Bot, "last">, seen: Seen | undefined) =>
-  seen?.id === null
-    ? !(last?.role === "user" && last.at > seen.at)
-    : Boolean(last) && last!.role !== "user" && seen?.id !== last!.id;
+// Whether a bot said something the user hasn't seen, or another of their bots
+// did to it, or they marked it unread and haven't written to it since.
+export const unread = ({ last }: Pick<Bot, "last">, seen: Seen | undefined) => {
+  const theirs = last?.role === "user" && !last.from;
+  return seen?.id === null
+    ? !(theirs && last.at > seen.at)
+    : Boolean(last) && !theirs && seen?.id !== last!.id;
+};
