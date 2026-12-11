@@ -5,13 +5,13 @@
 
 type Read = {
   avatar: string;
+  starts: string[][];
   template: {
     instructions: string;
     name: string;
     routines: { instructions: string; title: string }[];
     skills: { content: string; description: string; name: string }[];
   };
-  when: string[];
 };
 
 const escape = (text: string) =>
@@ -22,7 +22,7 @@ const section = (title: string, parts: string[]) =>
 
 const told = (text: string) => `<p class="told">${escape(text)}</p>`;
 
-const shared = (id: string, { avatar, template, when }: Read) => {
+const shared = (id: string, { avatar, starts, template }: Read) => {
   const { instructions, name, routines, skills } = template;
   return `<div class="face" aria-hidden="true">${avatar}</div>
 <h1>${escape(name)}</h1>
@@ -34,7 +34,7 @@ ${section(
   "Routines",
   routines.map(
     ({ instructions, title }, index) =>
-      `<div class="part"><h3>${escape(title)}</h3><p class="muted">${escape(when[index] ?? "")}</p>${told(instructions)}</div>`,
+      `<div class="part"><h3>${escape(title)}</h3>${(starts[index] ?? []).map((start) => `<p class="muted">${escape(start)}</p>`).join("")}${told(instructions)}</div>`,
   ),
 )}
 ${section(

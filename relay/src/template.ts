@@ -3,11 +3,10 @@ import { DurableObject } from "cloudflare:workers";
 import { renderAvatar } from "../../src/features/avatars/artwork";
 import { samplePose } from "../../src/features/avatars/motion";
 import {
-  scheduleIn,
+  startsOf,
   templateSchema,
   type Template as Shared,
 } from "../../src/shared/features/templates";
-import { describeSchedule } from "../../src/shared/schedule";
 import type { Env } from "./env";
 
 // A bot its user shares as a copy (./index.ts), kept until they turn its link
@@ -29,17 +28,15 @@ export class Template extends DurableObject<Env> {
   }
 
   // The template, and what its page (site/worker.ts) draws of it: the bot's
-  // face and when its routines run.
+  // face and what starts each of its routines.
   async read() {
     const kept = await this.ctx.storage.get<string>("template");
     if (kept === undefined) return null;
     const template = JSON.parse(kept) as Shared;
     return JSON.stringify({
       avatar: renderAvatar(template.appearance, samplePose(0)),
+      starts: template.routines.map((routine) => startsOf(routine, "UTC")),
       template,
-      when: template.routines.map(({ schedule }) =>
-        describeSchedule(scheduleIn(schedule, "UTC"), null),
-      ),
     });
   }
 

@@ -316,6 +316,17 @@ const compared = (seen: { [id: string]: string }, items: Item[]) => {
 const whyOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+const textOfWatch = (spec: Watch) => {
+  const minutes = minutesOf(spec);
+  const every =
+    minutes % 60
+      ? `${minutes} min`
+      : minutes === 60
+        ? "hour"
+        : `${minutes / 60} hours`;
+  return `${spec.what[0]!.toUpperCase()}${spec.what.slice(1)}, checked every ${every}`;
+};
+
 export const watch = defineTrigger<Watch>({
   about:
     "Something in an app or on a web page with no trigger of its own: it is checked on an interval, without you, and the routine starts when it has changed. What is there now counts as seen. Try the source yourself first, and give it an id and fields where you can. Each item to narrow by `where` has `change` (new, changed or gone) and `item`, with the item's fields in it, as “item.status”.",
@@ -350,16 +361,13 @@ export const watch = defineTrigger<Watch>({
   },
   input,
   matches: (spec, { id }) => id.startsWith(`${specKey(spec)}:`),
-  text: (spec) => {
-    const minutes = minutesOf(spec);
-    const every =
-      minutes % 60
-        ? `${minutes} min`
-        : minutes === 60
-          ? "hour"
-          : `${minutes / 60} hours`;
-    return `${spec.what[0]!.toUpperCase()}${spec.what.slice(1)}, checked every ${every}`;
-  },
+  // A command would run on their computer with no model to look at it first,
+  // and a tool is of an app they may not have.
+  shared: (spec) =>
+    spec.source.kind === "page"
+      ? `${textOfWatch(spec)}: ${spec.source.url}`
+      : null,
+  text: textOfWatch,
 });
 
 // A watch is looked at on the beats of its interval, the same on every server

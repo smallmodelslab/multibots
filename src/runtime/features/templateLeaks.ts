@@ -93,7 +93,8 @@ export const leaksIn = ({ instructions, name, routines, skills }: Template) => [
   ...inText(instructions, "its instructions"),
   ...routines.flatMap((routine) =>
     inText(
-      `${routine.title}\n${routine.instructions}`,
+      // With what starts it: a page's address, or a customer's name.
+      `${routine.title}\n${routine.instructions}\n${JSON.stringify(routine.triggers)}`,
       `the routine “${routine.title}”`,
     ),
   ),

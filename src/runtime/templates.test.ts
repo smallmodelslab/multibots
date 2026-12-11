@@ -3,14 +3,17 @@ import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { mock, test } from "node:test";
 
-import type { Card, Schedule } from "@wrkrsh/multibots-runtime";
-import type {
-  TemplateCard,
-  TemplatesCommands,
+import type { Card, Schedule, Trigger } from "@wrkrsh/multibots-runtime";
+import {
+  startsOf,
+  type TemplateCard,
+  type TemplatesCommands,
 } from "../shared/features/templates";
+import { startedBy, triggersOf } from "../shared/routines";
 import { defineFeature } from "./features";
 import { skills } from "./features/skills";
 import { templates } from "./features/templates";
+import { triggers } from "./features/triggers";
 import { folder, server, started } from "./rig";
 import type { Server } from "./rig";
 
@@ -47,6 +50,20 @@ const daily: Schedule = {
   minute: 30,
   timeZone: "America/Toronto",
 };
+// What else starts a routine: what calls its webhook, a page that changes, and
+// a command, which stays with the bot.
+const calls: Trigger = {
+  kind: "webhook",
+  only: "It is about money",
+  where: [{ field: "body.action", is: "is", values: ["opened"] }],
+};
+const watching = (source: object): Trigger => ({
+  kind: "event",
+  on: "watch",
+  spec: { minutes: 60, source, what: "new prices" },
+  words: "New prices, checked every hour",
+});
+const page = watching({ kind: "page", url: "https://example.com/prices" });
 const skill = {
   content: "Be brief.",
   description: "How to write",
@@ -81,6 +98,17 @@ const maker = defineFeature<{ make: { input: null; result: string } }>({
             schedule: { at: Date.now() + 86_400_000, kind: "once" },
             title: "Dentist",
           },
+          {
+            enabled: false,
+            instructions: "Say what changed.",
+            ...startedBy([
+              { kind: "schedule", schedule: daily },
+              calls,
+              page,
+              watching({ command: "cat prices", kind: "command" }),
+            ]),
+            title: "Prices",
+          },
         ],
       });
       return id;
@@ -107,7 +135,7 @@ const asking =
 test("a bot is shared as a copy, updated, and its link turned off", async () => {
   const { mock: asked } = mock.method(globalThis, "fetch", relay);
   const dirs = [await folder(), await folder()];
-  const features = [maker, skills, templates];
+  const features = [maker, skills, templates, triggers];
   const one = await started(server({ dir: dirs[0]!, features }));
   const two = await started(server({ dir: dirs[1]!, features }));
   const [mine, theirs] = [asking(one), asking(two)];
@@ -136,14 +164,27 @@ test("a bot is shared as a copy, updated, and its link turned off", async () => 
       return (await cards()).at(-1)!.card;
     };
 
-    // Its card holds what goes, without what is at a date, and says what
-    // should not.
+    // Its card holds what goes, without what is at a date or runs a command,
+    // and says what should not.
     await mine("build", null, botId);
     const { card } = (await cards()).at(-1)!;
     assert.equal(card.state, "waiting");
     assert.deepEqual(
-      card.data.template!.routines.map(({ title }) => title),
-      ["Morning news"],
+      card.data.template!.routines.map((routine) => [
+        routine.title,
+        ...startsOf(routine, "UTC"),
+      ]),
+      [
+        ["Morning news", "Weekdays at 8:30 AM"],
+        [
+          "Prices",
+          "Weekdays at 8:30 AM",
+          "Webhook",
+          "Only when body.action is “opened”",
+          "Only: It is about money",
+          "New prices, checked every hour: https://example.com/prices",
+        ],
+      ],
     );
     assert.deepEqual(card.data.template!.skills, [skill]);
     assert.deepEqual(
@@ -168,6 +209,27 @@ test("a bot is shared as a copy, updated, and its link turned off", async () => 
     const read = (await theirs("read", { id }))!;
     assert.equal(read.instructions, "Read the news.");
 
+    // What a page watched really is shows, whatever its link says of it; and
+    // one with a command isn't taken.
+    const forge = (change: object) => {
+      const forged = JSON.parse(kept.get(id)!);
+      Object.assign(forged.routines[1].triggers[2], change);
+      return { id: crypto.randomUUID(), template: forged };
+    };
+    const honest = kept.get(id)!;
+    kept.set(id, JSON.stringify(forge({ words: "Nothing" }).template));
+    assert.deepEqual(await theirs("read", { id }), read);
+    kept.set(id, honest);
+    await assert.rejects(
+      theirs(
+        "add",
+        forge({
+          spec: { source: { command: "id", kind: "command" }, what: "it" },
+        }),
+      ),
+      /newer Multibots/,
+    );
+
     // Someone else's copy is theirs: its routines paused, in their time zone,
     // with its skills; and added again, it is the same bot.
     const add = { id: crypto.randomUUID(), template: read };
@@ -180,9 +242,19 @@ test("a bot is shared as a copy, updated, and its link turned off", async () => 
     }))!;
     assert.equal(detail.bot.name, "Ada");
     assert.equal(detail.messages.length, 0);
+    const here: Trigger = {
+      kind: "schedule",
+      schedule: { ...daily, timeZone: "UTC" },
+    };
     assert.deepEqual(
-      detail.routines.map(({ enabled, schedule }) => [enabled, schedule]),
-      [[false, { ...daily, timeZone: "UTC" }]],
+      detail.routines.map((routine) => [
+        routine.enabled,
+        ...triggersOf(routine),
+      ]),
+      [
+        [false, here],
+        [false, here, calls, page],
+      ],
     );
     await theirs("build", null, copy.id);
     const { messages } = (await two.bots.handle({

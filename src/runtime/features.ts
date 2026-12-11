@@ -346,10 +346,13 @@ export type RoutineEvent = {
 // *@example.com"). `matches` says whether something that happened is what one
 // waits for, all of the kind without it. `check` tries one before the routine
 // is kept, failing with why it can't be, and answers what to tell the bot.
+// `shared` says one that goes with a bot the user shares with someone else, with
+// all they should see before they take it; null, or without it, it stays here.
 export type TriggerKind<S = unknown> = {
   about: string;
   input: z.ZodType<S>;
   text: (spec: S) => string;
+  shared?: (spec: S) => string | null;
   matches?: (spec: S, event: RoutineEvent) => boolean;
   check?: (
     spec: S,

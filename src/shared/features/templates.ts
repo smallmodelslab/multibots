@@ -1,7 +1,12 @@
-import type { Bot, Schedule } from "@wrkrsh/multibots-runtime";
+import {
+  routineLimits,
+  type Bot,
+  type Trigger,
+} from "@wrkrsh/multibots-runtime";
 import { z } from "zod";
 
 import { appearanceSchema } from "../../features/avatars/appearance";
+import { describeOne } from "../routines";
 
 // A bot as its user shares it, for someone else to start from the same: how it
 // looks, its instructions, its routines and its skills; never its
@@ -22,10 +27,35 @@ const scheduleSchema = z.discriminatedUnion("kind", [
     days: z.array(day).min(1).max(7),
     from: minuteOfDay,
     kind: z.literal("every"),
-    minutes: z.number().int().min(15).max(1440),
+    minutes: z.number().int().min(routineLimits.minutes).max(1440),
     until: minuteOfDay,
   }),
-  z.object({ kind: z.literal("webhook") }),
+]);
+const narrowed = {
+  only: z.string().optional(),
+  where: z
+    .array(
+      z.object({
+        field: z.string(),
+        is: z.enum(["is", "isNot", "contains", "lacks"]),
+        values: z.array(z.string()),
+      }),
+    )
+    .optional(),
+};
+// What starts a routine: for a webhook, one of the copy's own; for what a
+// feature has it wait for, what its kind says may go (`TriggerKind.shared`),
+// and `words`, how that says it.
+const triggerSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("schedule"), schedule: scheduleSchema }),
+  z.object({ kind: z.literal("webhook"), ...narrowed }),
+  z.object({
+    kind: z.literal("event"),
+    on: z.string(),
+    spec: z.unknown(),
+    words: z.string(),
+    ...narrowed,
+  }),
 ]);
 
 export const templateSchema = z.object({
@@ -36,11 +66,11 @@ export const templateSchema = z.object({
     .array(
       z.object({
         instructions: z.string(),
-        schedule: scheduleSchema,
         title: z.string().min(1).max(200),
+        triggers: z.array(triggerSchema).min(1).max(routineLimits.triggers),
       }),
     )
-    .max(20),
+    .max(routineLimits.routines),
   skills: z
     .array(
       z.object({
@@ -59,15 +89,29 @@ export const templateLimit = 256 * 1024;
 // A template's id, as its link has it.
 export const templateId = /^[0-9a-f]{32}$/;
 
-// A template's schedule in a time zone; and a bot's as a template has it, null
+// A template's trigger in a time zone; and a bot's as a template has it, null
 // for what is its user's own, such as a date.
-export const scheduleIn = (
-  schedule: Template["routines"][number]["schedule"],
+export type SharedTrigger = Template["routines"][number]["triggers"][number];
+export const triggerIn = (trigger: SharedTrigger, timeZone: string): Trigger =>
+  trigger.kind === "schedule"
+    ? { ...trigger, schedule: { ...trigger.schedule, timeZone } }
+    : trigger;
+export const triggerOf = (trigger: Trigger): SharedTrigger | null =>
+  triggerSchema.safeParse(trigger).data ?? null;
+
+// What starts a template's routine, a line each, with what narrows it.
+export const startsOf = (
+  { triggers }: Template["routines"][number],
   timeZone: string,
-): Schedule =>
-  schedule.kind === "webhook" ? schedule : { ...schedule, timeZone };
-export const scheduleOf = (schedule: Schedule) =>
-  scheduleSchema.safeParse(schedule).data ?? null;
+) =>
+  triggers.flatMap((trigger) => {
+    const { narrowed, text } = describeOne(
+      triggerIn(trigger, timeZone),
+      null,
+      undefined,
+    );
+    return [text, ...narrowed];
+  });
 
 // What looks like it should not be shared, where in the template it is, and
 // enough of it for the user to find it.

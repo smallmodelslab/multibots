@@ -3,18 +3,25 @@ import { z } from "zod";
 
 import type { GrokRecipe } from "@wrkrsh/multibots-runtime";
 import { appearanceOf } from "../../features/avatars/appearance";
+import { startedBy, triggersOf } from "../../shared/routines";
 import { templateLink } from "../../shared/templateLink";
 import {
-  scheduleIn,
-  scheduleOf,
   templateId,
   templateLimit,
   templateSchema,
+  triggerIn,
+  triggerOf,
+  type SharedTrigger,
   type Template,
   type TemplateCard,
   type TemplatesCommands,
 } from "../../shared/features/templates";
-import { defineCard, defineFeature, type FeatureHost } from "../features";
+import {
+  defineCard,
+  defineFeature,
+  type FeatureHost,
+  type TriggerKind,
+} from "../features";
 import { fromRecipe } from "../grokBot";
 import { relay } from "../relay";
 import { hookId } from "../webhook";
@@ -118,6 +125,39 @@ const letGo = async (host: FeatureHost, secret: string) => {
   void clear(host).catch(() => {});
 };
 
+// A trigger a feature adds as it goes in a template, saying what its kind does
+// of it, whatever the template says; null for one that doesn't go in one, or
+// that this server doesn't know.
+const eventIn = (
+  host: FeatureHost,
+  { on, spec }: { on: string; spec?: unknown },
+) => {
+  const kind = host.routines.kinds.get(on) as TriggerKind | undefined;
+  const read = kind?.input.safeParse(spec);
+  const words = read?.success && kind?.shared?.(read.data);
+  return words ? { spec: read.data, words } : null;
+};
+
+// A template from elsewhere.
+const readIn = (host: FeatureHost, given: unknown): Template => {
+  const { data: template } = templateSchema.safeParse(given);
+  const tooNew = () =>
+    new Error("This bot takes a newer Multibots. Update, then retry.");
+  if (!template) throw tooNew();
+  return {
+    ...template,
+    routines: template.routines.map((routine) => ({
+      ...routine,
+      triggers: routine.triggers.map((trigger) => {
+        if (trigger.kind !== "event") return trigger;
+        const event = eventIn(host, trigger);
+        if (!event) throw tooNew();
+        return { ...trigger, ...event };
+      }),
+    })),
+  };
+};
+
 // What the bot is now, as a template.
 const templateOf = async (
   host: FeatureHost,
@@ -130,12 +170,18 @@ const templateOf = async (
     appearance: appearanceOf(bot),
     instructions: profile.description,
     name: profile.name,
-    routines: host.bots
-      .routines(botId)
-      .flatMap(({ instructions, schedule, title }) => {
-        const shared = scheduleOf(schedule);
-        return shared ? [{ instructions, schedule: shared, title }] : [];
-      }),
+    routines: host.routines.of(botId).flatMap((routine) => {
+      const { instructions, title } = routine;
+      const triggers = triggersOf(routine).flatMap(
+        (trigger): SharedTrigger[] => {
+          const shared = triggerOf(trigger);
+          if (shared?.kind !== "event") return shared ? [shared] : [];
+          const event = eventIn(host, shared);
+          return event ? [{ ...shared, ...event }] : [];
+        },
+      );
+      return triggers.length ? [{ instructions, title, triggers }] : [];
+    }),
     skills,
   } satisfies Template);
   if (!template || Buffer.byteLength(JSON.stringify(template)) > templateLimit)
@@ -233,8 +279,10 @@ export const templates = defineFeature<TemplatesCommands>({
   },
   commands: {
     add: async ({ id, template }, { host }) => {
-      const { appearance, instructions, name, routines, skills } =
-        templateSchema.parse(template);
+      const { appearance, instructions, name, routines, skills } = readIn(
+        host,
+        template,
+      );
       const recipe: GrokRecipe = {
         memory: [],
         plugins: [],
@@ -245,6 +293,7 @@ export const templates = defineFeature<TemplatesCommands>({
       const { files, instructions: told } = fromRecipe(recipe);
       const { hue, ...accessories } = appearance;
       const timeZone = host.timeZone();
+      const { kinds } = host.routines;
       return host.bots.create({
         accessories,
         files,
@@ -253,11 +302,21 @@ export const templates = defineFeature<TemplatesCommands>({
         instructions: told,
         name,
         recipe,
-        routines: routines.map(({ instructions, schedule, title }) => ({
+        routines: routines.map(({ instructions, title, triggers }) => ({
           // Until the user turns it on.
           enabled: false,
           instructions,
-          schedule: scheduleIn(schedule, timeZone),
+          ...startedBy(
+            triggers.map((each) => {
+              const trigger = triggerIn(each, timeZone);
+              return trigger.kind === "event"
+                ? {
+                    ...trigger,
+                    words: kinds.get(trigger.on)!.text(trigger.spec),
+                  }
+                : trigger;
+            }),
+          ),
           title,
         })),
       });
@@ -277,17 +336,12 @@ export const templates = defineFeature<TemplatesCommands>({
       await keep(host, botId!, { ...kept, waiting: id });
       return null;
     },
-    read: async ({ id }) => {
+    read: async ({ id }, { host }) => {
       if (!templateId.test(id)) return null;
       const answer = await ask(id);
       if (answer.status === 404) return null;
       const { template } = (await answer.json()) as { template: unknown };
-      const read = templateSchema.safeParse(template);
-      if (!read.success)
-        throw new Error(
-          "This bot takes a newer Multibots. Update, then retry.",
-        );
-      return read.data;
+      return readIn(host, template);
     },
     remove: async (_input, { botId, host }) => {
       const { cards = [], secret, waiting } = await keptOf(host, botId!);

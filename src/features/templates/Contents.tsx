@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
-import { describeSchedule } from "../../shared/schedule";
-import { scheduleIn, type Template } from "../../shared/features/templates";
+import { startsOf, type Template } from "../../shared/features/templates";
 import { SquircleAvatar, useAvatar } from "../avatars/SquircleAvatar";
 import "./templates.css";
 
@@ -33,13 +32,15 @@ export const Contents = ({
         </Part>
         {routines.length ? (
           <Part title="Routines">
-            {routines.map(({ instructions, schedule, title }, index) => (
+            {routines.map((routine, index) => (
               <div key={index}>
-                <strong>{title}</strong>
-                <span className="template-note">
-                  {describeSchedule(scheduleIn(schedule, timeZone), null)}
-                </span>
-                <p>{instructions}</p>
+                <strong>{routine.title}</strong>
+                {startsOf(routine, timeZone).map((start, index) => (
+                  <span className="template-note" key={index}>
+                    {start}
+                  </span>
+                ))}
+                <p>{routine.instructions}</p>
               </div>
             ))}
           </Part>
