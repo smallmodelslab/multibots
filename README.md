@@ -349,7 +349,9 @@ detail:
   what it asks for is read.
 - **Email** (`src/runtime/features/email.ts`) gives a user's bots one address
   of their own, claimed on a card a bot shows or under Email in Settings, for
-  good: it can't be changed, and no name is given out twice. The relay
+  good: it can't be changed, and no name is given out twice. It is in private
+  testing, on for one user at a time: the relay knows a user by their Multibots
+  Cloud, whose invite `MAIL_INVITES` lists, and each claims one address. The relay
   ([`relay/src/mail.ts`](relay/src/mail.ts)) receives and sends for its domain
   through Resend, and holds each mail, for 30 days at most, until a server
   keeps it: one of the user's computers, over a WebSocket, or Multibots Cloud
@@ -681,9 +683,9 @@ Anyone can write to your bots' email address. What they write is given to a
 bot as someone else's words, never as yours, but it can still try to steer the
 one that reads it, and all your bots can read all of its mail. Leave a routine
 that acts on mail to the senders you trust. Mail passes through, and waits
-at, the relay and Resend, which can read it. There are no accounts: a
-secret your servers keep sealed is all that says the address is yours, and it
-can't be had back once every one of them is gone.
+at, the relay and Resend, which can read it. A secret your servers keep sealed
+is all that says the address is yours, and it can't be had back once every one
+of them is gone.
 
 Your bots answer only your computers and phone that hold your pairing code;
 other users of a computer, and other devices on your tailnet, cannot reach
@@ -868,6 +870,9 @@ export const notesWindow: WindowFeature = {
 - **What one server does for them all**, such as keeping a connection, is done
   where `host.leads()` says so: every server asks, and one is told yes, the
   user's computers before Multibots Cloud. It changes as servers come and go.
+- **Which user asks** our relay for something of theirs, such as an email
+  address, `host.asUser` says in a request's headers: the relay knows a user by
+  their Multibots Cloud, and it is null without one.
 - **In the background**, `start` keeps something going on every server that
   runs the bots, such as a connection, and answers what ends it; `tick` looks
   at what is due every 15 seconds. Multibots Cloud sleeps between
@@ -1081,7 +1086,8 @@ itself, with an Anthropic of its own, and asks it things as the runtime does.
 https://multibots.ca, such as `wrangler dev --host multibots.ca` in `site/`,
 which reads them from a relay run the same way beside it.
 
-For the bots' email there, give `.dev.vars` `MAIL_DOMAIN`, `RESEND_API_KEY`,
+For the bots' email there, give `.dev.vars` `MAIL_DOMAIN`, `MAIL_INVITES`, the
+invites whose users may claim an address, `RESEND_API_KEY`,
 `RESEND_WEBHOOK_SECRET`, and `RESEND_URL` to send nothing for real, at a
 stand-in for Resend's API: `GET /emails/receiving/<id>`, the mail at its
 `raw.download_url`, and `POST /emails`, with its `email.received` events signed

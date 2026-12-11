@@ -258,6 +258,12 @@ export type FeatureHost = {
   // Whether this server sleeps between what wakes it, as Multibots Cloud
   // does: it keeps no connection open, and looks when `next` says instead.
   sleeps: boolean;
+  // The headers that say to our relay which user asks, whom their Multibots
+  // Cloud stands for there, as there are no accounts; null without one.
+  asUser: (request: {
+    method: string;
+    path: string;
+  }) => Record<string, string> | null;
   // Whether this server writes a bot now.
   writes: (botId: string) => boolean;
   // Changes what is kept of a bot this server writes in the bot's turn, for
@@ -840,6 +846,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             .map(({ cloud, id, name }) => ({ cloud, id, name })),
         routines: { ...base.routines, kinds: triggers },
         shell: base.shell,
+        asUser: base.asUser,
         sleeps: base.sleeps,
         timeZone: base.timeZone,
         tools: (botId, signal) => base.tools(feature, botId, signal),

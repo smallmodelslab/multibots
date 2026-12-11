@@ -89,6 +89,7 @@ import {
   fireCommand,
   type BotCommand,
   type Feature,
+  type FeatureHost,
   type Features,
   type NewBot,
   type RoutineEvent,
@@ -628,6 +629,8 @@ export class Bots {
       // closed. One that sleeps between, as Multibots Cloud does, calls
       // `tick` when it wakes, and sleeps until `next`.
       timers: boolean;
+      // Whose servers these are, to our relay (`FeatureHost.asUser`).
+      asUser: FeatureHost["asUser"];
       shell: Shell;
       replica: Replica;
       servers: () => Server[];
@@ -821,6 +824,7 @@ export class Bots {
         );
       },
       leads: (feature) => this.leads(feature),
+      asUser: options.asUser,
       sleeps: !options.timers,
       dir: options.dir,
       disk: options.disk,

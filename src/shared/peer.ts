@@ -73,6 +73,27 @@ export const signRequest = (
 
 export const skewMs = 5 * 60_000;
 
+// The headers that say to the relay whose request another than to a cloud is,
+// as for the bots' email address: there the user's cloud stands for them, so
+// it is signed as one to the cloud at `address` is.
+export const userHeaders = (
+  address: string,
+  code: string,
+  request: { method: string; path: string },
+) => {
+  const at = String(Date.now());
+  return {
+    "x-openbots-at": at,
+    "x-openbots-cloud": cloudId(address),
+    "x-openbots-signature": signRequest(code, {
+      ...request,
+      address,
+      at,
+      body: "",
+    }),
+  };
+};
+
 // What the computer answering a signed request sends back with its answer.
 export const proofOf = (code: string, signature: string) =>
   mac(code, `answer\n${signature}`);

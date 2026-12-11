@@ -24,6 +24,7 @@ import {
   beat,
   goneStatus,
   urlOf,
+  userHeaders,
   type FromCloud,
   type HostEvent,
   type HostInfo,
@@ -32,7 +33,7 @@ import {
 import { storedDisk } from "./disk";
 import type { Env } from "./env";
 import { home, hookListener, hosted, largest, requestLimit } from "./hosted";
-import { json, messageOf, signed } from "./http";
+import { json, messageOf, signed, verify } from "./http";
 import worker from "./index";
 import { endSandbox, sandboxShell } from "./shell";
 
@@ -228,6 +229,7 @@ export class Cloud extends DurableObject<Env> {
         replica.has(basename(dirname(folder)), "bot.json"),
       ),
       timeZone: () => setup.timeZone,
+      asUser: (request) => userHeaders(place.address, setup.code, request),
       webhooks: this.hooks.webhooks,
     });
     const route = router({
@@ -301,6 +303,14 @@ export class Cloud extends DurableObject<Env> {
   }
 
   // A computer's request, its path from "/openbots" on.
+  // Whether a request is the user's: signed with their pairing code, for this
+  // cloud, just now. Gives its signature.
+  signed(request: Parameters<typeof verify>[2]) {
+    if (!this.server) return null;
+    const { place, setup } = this.server;
+    return verify(setup.code, place.address, request);
+  }
+
   override async fetch(request: Request) {
     const { server } = this;
     if (!server) return new Response(null, { status: goneStatus });

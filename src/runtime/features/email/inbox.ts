@@ -70,7 +70,12 @@ const unreached = "Multibots' mail service can't be reached. Try again.";
 const ask = (
   host: FeatureHost,
   path: string,
-  { method = "GET", secret, ...init }: RequestInit & { secret?: string } = {},
+  {
+    asUser = false,
+    method = "GET",
+    secret,
+    ...init
+  }: RequestInit & { asUser?: boolean; secret?: string } = {},
 ) =>
   fetch(`${relay}/mail${path}`, {
     ...init,
@@ -78,6 +83,7 @@ const ask = (
       ...(secret ? { authorization: `Bearer ${secret}` } : {}),
       // Multibots Cloud has no address of its own to be told from others by.
       ...(host.sleeps ? { "x-cloud": host.id } : {}),
+      ...(asUser ? host.asUser({ method, path: `/mail${path}` }) : {}),
     },
     method,
     signal: AbortSignal.timeout(120_000),
@@ -95,16 +101,35 @@ const said = async <T>(answer: Promise<Response>) => {
   return body;
 };
 
-const closed = "Email addresses aren't open yet.";
-// Where a new address would be, null until there is such a place.
-export const domainOf = async (host: FeatureHost) =>
-  (await said<{ domain: string | null }>(ask(host, ""))).domain;
+// Where a new address would be, null until there is such a place, and why the
+// user can't claim one, or null: it is on for some of the users of Multibots
+// Cloud, which is what the relay knows a user by.
+export const opening = async (host: FeatureHost) => {
+  const { allowed, domain } = await said<{
+    allowed: boolean;
+    domain: string | null;
+  }>(ask(host, "", { asUser: true }));
+  return {
+    closed: !domain
+      ? "Email addresses aren't open yet"
+      : allowed
+        ? null
+        : host.asUser({ method: "GET", path: "/mail" })
+          ? "Email addresses are in private testing, and aren't on for you yet"
+          : "Email addresses are in private testing with Multibots Cloud: turn it on first",
+    domain,
+  };
+};
+const mustBeOpen = async (host: FeatureHost) => {
+  const { closed } = await opening(host);
+  if (closed) throw new Error(`${closed}.`);
+};
 
 // What an address of this name would be, once it is sure it can be had.
 export const free = async (host: FeatureHost, name: string) => {
   const fault = nameFault(name);
   if (fault) throw new Error(fault);
-  if (!(await domainOf(host))) throw new Error(closed);
+  await mustBeOpen(host);
   const { address, free } = await said<{ address: string; free: boolean }>(
     ask(host, `/${name}`),
   );
@@ -123,7 +148,7 @@ export const claim = async (host: FeatureHost, name: string) => {
   }
   const fault = nameFault(name);
   if (fault) throw new Error(fault);
-  if (!(await domainOf(host))) throw new Error(closed);
+  await mustBeOpen(host);
   const { secret } = await host.shared.update<{ secret: string }>(
     secretFile,
     { secret: "" },
@@ -131,7 +156,7 @@ export const claim = async (host: FeatureHost, name: string) => {
       kept.secret ? kept : { secret: randomBytes(32).toString("base64url") },
   );
   const { address } = await said<{ address: string }>(
-    ask(host, `/${name}`, { method: "PUT", secret }),
+    ask(host, `/${name}`, { asUser: true, method: "PUT", secret }),
   );
   await host.shared.write(addressFile, { address, name } satisfies Address);
   return { address, name };

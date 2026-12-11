@@ -19,7 +19,7 @@ let holder: string | null = null;
 const answer = async (request: Request) => {
   const [, , name, id] = new URL(request.url).pathname.split("/");
   const secret = request.headers.get("authorization");
-  if (!name) return Response.json({ domain });
+  if (!name) return Response.json({ allowed: true, domain });
   const address = `${name}@${domain}`;
   if (!secret) return Response.json({ address, free: holder === null });
   if (request.method === "PUT") {

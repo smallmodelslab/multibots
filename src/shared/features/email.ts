@@ -39,8 +39,10 @@ export type EmailState = {
   // The user's address, once they claimed one.
   address: string | null;
   // The domain a new one is at, null while the relay has none or can't be
-  // reached, which `error` says.
+  // reached, which `error` says; and why the user can't claim one now, or
+  // null.
   domain: string | null;
+  closed: string | null;
   error: string | null;
 };
 export type EmailCommands = {

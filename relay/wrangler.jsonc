@@ -2,7 +2,7 @@
 // computers (src/index.ts), Multibots Cloud (src/cloud.ts), the pages
 // users share (src/pages.ts), team bots (src/team.ts), bots shared as copies
 // (src/template.ts) and the bots' email addresses (src/mail.ts). Secrets:
-// CLOUD_INVITES, CLOUD_KEY, E2B_API_KEY, RESEND_API_KEY and
+// CLOUD_INVITES, CLOUD_KEY, E2B_API_KEY, MAIL_INVITES, RESEND_API_KEY and
 // RESEND_WEBHOOK_SECRET (src/env.ts).
 {
   "$schema": "node_modules/wrangler/config-schema.json",

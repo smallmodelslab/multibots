@@ -22,11 +22,11 @@ import {
   claim,
   claimed,
   deliver,
-  domainOf,
   free,
   idsOf,
   Inbox,
   mailOf,
+  opening,
   parsed,
   passedOn,
   type Along,
@@ -358,12 +358,19 @@ export const email = defineFeature<EmailCommands>({
     },
     state: async (_input, { host }) => {
       const held = await addressOf(host);
-      if (held) return { address: held.address, domain: null, error: null };
+      if (held)
+        return {
+          address: held.address,
+          closed: null,
+          domain: null,
+          error: null,
+        };
       try {
-        return { address: null, domain: await domainOf(host), error: null };
+        return { address: null, error: null, ...(await opening(host)) };
       } catch (error) {
         return {
           address: null,
+          closed: null,
           domain: null,
           error: error instanceof Error ? error.message : String(error),
         };

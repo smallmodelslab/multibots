@@ -134,6 +134,7 @@ test("a bot's chosen color and accessories survive saving and restarting", async
       shell: {} as never,
       system: "test",
       timeZone: () => "UTC",
+      asUser: () => null,
       timers: false,
       hostId: "test-host",
       hostName: "Test host",

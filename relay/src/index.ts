@@ -4,7 +4,16 @@ import { templateLimit } from "../../src/shared/features/templates";
 import { codeLength } from "../../src/shared/peer";
 import type { Env } from "./env";
 import { requestLimit } from "./hosted";
-import { answer, bearer, bodyLimit, json, readBody, sha256 } from "./http";
+import {
+  answer,
+  bearer,
+  bodyLimit,
+  cloudOf,
+  invitesIn,
+  json,
+  readBody,
+  sha256,
+} from "./http";
 import { mail } from "./mail";
 import { answerPage } from "./pages";
 import { teamRequest } from "./team";
@@ -96,10 +105,9 @@ const turnOn = async (request: Request, env: Env) => {
     typeof timeZone !== "string"
   )
     return json(400, { error: "Check your invite code and API key." });
-  const invited = (env.CLOUD_INVITES ?? "").split(/[\s,]+/).filter(Boolean);
-  if (!env.CLOUD_KEY || !invited.includes(invite.trim()))
+  if (!env.CLOUD_KEY || !invitesIn(env.CLOUD_INVITES).includes(invite.trim()))
     return json(403, { error: "That invite code isn't valid." });
-  const id = (await sha256(`cloud ${invite.trim()}`)).slice(0, 32);
+  const id = await cloudOf(invite.trim());
   const address = `${new URL(request.url).host}/cloud/${id}`;
   const { error } = await env.CLOUDS.getByName(id).turnOn(
     { address, id },

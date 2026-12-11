@@ -906,6 +906,7 @@ export const serve = async (again: string[]) => {
       system: process.platform,
       timeZone: localZone,
       timers: true,
+      asUser: (request) => peers.asUser(request),
       browser,
       chatgpt,
       computer,

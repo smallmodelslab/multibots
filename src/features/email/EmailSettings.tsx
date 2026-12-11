@@ -23,8 +23,8 @@ const ClaimForm = ({
   loading,
   unreached,
 }: {
-  // There is no domain for addresses yet.
-  closed: boolean;
+  // Why they can't claim one now.
+  closed: string | null;
   domain: string | null;
   // It isn't known yet whether they have an address.
   loading: boolean;
@@ -37,11 +37,7 @@ const ClaimForm = ({
   // The name was left as it is, so what is wrong with it is said.
   const [left, setLeft] = useState(false);
   const fault = nameFault(name);
-  const hold = loading
-    ? "Loading…"
-    : closed
-      ? "Email addresses aren't open yet"
-      : fault;
+  const hold = loading ? "Loading…" : (closed ?? fault);
   const problem = failure ?? (left && name && fault ? fault : unreached);
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -66,7 +62,7 @@ const ClaimForm = ({
             autoCapitalize="none"
             autoComplete="off"
             className="max-w-48"
-            disabled={busy || closed || loading}
+            disabled={busy || closed !== null || loading}
             id={ids.name}
             maxLength={longestName}
             onBlur={() => setLeft(true)}
@@ -124,7 +120,7 @@ export default function EmailSettings() {
         />
       ) : (
         <ClaimForm
-          closed={Boolean(state && !state.domain && !state.error)}
+          closed={state?.closed ?? null}
           domain={state?.domain ?? null}
           loading={!state}
           unreached={state?.error ?? null}

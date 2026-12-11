@@ -23,6 +23,7 @@ import {
   silentMs,
   skewMs,
   Unpaired,
+  userHeaders,
   type HostEvent,
   type HostInfo as Info,
 } from "../shared/peer";
@@ -176,6 +177,13 @@ export class Peers {
 
   cloudAddress() {
     return this.cloud?.address;
+  }
+
+  // Says to the relay that the user asks, by their cloud.
+  asUser(request: { method: string; path: string }) {
+    return this.cloud
+      ? userHeaders(this.cloud.address, this.code, request)
+      : null;
   }
 
   // Turns the user's cloud on; every computer that holds the pairing code

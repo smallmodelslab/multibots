@@ -650,8 +650,30 @@ export class Mailbox extends DurableObject<Env> {
   }
 }
 
-// What is counted by the day for every address together: one object.
+// What there is only so much of: what is counted by the day for every address
+// together, in one object, and each user's one address, in one of their own,
+// named for their cloud, which outlives it.
 export class Allowance extends DurableObject<Env> {
+  // Claims a name for this user, who has one for good. Settles with the one
+  // they have then, or null when this one is another's.
+  claim(name: string, secret: string) {
+    const { kv } = this.ctx.storage;
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const had = kv.get<string>("name");
+      // One that was being claimed when this stopped may not be had.
+      if (
+        had &&
+        had !== name &&
+        (await this.env.MAILBOXES.getByName(had).owner()) !== null
+      )
+        return had;
+      kv.put("name", name);
+      if (await this.env.MAILBOXES.getByName(name).claim(secret)) return name;
+      kv.delete("name");
+      return null;
+    });
+  }
+
   // Whether `amount` more of a kind fit in the day's `most`, which then hold
   // them.
   take(kind: string, amount: number, most: number) {

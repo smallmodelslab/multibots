@@ -29,6 +29,8 @@ const no = (what: string) => () =>
 
 export const hosted = {
   analytics: { capture: () => {}, captureError: () => {} },
+  // A team bot is no user's, to the relay's mail.
+  asUser: () => null,
   awaited: () => null,
   browser: {
     send: no("Chrome"),

@@ -36,6 +36,9 @@ export type Env = {
   CLOUD_INVITES?: string;
   CLOUD_KEY?: string;
   E2B_API_KEY?: string;
+  // The invites, of those, whose users may claim an email address for their
+  // bots; nobody may without it.
+  MAIL_INVITES?: string;
   // And, until the bots' email is: Resend's API key, with full access, as
   // reading what came needs; and the secret of its webhook to /mail.
   RESEND_API_KEY?: string;

@@ -117,6 +117,7 @@ export type Server = {
 // asks of them, and it hears and speaks with `voice`, if given one, its voice
 // chats on `own`. Its shell and its plugins are what a test gives.
 export const server = ({
+  asUser = () => null,
   asked = [],
   browser = {
     send: no("no Chrome"),
@@ -136,6 +137,7 @@ export const server = ({
   voice,
 }: {
   dir: string;
+  asUser?: ConstructorParameters<typeof Bots>[0]["asUser"];
   // What it has of a computer, when a test is about it.
   browser?: ConstructorParameters<typeof Bots>[0]["browser"];
   computer?: Partial<ConstructorParameters<typeof Bots>[0]["computer"]>;
@@ -252,6 +254,7 @@ export const server = ({
     timeZone: () => "UTC",
     timers: false,
     voice,
+    asUser,
     webhooks: {
       change: changeWebhook,
       delete: () => {},
