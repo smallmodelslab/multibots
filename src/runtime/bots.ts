@@ -836,8 +836,11 @@ export class Bots {
           return options.voice.transcribe(wav);
         },
       },
-      receive: (botId, { attachments = [], replyTo, text }) =>
-        this.receive({ botId, replyTo, text }, async () => attachments),
+      receive: (botId, { attachments = [], comments, replyTo, text }) =>
+        this.receive(
+          { botId, comments, replyTo, text },
+          async () => attachments,
+        ),
       window: options.window ?? (() => false),
     });
   }

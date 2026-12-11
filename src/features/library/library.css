@@ -1,0 +1,319 @@
+/* A file, link or tool's result in a message, as a card that opens it. */
+.result-card {
+  align-items: center;
+  background: var(--background-0);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  display: flex;
+  gap: 10px;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 7px 14px 7px 7px;
+  position: relative;
+  text-align: left;
+  width: 280px;
+}
+
+.markdown a.result-card {
+  color: var(--text);
+  margin: 8px 0;
+  text-decoration: none;
+}
+
+.markdown a.result-card:first-child {
+  margin-top: 2px;
+}
+
+.markdown a.result-card:last-child {
+  margin-bottom: 2px;
+}
+
+.result-card:disabled {
+  cursor: default;
+}
+
+.result-card-mark {
+  align-items: center;
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  border-radius: 7px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-shrink: 0;
+  height: 36px;
+  justify-content: center;
+  overflow: hidden;
+  width: 36px;
+}
+
+.result-card-mark img,
+.library-mark img {
+  height: 100%;
+  object-fit: cover;
+  width: 100%;
+}
+
+.result-card-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.result-card-name,
+.result-card-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-card-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.result-card-about {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+
+/* How much of a file is on its way, along the foot of its card. */
+.result-card-arrived {
+  background: var(--user-bubble);
+  bottom: 0;
+  height: 2px;
+  left: 0;
+  position: absolute;
+  right: 0;
+  transform-origin: left;
+  transition: scale 200ms ease;
+}
+
+/* The page a link goes to, beside its hovered card. */
+.link-page-positioner {
+  isolation: isolate;
+  z-index: 50;
+}
+
+.link-page {
+  background: var(--float);
+  border-radius: 12px;
+  box-shadow: var(--float-shadow);
+  color: var(--text);
+  overflow: hidden;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 120ms ease,
+    transform 160ms var(--ease);
+  width: 300px;
+}
+
+.link-page[data-starting-style],
+.link-page[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.link-page img {
+  aspect-ratio: 1.91;
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  display: block;
+  object-fit: cover;
+  width: 100%;
+}
+
+.link-page-words {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  gap: 2px;
+  padding: 10px 12px;
+}
+
+.link-page-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.link-page-about {
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.link-page-url {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The library in a bot's details. */
+.library-filters {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.library-rows {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0 -8px;
+  padding: 0;
+}
+
+.library-row {
+  position: relative;
+}
+
+.library-row > .details-row {
+  width: 100%;
+}
+
+.library-mark {
+  align-items: center;
+  border-radius: 5px;
+  color: var(--text-muted);
+  display: flex;
+  flex-shrink: 0;
+  height: 24px;
+  justify-content: center;
+  margin: -2px 0;
+  overflow: hidden;
+  width: 24px;
+}
+
+.library-about {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* In place of what the row says of it while it is hovered. */
+.library-more {
+  opacity: 0;
+  position: absolute;
+  right: 6px;
+  top: calc(50% - 13px);
+}
+
+.library-row:is(:hover, :focus-within) > .library-more,
+.library-more[data-popup-open] {
+  opacity: 1;
+}
+
+.library-row:is(:hover, :focus-within, :has([data-popup-open])) .library-about {
+  visibility: hidden;
+}
+
+/* A file over the window. */
+.viewer-backdrop {
+  -webkit-app-region: no-drag;
+  background: rgb(0 0 0 / 0.4);
+  inset: 0;
+  position: fixed;
+  transition: opacity 200ms ease;
+  z-index: 50;
+}
+
+.viewer-backdrop[data-starting-style],
+.viewer-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.viewer {
+  -webkit-app-region: no-drag;
+  background: var(--background-0);
+  border-radius: 14px;
+  box-shadow: var(--float-shadow);
+  display: flex;
+  flex-direction: column;
+  inset: var(--titlebar) max(24px, calc(50% - 560px)) 24px;
+  outline: none;
+  overflow: hidden;
+  position: fixed;
+  transition:
+    opacity 200ms ease,
+    transform 300ms var(--ease);
+  z-index: 50;
+}
+
+.viewer[data-starting-style],
+.viewer[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.98);
+}
+
+.viewer[data-ending-style] {
+  transition-duration: 140ms;
+}
+
+.viewer-head {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  height: 44px;
+  padding: 0 9px 0 16px;
+}
+
+.viewer-title {
+  display: flex;
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0;
+  min-width: 0;
+}
+
+.viewer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-size {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-size: 12px;
+  margin: 0 auto 0 6px;
+}
+
+.viewer-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  user-select: text;
+}
+
+.viewer-media {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+  padding: 16px;
+}
+
+.viewer-media :is(img, video) {
+  border-radius: 6px;
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.viewer-media audio {
+  width: min(480px, 100%);
+}
+
+.viewer-plain {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  justify-content: center;
+}

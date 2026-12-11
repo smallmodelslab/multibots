@@ -1,0 +1,536 @@
+/* A document in the library. Pages are white paper in either scheme, on the
+   window's own background; text, code and sheets take the window's colours. */
+.preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+  user-select: text;
+}
+
+/* The spinner finishes its turn as it goes. */
+.preview-loading {
+  animation: fade-in 200ms 150ms backwards;
+  color: var(--text-muted);
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  position: absolute;
+  transition: opacity 160ms ease;
+}
+
+.preview-loading.is-done {
+  opacity: 0;
+}
+
+.preview-failure,
+.preview-empty {
+  color: var(--text-secondary);
+  margin: auto;
+  max-width: 320px;
+  padding: 24px;
+  text-align: center;
+}
+
+.preview-note {
+  color: var(--text-muted);
+  margin: 0;
+  padding: 10px 16px;
+}
+
+.preview-host {
+  background: var(--background-1);
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.preview-scroll {
+  flex: 1;
+  min-height: 0;
+  outline: none;
+  overflow: auto;
+}
+
+.preview-host > .preview-scroll {
+  inset: 0;
+  position: absolute;
+}
+
+/* Scripts and styles of its own: a page is drawn on white, as a browser
+   would. */
+.preview-frame {
+  background: #ffffff;
+  border: 0;
+  color-scheme: light;
+  display: block;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+
+.preview-frame.is-clear {
+  background: none;
+  color-scheme: inherit;
+  inset: 0;
+  position: absolute;
+}
+
+/* Zoom, floating over the pages. */
+.preview-zoom {
+  align-items: center;
+  background: var(--float);
+  border-radius: 10px;
+  bottom: 14px;
+  box-shadow: var(--float-shadow);
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  position: absolute;
+  right: 18px;
+  user-select: none;
+}
+
+.preview-zoom-percent {
+  font-variant-numeric: tabular-nums;
+  min-width: 50px;
+}
+
+/* Text */
+.preview-text {
+  padding: 16px 20px;
+}
+
+.preview-text-block {
+  content-visibility: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  white-space: pre-wrap;
+}
+
+.preview-text > .preview-note {
+  padding: 16px 0 0;
+}
+
+/* Markdown, at a document's size rather than a message's. */
+.preview-column {
+  margin: 0 auto;
+  max-width: 760px;
+  padding: 28px 32px 48px;
+}
+
+.preview-markdown {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.preview-markdown .markdown {
+  overflow-wrap: anywhere;
+}
+
+.preview-markdown .markdown h1 {
+  font-size: 24px;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  margin: 28px 0 12px;
+}
+
+.preview-markdown .markdown h2 {
+  font-size: 18px;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  margin: 26px 0 8px;
+}
+
+.preview-markdown .markdown h3 {
+  font-size: 15px;
+  margin: 20px 0 6px;
+}
+
+.preview-markdown .markdown > :first-child {
+  margin-top: 0;
+}
+
+.preview-markdown .markdown img {
+  max-width: 100%;
+}
+
+.preview-markdown .markdown table {
+  display: block;
+  overflow-x: auto;
+}
+
+.preview-markdown .markdown blockquote {
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+  margin: 0 0 10px;
+  padding-left: 14px;
+}
+
+.preview-markdown .markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 24px 0;
+}
+
+/* Sheets */
+.preview-sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.preview-sheet-tabs {
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+  overflow-x: auto;
+  padding: 6px 10px;
+  scrollbar-width: none;
+}
+
+.preview-grid {
+  flex: 1;
+  min-height: 0;
+  outline: none;
+  overflow: auto;
+}
+
+.preview-grid :is(.preview-grid-head, .preview-grid-side) {
+  background: var(--background-1);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.preview-grid span {
+  box-sizing: border-box;
+  line-height: 23px;
+  overflow: hidden;
+  position: absolute;
+  white-space: pre;
+}
+
+.preview-grid-head {
+  height: 24px;
+  min-width: 100%;
+  position: sticky;
+  text-align: center;
+  top: 0;
+  z-index: 2;
+}
+
+.preview-grid-body {
+  display: grid;
+}
+
+.preview-grid-side {
+  left: 0;
+  position: sticky;
+  z-index: 1;
+}
+
+.preview-grid-side > span {
+  padding-right: 10px;
+  text-align: right;
+  width: 100%;
+}
+
+/* A line under each row. */
+.preview-grid-cells {
+  background: repeating-linear-gradient(
+    transparent 0 23px,
+    var(--border) 23px 24px
+  );
+  position: relative;
+}
+
+.preview-grid-cells > span {
+  background: var(--background-0);
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+  text-overflow: ellipsis;
+}
+
+.preview-grid-cells > .is-number {
+  text-align: right;
+}
+
+/* Email */
+.preview-email {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.preview-email > header {
+  flex-shrink: 0;
+  max-height: 50%;
+  overflow-y: auto;
+  padding: 18px 20px 14px;
+}
+
+.preview-email h1 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+
+.preview-email dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.preview-email dl > div {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 58px minmax(0, 1fr);
+}
+
+.preview-email dt {
+  color: var(--text-muted);
+}
+
+.preview-email dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.preview-email > .preview-text {
+  padding-top: 4px;
+}
+
+.preview-email .preview-text-block {
+  font-family: var(--font);
+  font-size: 13px;
+}
+
+/* Notebooks: code with its count in the margin, its output under it. */
+.preview-notebook > section {
+  content-visibility: auto;
+  contain-intrinsic-height: auto 120px;
+  /* Room for the count, which would otherwise be clipped. */
+  margin: 0 0 18px -44px;
+  padding-left: 44px;
+}
+
+.preview-code {
+  background: var(--background-1);
+  border-radius: 8px;
+  padding: 10px 14px;
+  position: relative;
+}
+
+.preview-code-count {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 18px;
+  position: absolute;
+  right: calc(100% + 8px);
+}
+
+.preview-output {
+  margin: 10px 14px 0;
+}
+
+.preview-output img {
+  background: #ffffff;
+  display: block;
+  max-width: 100%;
+}
+
+.preview-output-frame {
+  border: 0;
+  display: block;
+  width: 100%;
+}
+
+.preview-output-error {
+  background: var(--error-bg);
+  border-radius: 8px;
+  color: var(--error-text);
+  padding: 10px 14px;
+}
+
+/* Slides, drawn with none of the window's own type. */
+.preview-slides {
+  padding: 24px;
+}
+
+.preview-slides > div {
+  color: #000000;
+  color-scheme: light;
+  font-size: medium;
+  line-height: normal;
+  margin: 0 auto;
+}
+
+/* PDF. What pdf.js's own style sheet (web/pdf_viewer.css) says of pages,
+   their selectable text and their links; the rest of it is for its viewer's
+   window, and would restyle ours. */
+.pdfViewer {
+  --scale-factor: 1;
+  padding: 24px 0;
+}
+
+.pdfViewer .page {
+  --user-unit: 1;
+  --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  background: #ffffff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.16);
+  color-scheme: light;
+  direction: ltr;
+  margin: 0 auto 16px;
+  position: relative;
+}
+
+.pdfViewer .page:last-child {
+  margin-bottom: 0;
+}
+
+.pdfViewer .canvasWrapper {
+  height: 100%;
+  overflow: hidden;
+  width: 100%;
+}
+
+.pdfViewer .canvasWrapper canvas {
+  contain: content;
+  display: block;
+  height: 100%;
+  left: 0;
+  position: absolute;
+  top: 0;
+  width: 100%;
+}
+
+.pdfViewer .textLayer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  forced-color-adjust: none;
+  inset: 0;
+  line-height: 1;
+  overflow: clip;
+  position: absolute;
+  text-align: initial;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  /* Under the links, with all the text in it. */
+  z-index: 0;
+}
+
+.pdfViewer .textLayer :is(span, br) {
+  color: transparent;
+  cursor: text;
+  position: absolute;
+  transform-origin: 0 0;
+  white-space: pre;
+}
+
+.pdfViewer .textLayer > :not(.markedContent),
+.pdfViewer .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --rotate: 0deg;
+  --scale-x: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+    scale(var(--min-font-size-inv));
+  z-index: 1;
+}
+
+.pdfViewer .textLayer .markedContent {
+  display: contents;
+}
+
+.pdfViewer .textLayer ::selection {
+  background: rgb(0 100 255 / 0.28);
+}
+
+.pdfViewer .textLayer br::selection {
+  background: transparent;
+}
+
+.pdfViewer .textLayer .endOfContent {
+  cursor: default;
+  display: block;
+  inset: 100% 0 0;
+  position: absolute;
+  user-select: none;
+  z-index: 0;
+}
+
+.pdfViewer .textLayer.selecting .endOfContent {
+  top: 0;
+}
+
+.pdfViewer .annotationLayer {
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.pdfViewer .annotationLayer section {
+  box-sizing: border-box;
+  pointer-events: auto;
+  position: absolute;
+  transform-origin: 0 0;
+  user-select: none;
+}
+
+.pdfViewer .annotationLayer .linkAnnotation > a {
+  inset: 0;
+  position: absolute;
+}
+
+/* A comment, shown as its mark is hovered or clicked. */
+.pdfViewer .annotationLayer .popupAnnotation {
+  max-width: 45%;
+  pointer-events: none;
+  width: max-content;
+}
+
+.pdfViewer .annotationLayer .popup {
+  background: #fff7c2;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+  color: #1d1d1f;
+  font-size: calc(9px * var(--total-scale-factor));
+  overflow-wrap: anywhere;
+  padding: 0.6em 0.8em;
+  pointer-events: auto;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.pdfViewer [data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+
+.pdfViewer [data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.pdfViewer [data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}

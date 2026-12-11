@@ -259,7 +259,8 @@ const DetailsTab = ({
   );
 };
 
-// The files in a bot's folder, each opened as the user's computer opens it.
+// The files in a team bot's folder, each opened as the user's computer opens
+// it; the user's own bots have the library feature's.
 export const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
   detail.files.length ? (
     <div className="-mx-2 flex flex-col">
@@ -540,11 +541,9 @@ export const Details = ({
           />
           {tab === "details" ? (
             <DetailsTab bot={bot} detail={detail} host={host} key={bot.id} />
-          ) : tab === "library" ? (
-            <LibraryTab bot={bot} detail={detail} />
-          ) : (
+          ) : tab === "computer" ? (
             <ComputerTab bot={bot} detail={detail} host={host} />
-          )}
+          ) : null}
           <DetailsSections bot={bot} detail={detail} host={host} tab={tab} />
         </>
       ) : null}

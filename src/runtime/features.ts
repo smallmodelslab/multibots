@@ -213,7 +213,9 @@ export type FeatureHost = {
   // with files already in its folder, which wakes the bot.
   receive: (
     botId: string,
-    message: Pick<Message, "attachments" | "text"> & { replyTo?: string },
+    message: Pick<Message, "attachments" | "comments" | "text"> & {
+      replyTo?: string;
+    },
   ) => Promise<Message>;
   // Wakes a bot this server writes with what happened, as a routine does:
   // from a command about the bot, one of its cards or its tools.
