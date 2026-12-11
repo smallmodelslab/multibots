@@ -19,8 +19,8 @@ import type { Replica } from "./replica";
 
 // A feature's own files, as JSON: in a bot's folder, which the server
 // writing the bot writes, or in the folder all the bots share, which any
-// server writes, the newest write of a file winning unless the feature merges
-// them (`merge`). Every server keeps both. A feature named `memory` keeps
+// server writes, the newest write of a file winning but for what the
+// feature's `merge` keeps of the older. Every server keeps both. A feature named `memory` keeps
 // `memory.json`, `memory.sealed`, sealed by each server's own key, and files
 // under `memory/`.
 export type Kept = {
@@ -48,7 +48,10 @@ export type FeatureHost = {
     // Every bot of the user's, as a window lists them.
     list: () => Bot[];
     // A message from one bot to another, in the other's conversation, which
-    // wakes it; settles once it is there.
+    // wakes it; settles once it is there. In a bot's turn (a command about
+    // it, or one of its cards decided) it settles once it is on its way, as
+    // waiting on another bot's turn there could wait for good, and what
+    // fails is logged; to the bot whose turn it is, it fails: use `wake`.
     send: (from: string, to: string, text: string) => Promise<void>;
     // A new bot, with the files its folder starts with, by path.
     create: (
@@ -68,6 +71,9 @@ export type FeatureHost = {
       change: (card: Card<D>) => Partial<Pick<Card<D>, "data" | "state">>,
     ) => Promise<void>;
   };
+  // Wakes a bot this server writes with what happened, as a routine does:
+  // from a command about the bot, one of its cards or its tools.
+  wake: (botId: string, text: string) => Promise<void>;
   // Whether a window open on this computer can do something, by name.
   window: (name: string) => boolean;
   // Says what the feature answers about a bot, or with none about them all,
@@ -110,7 +116,7 @@ export type CardKind<D = unknown> = {
 
 export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // What servers and windows say they can do (`Host.can`), its commands'
-  // feature, and what its files are named for: letters and digits, a small
+  // feature, and what its files are named for: small letters and digits, a
   // letter first, and no name of a file every bot has.
   name: string;
   // The tools a run has, by name, gathered as the run begins beside its
@@ -129,9 +135,13 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   };
   // The kinds of card it shows, by kind.
   cards?: { [kind: string]: CardKind<never> };
-  // Two servers' versions of one of its files, written while they could not
-  // reach each other: what the two make together, or null for the newer.
-  merge?: (file: string, older: string, newer: string) => string | null;
+  // What its `<name>.json`, in a bot's folder or the one they share, holds
+  // once a newer version of it comes from another server over the one here:
+  // the newer, with what it lacks of the older, or nothing when the newer has
+  // it all. It is asked every time one comes, not only after servers wrote
+  // apart, so it builds on the newer and brings nothing back the newer took
+  // out: what is removed is marked so, not left out.
+  merge?: (file: string, older: unknown, newer: unknown) => unknown;
 };
 
 // A kind of card, with what its cards hold typed.
@@ -143,15 +153,17 @@ export const defineFeature = <C extends FeatureCommands = Record<never, never>>(
   feature: Feature<C>,
 ) => feature as unknown as Feature;
 
-const named = /^[a-z][A-Za-z0-9]*$/;
+const named = /^[a-z][a-z0-9]*$/;
 
 // The feature a file of a bot's folder, or of the folder the bots share, is
 // named for.
 export const featureOf = (path: string) =>
-  /^(?:files\/)?([a-z][A-Za-z0-9]*)(?:[./]|$)/.exec(path)?.[1];
+  /^(?:files\/)?([a-z][a-z0-9]*)(?:[./]|$)/.exec(path)?.[1];
 
 // What the features need of the server's bots (./bots.ts).
 type Base = Omit<FeatureHost, "bot" | "shared" | "cards" | "changed"> & {
+  // What failed in the background for a bot.
+  failed: (botId: string, error: unknown) => void;
   dir: string;
   // The names a bot's own files have, which no feature takes.
   reserved: string[];
@@ -255,6 +267,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         disk: base.disk,
         id: base.id,
         name: base.name,
+        wake: base.wake,
         shared: {
           ...kept(base, sharedId, feature, turns),
           folder: join(base.dir, sharedId, "files", feature),
@@ -269,8 +282,29 @@ export const featureSet = (features: Feature[], base: Base) => {
     }
     return made;
   };
+  // A feature's host in a bot's turn.
+  const inTurn = (feature: string, botId: string | undefined): FeatureHost => {
+    const whole = host(feature);
+    if (botId === undefined) return whole;
+    return {
+      ...whole,
+      bots: {
+        ...whole.bots,
+        send: async (from, to, text) => {
+          if (to === botId)
+            throw new Error(
+              "A bot is woken in its own turn with wake, not sent a message.",
+            );
+          void whole.bots
+            .send(from, to, text)
+            .catch((error: unknown) => base.failed(to, error));
+        },
+      },
+    };
+  };
   return {
     host,
+    inTurn,
     kinds,
     // What each server says it can do.
     names: features.map(({ name }) => name),
@@ -281,20 +315,29 @@ export const featureSet = (features: Feature[], base: Base) => {
       input: unknown,
       botId: string | undefined,
     ) => {
-      const handle = byName.get(name)?.commands?.[command];
-      if (!handle)
+      const commands = byName.get(name)?.commands;
+      if (!commands || !Object.hasOwn(commands, command))
         throw new Error(
           `${base.name} has no ${name} ${command}. Update Multibots there.`,
         );
-      return handle(input, { botId, host: host(name) });
+      return commands[command]!(input, { botId, host: inTurn(name, botId) });
     },
-    // A feature's merge of one of its files, of a bot's or of the folder the
-    // bots share.
+    // What a feature makes of the version of its file here and a newer one
+    // come over it, or null for the newer: so too when it makes the newer, or
+    // either is no JSON, so that servers that have the same send it no more.
     merge: (path: string, older: string, newer: string) => {
-      const feature = featureOf(path);
-      return (
-        (feature && byName.get(feature)?.merge?.(path, older, newer)) ?? null
-      );
+      const merge = byName.get(featureOf(path) ?? "")?.merge;
+      if (!merge) return null;
+      try {
+        const came = JSON.parse(newer) as unknown;
+        const made = merge(path, JSON.parse(older), came);
+        const both = made === undefined ? undefined : JSON.stringify(made);
+        return both === undefined || both === JSON.stringify(came)
+          ? null
+          : both;
+      } catch {
+        return null;
+      }
     },
     // What the features give a run: their tools, the first of a name, and
     // what each tells the bot. One that fails gives none, and the bot is told

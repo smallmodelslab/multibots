@@ -584,10 +584,17 @@ export class Bots {
       },
       cards: (feature) => ({
         change: (botId, cardId, change) =>
-          this.changeCard(botId, cardId, change as never),
+          this.changeCard(botId, feature, cardId, change as never),
         show: (botId, kind, data) => this.showCard(botId, feature, kind, data),
       }),
       changed: (id, feature) => options.onChange(id, { feature }),
+      failed: (botId, error) => options.onError(botId, error),
+      wake: async (botId, text) => {
+        const bot = this.bot(botId);
+        if (!this.mine(botId))
+          throw new Error("Another server writes this bot now.");
+        await this.wake(botId, bot, text);
+      },
       dir: options.dir,
       disk: options.disk,
       id: options.hostId,
@@ -596,6 +603,7 @@ export class Bots {
       reserved: [
         ...Object.values(files).map((file) => file.split(".")[0]!),
         "files",
+        "history",
         deleted,
         featuresName,
       ],
@@ -603,8 +611,14 @@ export class Bots {
     });
   }
 
-  // Two servers' versions of a file of a bot's, or of the folder the bots
-  // share, written apart: what the two make together, or null for the newer.
+  // Whether this server has a feature, by name.
+  knows(feature: string) {
+    return this.features.names.includes(feature);
+  }
+
+  // The version here of a file of a bot's, or of the folder the bots share,
+  // and a newer one come over it: what the two make together, or null for
+  // the newer.
   merge(path: string, older: string, newer: string) {
     return path === files.conversation
       ? mergeConversations(older, newer)
@@ -1168,7 +1182,6 @@ export class Bots {
     const found = this.features.kinds.get(kind);
     if (found?.feature !== feature)
       throw new Error(`${feature} has no card of the kind ${kind}.`);
-    if (fenced?.()) throw new Error("This run is over.");
     if (!this.mine(botId))
       throw new Error("Another server writes this bot now.");
     const at = Date.now();
@@ -1181,11 +1194,15 @@ export class Bots {
       text: "",
     };
     card.text = found.kind.text(card);
-    await this.show(
-      botId,
-      bot,
-      withCards({ at, id: randomUUID(), role: "bot", text: "" }, [card]),
-    );
+    const message = withCards({ at, id: randomUUID(), role: "bot", text: "" }, [
+      card,
+    ]);
+    const kept = await this.saveConversation(botId, bot, ({ messages }) => {
+      if (fenced?.()) throw new Error("This run is over.");
+      return { messages: [...messages, message] };
+    });
+    if (!kept) throw new Error("That bot is gone.");
+    bot.call?.speak(message.text);
     return card;
   }
 
@@ -1220,12 +1237,16 @@ export class Bots {
   // A feature changes a card it showed.
   private async changeCard(
     botId: string,
+    feature: string,
     cardId: string,
     change: (card: Card) => Partial<Pick<Card, "data" | "state">>,
   ) {
     const bot = this.bot(botId);
     const message = bot.messages.find(({ cards }) =>
-      cards?.some(({ id }) => id === cardId),
+      cards?.some(
+        ({ id, kind }) =>
+          id === cardId && this.features.kinds.get(kind)?.feature === feature,
+      ),
     );
     if (!message) throw new Error("That card is gone.");
     if (!this.mine(botId))
@@ -1848,7 +1869,7 @@ export class Bots {
         const decided = await found.kind.decide(
           card,
           { choice, input },
-          { botId, host: this.features.host(found.feature) },
+          { botId, host: this.features.inTurn(found.feature, botId) },
         );
         const state = decided?.state ?? "done";
         await this.putCard(botId, bot, messageId, cardId, (now) => ({

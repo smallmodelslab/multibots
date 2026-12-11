@@ -120,9 +120,10 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   };
 
   // A bot's whiteboard changing reloads only it, and what a feature answers
-  // about it, or about them all, only that; anything else of a bot's reloads
-  // it and the list of bots, and of which there are, everything, whose
-  // failures, as with no server online, no longer hold.
+  // about it, or about them all, only that, and only what a view shows now:
+  // the rest of it is let go, to load when next shown. Anything else of a
+  // bot's reloads it and the list of bots, and of which there are,
+  // everything, whose failures, as with no server online, no longer hold.
   const changed = ({ botId, feature, whiteboard }: Change) => {
     if (!botId)
       for (const entry of entries.values())
@@ -136,13 +137,16 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
       const [kind, bot, named] = keyParts(key);
       if (kind === "bots") continue;
       if (
-        !botId ||
-        (bot === botId &&
+        botId &&
+        (bot !== botId ||
           (kind === "feature"
-            ? featured && (feature === undefined || named === feature)
-            : !featured && (kind === "whiteboard") === !!whiteboard))
+            ? !featured || (feature !== undefined && named !== feature)
+            : featured || (kind === "whiteboard") !== !!whiteboard))
       )
-        void refresh(key);
+        continue;
+      if (kind === "feature" && !entries.get(key)!.listeners.size)
+        entries.delete(key);
+      else void refresh(key);
     }
   };
 

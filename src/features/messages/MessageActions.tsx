@@ -136,10 +136,12 @@ const MenuItems = ({ author, bot, message, onEdit, onReply }: Acts) => {
       {message.role === "user" ? (
         <>
           <MenuSeparator />
-          <MenuItem onClick={onEdit}>
-            <PencilIcon />
-            Edit
-          </MenuItem>
+          {message.from ? null : (
+            <MenuItem onClick={onEdit}>
+              <PencilIcon />
+              Edit
+            </MenuItem>
+          )}
           <MenuItem
             onClick={async () => {
               if (

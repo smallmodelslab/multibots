@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
+import { sharedId } from "@wrkrsh/multibots-runtime";
 import type { Disk } from "./disk";
 
 // Every server keeps a copy of every bot's folder (`bots/<id>`), so the bots
@@ -271,6 +272,15 @@ export class Replica {
     return [...this.manifests]
       .filter(([, manifest]) => manifest["bot.json"] && !manifest[deleted])
       .map(([id]) => id);
+  }
+
+  // The folders here that hold files: the bots', and the one they share once
+  // it holds any.
+  folders() {
+    const shared = Object.values(this.manifests.get(sharedId) ?? {});
+    return shared.some((entry) => !("gone" in entry))
+      ? [...this.ids(), sharedId]
+      : this.ids();
   }
 
   has(botId: string, path: string) {
@@ -965,7 +975,7 @@ export class Replica {
   // by their paths on this computer.
   async large(hostId?: string) {
     const found: string[] = [];
-    for (const botId of this.ids())
+    for (const botId of this.folders())
       for (const [path, info] of await this.walk(botId, [""]))
         if (info.size > this.limit(hostId)) found.push(this.file(botId, path));
     return found;

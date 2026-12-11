@@ -400,6 +400,8 @@ export type NotesCommands = {
 };
 
 // src/runtime/features/notes.ts
+// The notes the user kept, by the card that asked.
+type Kept = { [cardId: string]: string };
 export const notes = defineFeature<NotesCommands>({
   name: "notes",
   prompt: () => "Suggest a note with suggest_note when the user may want one.",
@@ -421,18 +423,17 @@ export const notes = defineFeature<NotesCommands>({
           : `${choice === "keep" ? "Kept" : "Dropped"} the note “${data.note}”.`,
       decide: async (card, { choice }, { botId, host }) => {
         if (choice !== "keep") return;
-        await host
-          .bot(botId)
-          .update("notes.json", [], (kept: string[]) => [
-            ...kept,
-            card.data.note,
-          ]);
+        await host.bot(botId).update<Kept>("notes.json", {}, (kept) => ({
+          ...kept,
+          [card.id]: card.data.note,
+        }));
         return { wake: "The user kept the note." };
       },
     }),
   },
   commands: {
-    list: (_input, { botId, host }) => host.bot(botId!).read("notes.json", []),
+    list: async (_input, { botId, host }) =>
+      Object.values(await host.bot(botId!).read<Kept>("notes.json", {})),
   },
 });
 
@@ -445,24 +446,31 @@ export const notesWindow: WindowFeature = {
 };
 ```
 
-- **Its name** is small letters and digits, a small letter first. Servers and
-  windows say what they can do by it (`Host.can`, `can()`), so a feature
-  never raises `protocol`, which stays for what every feature shares. A
-  command for a server of a release before the feature fails with “Update
-  Multibots on … first.”, and a window says the same on what it disables
-  (`cardHold`, `featuresHold`). A runtime asks whether a window open on its
-  computer has the feature with `host.window(name)`.
+- **Its name** is small letters and digits, a letter first, and none a bot's
+  own files have. Servers and windows say what they can do by it (`Host.can`,
+  `can()`), so a feature never raises `protocol`, which stays for what every
+  feature shares. A command for a server of a release before the feature
+  fails with “Update Multibots on … first.”, and a window says the same on
+  what it disables (`cardHold`, `featuresHold`). A runtime asks whether a
+  window open on its computer has the feature with `host.window(name)`.
+- **A feature is live once it is listed**: its tools and what it tells the bot
+  are in every run on every server, Multibots Cloud included, and its places
+  are in every window. One in progress merges its files and leaves its lines
+  out of the lists until it ships; the window's flags
+  (`src/features/flags.ts`) are one computer's, so they cannot hold a
+  feature back on the servers.
 - **Tools and what it tells the bot** (`tools`, `prompt`) are gathered as a
-  run begins, beside its model. Name a tool for the feature: one named as a tool
-  the bot already has is left out. One that fails is left out of the run, and the bot told
-  why. Keep both quick, and read nothing a run may not need: they run every
-  run of every bot.
+  run begins, beside its model. Name a tool for the feature: one named as a
+  tool the bot already has is left out. One that fails is left out of the
+  run, and the bot told why. Keep both quick, and read nothing a run may not
+  need: they run every run of every bot.
 - **Commands** are asked by windows with one command of the protocol,
   `feature`. One about a bot goes to the server writing it and takes the
   bot's turn, so nothing else changes the bot meanwhile; one about none is
-  answered by any server that has the feature. They answer at once: what
-  takes long wakes the bot instead. `host.changed(botId?)` has the windows
-  that asked ask again; a file written says so itself.
+  answered by a server that has the feature. They answer at once: what takes
+  long wakes the bot with `host.wake(botId, text)` and is done in its run.
+  `host.changed(botId?)` has the windows that asked ask again; a file written
+  says so itself.
 - **Cards** are what a bot shows for the user to decide. `run.card(kind,
   data)` or `host.cards.show(botId, kind, data)` adds one, waiting, in a
   message of its own: the bot is marked in every list (`Bot.waiting`), and
@@ -470,27 +478,31 @@ export const notesWindow: WindowFeature = {
   user's answer is one command, `card.decide`, which the kind's `decide`
   handles on the server writing the bot, in the bot's turn: it settles with
   what the card then holds and, with `wake`, what to wake the bot with;
-  failing, it leaves the card waiting. It may be asked again for a card whose
-  outcome could not be kept, so what it does goes by the card's id. `text`
-  says the card in plain words, in its state: a window, phone or app that
-  doesn't know the kind shows that. To wake the card's own bot return `wake`
-  rather than sending it a message, which would wait on the turn `decide`
-  holds.
+  failing, it leaves the card waiting. It is asked again for a card whose
+  outcome could not be kept, so what it does goes by the card's id, as the
+  note above is kept under it. `text` says the card in plain words, in its
+  state: a window, phone or app that doesn't know the kind shows that, and
+  for one that waits, that it takes an update to answer.
 - **What it keeps** is JSON named for it: `<name>.json`, `<name>.sealed`,
-  sealed with each server's own key, and files under `<name>/`. `host.bot(botId)` keeps them in the bot's folder, which
-  the server writing the bot writes, and `host.shared` in the folder all the
-  bots share, which any server writes. Every server keeps both, as it keeps
-  a bot's folder. In the shared folder the newest write of a file wins, unless
-  the feature's `merge` makes one file of two servers' `<name>.json` written
-  while they could not reach each other. Files that are no JSON, such as a
-  skill's, go in `host.shared.folder`, sent on by `host.shared.scan()` and
-  once a minute. Features run in Multibots Cloud too: reach files through
-  `host.disk`, never `node:fs`.
+  sealed with each server's own key, and files under `<name>/`.
+  `host.bot(botId)` keeps them in the bot's folder, which the server writing
+  the bot writes, and `host.shared` in the folder all the bots share, which
+  any server writes. Every server keeps both, as it keeps a bot's folder. The
+  newest write of a file wins. For `<name>.json`, `merge` can keep what the
+  newer lacks of the version it replaces: it is asked every time a newer one
+  comes from another server, not only after two wrote apart, so it builds on
+  the newer and answers nothing when the newer has it all, and what was
+  removed is marked removed, not left out, or it comes back. Files that are
+  no JSON, such as a skill's, go in `host.shared.folder`, sent on by
+  `host.shared.scan()` and once a minute. Features run in Multibots Cloud
+  too: reach files through `host.disk`, never `node:fs`.
 - **One bot reaches another** through `host.bots`: `send(from, to, text)`
-  puts a message in the other's conversation, marked as from the bot
-  (`Message.from`) and told to its model as such, and wakes it; `create`
-  makes a bot, with the files its folder starts with; `list` is every bot as
-  a window lists them.
+  puts a message in the other's conversation, shown and told to its model as
+  from the bot (`Message.from`), and wakes it; `create` makes a bot, with the
+  files its folder starts with; `list` is every bot as a window lists them.
+  In a bot's turn, which a command about it and its cards' `decide` hold,
+  `send` settles once the message is on its way rather than there, and to
+  that bot it fails: wake it with `host.wake`, or `decide`'s `wake`.
 - **In the window**, a card's look is a component given the card, why it is
   held and `decide`; build it from `CardFrame` and `CardAction`
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint
@@ -509,7 +521,6 @@ export const notesWindow: WindowFeature = {
   `src/runtime/features.test.ts` does for a feature like the one above, with
   two servers for what they share. `bun run bench` times a run, the lists and
   a server's start: run it before and after.
-- A feature in progress ships behind a flag (`src/features/flags.ts`).
 
 The iMessage draft is older than cards and stays as it is, with its own
 commands (`draft.decide`, `draft.send`) and `Message.draft`, which released

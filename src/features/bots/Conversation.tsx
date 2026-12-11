@@ -137,7 +137,9 @@ const Bubble = ({
   onEdit: () => void;
   onReply: () => void;
 }) => {
-  const mine = message.role === "user";
+  // What another of the user's bots sent is its own, not the user's.
+  const mine = message.role === "user" && !message.from;
+  const author = message.from?.name ?? authorOf(message.role);
   const bubble = mine ? (
     <div className="user-bubble">
       {message.replyTo ? (
@@ -165,6 +167,9 @@ const Bubble = ({
         message.role === "error" && "text-[var(--red)]",
       )}
     >
+      {message.from ? (
+        <div className="card-head">{message.from.name}</div>
+      ) : null}
       <Markdown text={message.text} />
     </div>
   );
@@ -173,7 +178,7 @@ const Bubble = ({
     bubble
   ) : (
     <MessageActions
-      author={authorOf(message.role)}
+      author={author}
       bot={bot}
       className={cn(
         "flex min-w-0 flex-col",
@@ -452,7 +457,12 @@ export const Conversation = ({
   const entries = messages.map((message, index) => ({
     at: message.at,
     message,
-    sender: message.role === "user" ? "user" : "bot",
+    // What another bot sent stands apart from this bot's and the user's.
+    sender: message.from
+      ? `from:${message.from.botId}`
+      : message.role === "user"
+        ? "user"
+        : "bot",
     stamp: message.at - (messages[index - 1]?.at ?? 0) > stretchGapMs,
   }));
   // Another server with a model runs what the bot is sent, though not in
@@ -578,7 +588,7 @@ export const Conversation = ({
                   key: `${draft.mode}:${draft.message.id}`,
                   name:
                     draft.mode === "reply"
-                      ? `Replying to ${authorOf(draft.message.role)}`
+                      ? `Replying to ${draft.message.from?.name ?? authorOf(draft.message.role)}`
                       : "Editing",
                   onRemove: clearDraft,
                 },

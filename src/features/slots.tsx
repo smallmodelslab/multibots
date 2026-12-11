@@ -25,6 +25,7 @@ import type {
   SidebarProps,
 } from "./feature";
 import { features } from "./features";
+import { CardAction, CardFrame } from "./bots/CardFrame";
 import { Markdown } from "./messages/Markdown";
 import { Hint } from "./shell/Hint";
 import { toastError } from "./shell/Toasts";
@@ -77,12 +78,28 @@ class Part extends Component<
   }
 }
 
-// A card as plain words: one of a kind this window has no look for.
-const CardText = ({ card }: { card: Card }) => (
-  <div className="agent-bubble">
-    <Markdown text={card.text} />
-  </div>
-);
+// A card as plain words: one of a kind this window has no look for, or whose
+// look failed. One that waits says what it takes to answer it.
+const CardText = ({ card }: { card: Card }) =>
+  card.state === "waiting" ? (
+    <CardFrame
+      actions={
+        <CardAction
+          deciding={false}
+          hold="Update Multibots on this computer to answer this."
+          onClick={() => {}}
+        >
+          Answer
+        </CardAction>
+      }
+    >
+      {card.text}
+    </CardFrame>
+  ) : (
+    <div className="agent-bubble">
+      <Markdown text={card.text} />
+    </div>
+  );
 
 const FeatureCard = ({
   bot,

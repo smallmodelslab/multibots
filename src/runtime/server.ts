@@ -497,7 +497,6 @@ export const serve = async (again: string[]) => {
       return null;
     },
   };
-  // Commands the runtime is answering, which it lets end before it stops.
   // A change, to the windows: what only a feature answers went to those that
   // know features, as another would read the bot and the list again for it.
   const tellChange = (change: Change) => {
@@ -507,6 +506,7 @@ export const serve = async (again: string[]) => {
         send(client.socket, { event: "change", value: change });
   };
 
+  // Commands the runtime is answering, which it lets end before it stops.
   const answering = new Set<Promise<unknown>>();
   let admitting = true;
   const answer = async (
@@ -993,20 +993,21 @@ export const serve = async (again: string[]) => {
     let unread: unknown = null;
     const scanAll = async () => {
       let changed = 0;
-      for (const botId of replica.ids())
+      for (const botId of [...replica.ids(), sharedId])
         changed += await replica.scan(botId).catch((error: unknown) => {
           unread ??= error;
           return 0;
         });
       return changed;
     };
-    // With no bots, only what marks bots deleted is left, handed like them
-    // to a server online when there is one, which hands it on to the rest
-    // as they meet, so none brings a bot back.
-    const empty = !replica.ids().length;
+    await scanAll();
+    // With no bots, and nothing in the folder they share, only what marks
+    // bots deleted is left, handed like them to a server online when there is
+    // one, which hands it on to the rest as they meet, so none brings a bot
+    // back.
+    const empty = !replica.folders().length;
     let kept = empty;
     let settled = empty && !peers.servers().length;
-    await scanAll();
     // Bots go to a server online that takes them all, with every file.
     let over: Error | null = null;
     for (let pass = 0; pass < 3 && unread === null && !settled; pass += 1) {

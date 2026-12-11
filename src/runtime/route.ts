@@ -116,7 +116,14 @@ export const router =
       return peers.call(server.id, command);
     }
     const botId = "botId" in command ? command.botId : undefined;
-    if (botId === undefined) return here.handle(command);
+    if (botId === undefined) {
+      // A feature this server lacks is another's to answer, when one has it.
+      const other =
+        command.type === "feature" && !here.knows(command.feature) && !handedOn
+          ? peers.servers().find(takes)
+          : undefined;
+      return other ? peers.call(other.id, command) : here.handle(command);
+    }
     const read = reads.has(command.type);
     // Once what the bot's last writer sent here is taken in: handled here
     // when this server writes the bot, else to go to the one that does. A

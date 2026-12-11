@@ -10,6 +10,7 @@ import {
   type Command,
 } from "@wrkrsh/multibots-runtime";
 import type { HostInfo } from "../shared/peer";
+import type { Bots } from "./bots";
 import { defineCard, defineFeature } from "./features";
 import type { Replica } from "./replica";
 import {
@@ -27,10 +28,14 @@ import { router } from "./route";
 // ./rig.ts.
 
 type Notes = { notes: string[] };
+// The notes a bot's user kept, by the card that asked.
+type Kept = { [cardId: string]: string };
 type NotesCommands = {
   list: { input: null; result: string[] };
   secret: { input: null; result: string | null };
   remember: { input: { note: string; secret?: string }; result: null };
+  nudge: { input: { text: string }; result: null };
+  tellSelf: { input: { from: string }; result: null };
 };
 
 const none: Notes = { notes: [] };
@@ -39,8 +44,9 @@ const notes = defineFeature<NotesCommands>({
     keep: defineCard<{ note: string }>({
       decide: async (card, { choice }, { botId, host }) => {
         if (choice !== "keep") return;
-        await host.bot(botId).update("notes.json", none, (kept) => ({
-          notes: [...kept.notes, card.data.note],
+        await host.bot(botId).update<Kept>("notes/kept.json", {}, (kept) => ({
+          ...kept,
+          [card.id]: card.data.note,
         }));
         return { wake: `The user kept the note “${card.data.note}”.` };
       },
@@ -54,8 +60,13 @@ const notes = defineFeature<NotesCommands>({
   },
   commands: {
     list: async (_input, { botId, host }) =>
-      (await (botId ? host.bot(botId) : host.shared).read("notes.json", none))
-        .notes,
+      botId
+        ? Object.values(await host.bot(botId).read<Kept>("notes/kept.json", {}))
+        : (await host.shared.read("notes.json", none)).notes,
+    nudge: async ({ text }, { botId, host }) => {
+      await host.wake(botId!, text);
+      return null;
+    },
     remember: async ({ note, secret }, { host }) => {
       await host.shared.update("notes.json", none, (kept) => ({
         notes: [...kept.notes, note],
@@ -65,16 +76,21 @@ const notes = defineFeature<NotesCommands>({
     },
     secret: (_input, { host }) =>
       host.shared.read<string | null>("notes.sealed", null),
+    tellSelf: async ({ from }, { botId, host }) => {
+      await host.bots.send(from, botId!, "Hello");
+      return null;
+    },
   },
-  merge: (_file, older, newer) =>
-    JSON.stringify({
+  // The newer's notes, then those only the older has.
+  merge: (_file, older, newer) => {
+    const { notes } = newer as Notes;
+    return {
       notes: [
-        ...new Set([
-          ...(JSON.parse(older) as Notes).notes,
-          ...(JSON.parse(newer) as Notes).notes,
-        ]),
+        ...notes,
+        ...(older as Notes).notes.filter((note) => !notes.includes(note)),
       ],
-    }),
+    };
+  },
   name: "notes",
   prompt: () => "You suggest notes with suggestNote.",
   tools: (run) => ({
@@ -175,6 +191,18 @@ test("a feature's tool shows a card, and what the user decides wakes the bot", a
     // Decided, it stays decided.
     await decide("keep");
     await assert.rejects(decide("drop"), /That is already decided\./);
+
+    // A command about the bot wakes it, and can't wait on the turn it holds.
+    const ask = (name: "nudge" | "tellSelf", input: unknown) =>
+      bots.handle({ botId, feature: "notes", input, name, type: "feature" });
+    await ask("nudge", { text: "The notes were exported." });
+    await rested(one, botId, 4);
+    assert.ok(told(asked, "The notes were exported."));
+    const other = await bots.handle(bot("Bob"));
+    await assert.rejects(
+      ask("tellSelf", { from: other.id }),
+      /woken in its own turn with wake/,
+    );
   } finally {
     await bots.close();
     await rm(dir, { force: true, recursive: true });
@@ -271,6 +299,15 @@ test("what a feature keeps for all the bots reaches every server", async () => {
     }
     assert.deepEqual(await listed(one), ["Eggs", "Milk", "Tea"]);
     assert.deepEqual(await listed(two), ["Eggs", "Milk", "Tea"]);
+    // And there it rests: neither sends the other what it has.
+    const settle = () => new Promise((wait) => setTimeout(wait, 100));
+    await settle();
+    const before = one.changes.length + two.changes.length;
+    await remember(one, { note: "Jam" });
+    await remember(one, { note: "Oats" });
+    await settle();
+    assert.equal(one.changes.length + two.changes.length, before + 4);
+    assert.deepEqual(await listed(two), ["Eggs", "Jam", "Milk", "Oats", "Tea"]);
 
     // A server that has the feature answers only the commands it has.
     await assert.rejects(
@@ -331,4 +368,29 @@ test("a server of before a feature is asked nothing of it", async () => {
   assert.equal(await route([old, before, knows])(command), "answered");
   assert.equal(await route([old, before])(card), "answered");
   assert.deepEqual(asked, ["knows", "before"]);
+
+  // A server that lacks the feature passes its command to one that has it.
+  const here = {
+    handle: async () => "answered here",
+    knows: (feature: string) => feature === "other",
+  } as unknown as Bots;
+  const from = (servers: HostInfo[]) =>
+    router({
+      bots: () => here,
+      computer: () => null,
+      hostId: "here",
+      imessage: () => null,
+      peers: {
+        call: async (hostId) => `answered by ${hostId}`,
+        handOn: () => Promise.reject(new Error("No bots here.")),
+        servers: () => servers,
+      },
+      replica: {} as Replica,
+    });
+  assert.equal(await from([old, knows])(command), "answered by knows");
+  assert.equal(await from([old])(command), "answered here");
+  assert.equal(
+    await from([knows])({ ...command, feature: "other" }),
+    "answered here",
+  );
 });
