@@ -136,9 +136,12 @@ export type FeatureHost = {
     // A new bot, whole on every server online once it settles.
     create: (bot: NewBot) => Promise<Bot>;
   };
+  // Asks the relay, Multibots' place on the internet (relay/), at a path of
+  // its.
+  relay: (path: string, init?: RequestInit) => Promise<Response>;
   cards: {
     // Shows a card of one of the feature's kinds in a bot's conversation,
-    // waiting for the user.
+    // waiting for the user if its kind is one they decide.
     show: <D>(botId: string, kind: string, data: D) => Promise<Card<D>>;
     // Changes one, as when what it asks about changed meanwhile.
     change: <D>(
@@ -206,6 +209,9 @@ export type FeatureHost = {
     ) => Promise<void>;
     // Starts one now for the user to see what it does, in the bot's turn.
     test: (botId: string, routineId: string) => Promise<void>;
+    // Starts one now because the user asked for it elsewhere, such as with a
+    // button of the feature's, in the bot's turn: `why` says how, to the bot.
+    run: (botId: string, routineId: string, why: string) => Promise<void>;
     // Keeps that one could not start, with why, in the bot's turn.
     failed: (botId: string, routineId: string, why: string) => Promise<void>;
     // The kinds of trigger every feature adds, by name.
@@ -286,14 +292,15 @@ export type Run = {
 
 // A kind of card: what it says in plain words, in its state, which the bot's
 // next run is told and a window that doesn't know the kind shows; and what
-// the user deciding it does. `decide` settles with what the card then holds,
+// the user deciding it does, left out by a kind that only shows something,
+// whose cards wait for nothing. `decide` settles with what the card then holds,
 // `done` unless it says the card still waits, and what to wake the bot with,
 // if anything; failing, it leaves the card as it was. It may be asked again
 // for a card whose change could not be kept: what it does goes by the card's
 // id.
 export type CardKind<D = unknown> = {
   text: (card: Pick<Card<D>, "choice" | "data" | "state">) => string;
-  decide: (
+  decide?: (
     card: Card<D>,
     decision: { choice: string; input: unknown },
     at: { botId: string; host: FeatureHost },
@@ -389,6 +396,11 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // Those of its commands no press of the user's asks, such as what only
   // reads, which analytics leaves out.
   quiet?: (keyof C & string)[];
+  // Those of its commands that don't take the bot's turn, as they only read,
+  // or may wait on the internet: what else the user asks of the bot
+  // meanwhile, such as to stop, doesn't wait for them. They change no more
+  // than the feature's own files.
+  anytime?: (keyof C & string)[];
   // The kinds of card it shows, by kind.
   cards?: { [kind: string]: CardKind<never> };
   // What it keeps of a bot brought over from Grok Bot, from its recipe, in
@@ -666,6 +678,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             );
           return sender.send(message, { botId, host: host(sender.feature) });
         },
+        relay: base.relay,
         servers: () =>
           base
             .servers()
@@ -735,9 +748,12 @@ export const featureSet = (features: Feature[], base: Base) => {
       return undefined;
     }
   };
+  const anytime = (name: string, command: string) =>
+    byName.get(name)?.anytime?.includes(command as never) ?? false;
   return {
     // The files a copy of a bot starts with.
     copied: features.flatMap(({ copied = [] }) => copied),
+    anytime,
     host,
     inTurn,
     kinds,
@@ -818,7 +834,10 @@ export const featureSet = (features: Feature[], base: Base) => {
         throw new Error(
           `${base.name} has no ${name} ${command}. Update Multibots there.`,
         );
-      return commands[command]!(input, { botId, host: inTurn(name, botId) });
+      return commands[command]!(input, {
+        botId,
+        host: anytime(name, command) ? host(name) : inTurn(name, botId),
+      });
     },
     imported: async (botId: string, recipe: GrokRecipe) => {
       for (const { name, onImport } of features)

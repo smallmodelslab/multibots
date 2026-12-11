@@ -67,8 +67,8 @@ export const router =
     const { hostId, peers, replica } = options;
     // A server of before drafts, of before which server a bot runs on, or of
     // before features or the one asked for, would take what the user decides
-    // of either, a feature's command or a bot's message, and do nothing, or
-    // take a bot's message for the user's.
+    // of either, a feature's command or a bot's message, and do nothing, take
+    // a bot's message for the user's, or leave out the user's comments.
     const takes = (server: HostInfo) =>
       command.type === "draft.decide"
         ? knowsDrafts(server)
@@ -77,7 +77,9 @@ export const router =
           : command.type === "card.decide" ||
               (command.type === "bot.send" && command.from !== undefined)
             ? can(server, featuresName)
-            : true;
+            : command.type === "bot.send" && command.comments
+              ? command.comments.every(({ feature }) => can(server, feature))
+              : true;
     const old =
       command.type === "bot.update" && command.runsOn
         ? peers.servers().find((server) => !knowsRunsOn(server))
@@ -136,6 +138,10 @@ export const router =
       return other ? peers.call(other.id, command) : here.handle(command);
     }
     const read = reads.has(command.type);
+    const turnless =
+      read ||
+      (command.type === "feature" &&
+        here.anytime(command.feature, command.name));
     // Once what the bot's last writer sent here is taken in: handled here
     // when this server writes the bot, else to go to the one that does. A
     // command handed here is handled here, or refused when this server no
@@ -152,7 +158,7 @@ export const router =
     // What changes the bot waits its turn here, and goes on to another
     // server only once its turn ends, so no two servers wait on each other.
     for (let tries = 1; ; tries += 1) {
-      const done = read ? await act() : await here.exclusive(botId, act);
+      const done = turnless ? await act() : await here.exclusive(botId, act);
       if ("result" in done) return done.result;
       const writer = peers.servers().find(({ id }) => id === done.to);
       if (writer && !takes(writer)) throw tooOld(writer);

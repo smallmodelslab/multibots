@@ -76,7 +76,7 @@ test("a bot the user adds from a card starts on its job, and the one that sugges
 
     // Asked again for a card whose outcome wasn't kept, it makes no other.
     const { decide: again } = newbots.cards!.newBot!;
-    await again(
+    await again!(
       card as never,
       { choice: "add", input: undefined },
       {

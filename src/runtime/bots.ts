@@ -40,6 +40,7 @@ import { grokRecipeSchema } from "../shared/grokBot";
 import { defaultVoice } from "../shared/voice";
 import {
   can,
+  commentsText,
   featuresName,
   looksName,
   quickReactions,
@@ -63,6 +64,7 @@ import {
   type Message,
   type ResultOf,
   type Routine,
+  type RoutineRun,
   type Upload,
 } from "@wrkrsh/multibots-runtime";
 import type { capture, captureError } from "./analytics";
@@ -96,6 +98,7 @@ import type { Plugins } from "./plugins";
 import { deleted, type Replica } from "./replica";
 import { tooMuch } from "./route";
 import {
+  askedText,
   begin,
   dueText,
   ended,
@@ -646,6 +649,8 @@ export class Bots {
       ) => Promise<string>;
       // The features it has: every one, unless told otherwise.
       features?: Feature[];
+      // Asks the relay (relay/) at a path of its.
+      relay: (path: string, init?: RequestInit) => Promise<Response>;
       // Whether a window open on this computer can do something, by name.
       window?: (name: string) => boolean;
     },
@@ -687,7 +692,14 @@ export class Bots {
           options.onChange(botId);
         },
         of: (botId) => this.bot(botId).routines,
-        test: (botId, routineId) => this.testRoutine(botId, routineId),
+        run: (botId, routineId, why) =>
+          this.startRoutine(botId, routineId, "user", (routine) =>
+            askedText(routine, why),
+          ),
+        test: (botId, routineId) =>
+          this.startRoutine(botId, routineId, "test", (routine) =>
+            testText(routine, schedulesOf(routine).length > 0),
+          ),
       },
       shell: async (botId, command, run) => {
         // Not there yet where it never ran.
@@ -750,6 +762,7 @@ export class Bots {
       },
       name: options.hostName,
       plugins: options.plugins,
+      relay: options.relay,
       replica: options.replica,
       reserved: [
         ...Object.values(files).map((file) => file.split(".")[0]!),
@@ -766,6 +779,11 @@ export class Bots {
   // Whether this server has a feature, by name.
   knows(feature: string) {
     return this.features.names.includes(feature);
+  }
+
+  // Whether a feature's command waits for no turn of the bot's.
+  anytime(feature: string, command: string) {
+    return this.features.anytime(feature, command);
   }
 
   // The version here of a file of a bot's, or of the folder the bots share,
@@ -1333,7 +1351,8 @@ export class Bots {
   }
 
   // A card a feature shows in a bot's conversation, in a message of its own,
-  // waiting for the user; `fenced` says a run that shows it is over.
+  // waiting for the user if its kind is one they decide; `fenced` says a run
+  // that shows it is over.
   private async showCard<D>(
     botId: string,
     feature: string,
@@ -1353,7 +1372,7 @@ export class Bots {
       data,
       id: randomUUID(),
       kind,
-      state: "waiting",
+      state: found.kind.decide ? "waiting" : "done",
       text: "",
     };
     card.text = found.kind.text(card);
@@ -1964,8 +1983,14 @@ export class Bots {
           text: excerpt(replied.text || replied.forwarded?.text || ""),
         };
         const { forwarded } = command;
-        const message = await this.say(command.botId, "user", command.text, {
+        const comments = command.comments?.length
+          ? command.comments
+          : undefined;
+        const said =
+          command.text || (comments ? commentsText(comments) : command.text);
+        const message = await this.say(command.botId, "user", said, {
           attachments: attachments.length ? attachments : undefined,
+          comments,
           forwarded,
           replyTo,
           ...(sender && {
@@ -1983,6 +2008,9 @@ export class Bots {
             ? `(Replying to ${replyTo.from ? `${replyTo.from}'s message` : replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
             : "",
           command.text,
+          comments
+            ? `Their comments, each on one part of what you made:\n${comments.map(({ on, part, text }) => `- ${on}: ${text}\n  (${part})`).join("\n")}`
+            : "",
           attached(attachments),
           forwarded
             ? [
@@ -2137,7 +2165,7 @@ export class Bots {
           throw new Error("That is already decided.");
         }
         const found = this.features.kinds.get(card.kind);
-        if (!found) throw this.unknown("that card");
+        if (!found?.kind.decide) throw this.unknown("that card");
         const decided = await found.kind.decide(
           card,
           { choice, input },
@@ -2525,7 +2553,7 @@ export class Bots {
     text: string,
     extras: Pick<
       Message,
-      "attachments" | "forwarded" | "from" | "replyTo" | "to"
+      "attachments" | "comments" | "forwarded" | "from" | "replyTo" | "to"
     > = {},
   ) {
     const message: Message = {
@@ -2775,7 +2803,7 @@ export class Bots {
     bot: Record,
     routine: Routine,
     id: string,
-    by: "schedule" | "webhook" | "event" | "test",
+    by: RoutineRun["by"],
     text: string,
   ) {
     prune(bot.runs, bot.routines);
@@ -2898,12 +2926,17 @@ export class Bots {
     this.checkEvents(botId, bot);
   }
 
-  private async testRoutine(botId: string, routineId: string) {
+  // Starts a routine now, as the user asked, whatever its triggers.
+  private async startRoutine(
+    botId: string,
+    routineId: string,
+    by: "test" | "user",
+    text: (routine: Routine) => string,
+  ) {
     const bot = this.bot(botId);
     const routine = bot.routines.find(({ id }) => id === routineId);
     if (!routine) throw new Error("That routine is gone.");
-    const timed = schedulesOf(routine).length > 0;
-    this.begin(bot, routine, randomUUID(), "test", testText(routine, timed));
+    this.begin(bot, routine, randomUUID(), by, text(routine));
     await this.deliver(botId, bot);
   }
 

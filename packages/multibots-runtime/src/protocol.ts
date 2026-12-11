@@ -74,12 +74,13 @@ export type Condition = {
   values: string[];
 };
 
-// A run of a routine: what started it, which may be the user's test; and once
-// it ended, when, and why it failed if it did. It runs until then.
+// A run of a routine: what started it, which may be the user, to test it or
+// with a button elsewhere, as on a page; and once it ended, when, and why it
+// failed if it did. It runs until then.
 export type RoutineRun = {
   id: string;
   at: number;
-  by: "schedule" | "webhook" | "event" | "test";
+  by: "schedule" | "webhook" | "event" | "test" | "user";
   endedAt?: number;
   error?: string;
 };
@@ -220,6 +221,10 @@ export type Message = {
   // card of its kind. `text` says the same in plain words, for a GUI that
   // doesn't know cards.
   cards?: Card[];
+  // What the user said of parts of something a feature shows, sent with it.
+  // Of one sent with no words of its own, `text` says them (`commentsText`),
+  // for a GUI that doesn't know them.
+  comments?: Comment[];
   // The bot of the user's that sent it, for one a bot sends another: its
   // role is the user's, for a GUI that doesn't know it.
   from?: { botId: string; name: string };
@@ -228,9 +233,22 @@ export type Message = {
   to?: { botId: string; name: string };
 };
 
+// What the user said of one part of something a feature shows, such as a chart
+// of a page: the part as they know it (`on`), what they said, and what tells
+// the bot alone which part it is.
+export type Comment = {
+  feature: string;
+  on: string;
+  text: string;
+  part: string;
+};
+export const commentsText = (comments: Comment[]) =>
+  comments.map(({ on, text }) => `${on}: ${text}`).join("\n");
+
 // Something a feature shows in a bot's conversation for the user to decide,
 // such as a bot it suggests or an action it asks leave for: `waiting` for
-// them, then `done`. `data` is its kind's own, as that feature's window
+// them, then `done`, as one that only shows something is from the start.
+// `data` is its kind's own, as that feature's window
 // draws it; `text` says it, and what came of it, in plain words, for a
 // window that doesn't know the kind and for the bot's next run.
 export type Card<D = unknown> = {
@@ -554,6 +572,8 @@ export type Commands = {
       // The id of the message of this conversation it replies to.
       replyTo?: string;
       forwarded?: Forwarded;
+      // Taken only by a server that has their features.
+      comments?: Comment[];
       // The bot sending it, by id, when another of the user's bots does.
       from?: string;
     };

@@ -163,6 +163,7 @@ test("a bot's chosen color and accessories survive saving and restarting", async
       onError: () => {},
       analytics: { capture: () => {}, captureError: () => {} },
       onRunning: () => {},
+      relay: () => Promise.reject(new Error("no relay")),
       renderBoard: async () => "",
     });
     await made.load();

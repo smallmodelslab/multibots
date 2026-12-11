@@ -35,10 +35,11 @@ const usage = {
 };
 
 // What the model is asked, each time, and what it answers: the next of
-// `says`, a tool's call or words, at once or as a function has it, which
-// hears the run being stopped, then "Done."; or, for bots that run at once,
-// what `says` makes of what it is asked.
-type Answer = string | { tool: string; input: unknown };
+// `says`, words, a tool's call or several at once, as they are or as a
+// function has them, which hears the run being stopped, then "Done."; or,
+// for bots that run at once, what `says` makes of what it is asked.
+type Call = { tool: string; input: unknown };
+type Answer = string | Call | Call[];
 export type Said = Answer | ((signal: AbortSignal) => Promise<Answer>);
 export type Says = Said[] | ((asked: string) => Said | Promise<Said>);
 const stubModel = (says: Says, asked: string[]) => () => ({
@@ -61,14 +62,12 @@ const stubModel = (says: Says, asked: string[]) => () => ({
             warnings: [],
           }
         : {
-            content: [
-              {
-                input: JSON.stringify(next.input),
-                toolCallId: crypto.randomUUID(),
-                toolName: next.tool,
-                type: "tool-call" as const,
-              },
-            ],
+            content: [next].flat().map(({ input, tool }) => ({
+              input: JSON.stringify(input),
+              toolCallId: crypto.randomUUID(),
+              toolName: tool,
+              type: "tool-call" as const,
+            })),
             finishReason: { raw: undefined, unified: "tool-calls" as const },
             usage,
             warnings: [],
@@ -121,6 +120,7 @@ export const server = ({
   hostId = "one",
   others = () => new Map(),
   plugins = noPlugins,
+  relay = no("no relay"),
   says = [],
   shell = no("no shell"),
 }: {
@@ -132,6 +132,7 @@ export const server = ({
   others?: () => Map<string, Server>;
   plugins?: typeof noPlugins;
   shell?: Shell["run"];
+  relay?: (path: string, init?: RequestInit) => Promise<Response>;
 }): Server => {
   const can = [
     featuresName,
@@ -208,6 +209,7 @@ export const server = ({
     own: { voice: () => [] },
     plugins,
     reach: "",
+    relay,
     renderBoard: no("no board"),
     replica,
     servers: () =>

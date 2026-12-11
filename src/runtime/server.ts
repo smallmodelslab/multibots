@@ -70,6 +70,7 @@ import { OwnModels } from "./ownModels";
 import { defaultPort, type HostInfo } from "../shared/peer";
 import { Peers } from "./peers";
 import { Plugins } from "./plugins";
+import { relay } from "./relay";
 import { follow, moving, update, VERSION } from "./release";
 import { largestFile, Replica } from "./replica";
 import { answerer, moved, reads, router } from "./route";
@@ -923,6 +924,7 @@ export const serve = async (again: string[]) => {
       onRunning: hostChanged,
       own,
       plugins,
+      relay: (path, init) => fetch(`${relay}${path}`, init),
       renderBoard,
       replica,
       servers,

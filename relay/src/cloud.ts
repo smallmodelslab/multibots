@@ -33,6 +33,7 @@ import {
   proofOf,
   signRequest,
   skewMs,
+  urlOf,
   type FromCloud,
   type HostEvent,
   type HostInfo,
@@ -40,6 +41,7 @@ import {
 } from "../../src/shared/peer";
 import { storedDisk } from "./disk";
 import type { Env } from "./env";
+import worker from "./index";
 import { endSandbox, sandboxShell } from "./shell";
 
 // Multibots Cloud: a Multibots server on the internet, one Durable Object for
@@ -259,6 +261,16 @@ export class Cloud extends DurableObject<Env> {
         upload: () => Promise.reject(new Error("There are no plugins here.")),
       },
       reach: `Your shell runs in a Linux machine in the cloud that is yours alone and sleeps while you don't use it, where you may install what you need. A file over ${largest / (1024 * 1024)} MB stays there, out of your library. From here you can't reach the user's computers, their screens or their browser: a run on one of them can.`,
+      // This very Worker, which it can't reach by its address.
+      relay: (path, init) => {
+        const request = new Request(new URL(path, urlOf(place.address)), init);
+        // What it is limited by, as computers are by theirs.
+        request.headers.set("cf-connecting-ip", place.id);
+        return worker.fetch(
+          request as Parameters<typeof worker.fetch>[0],
+          this.env,
+        );
+      },
       renderBoard: () =>
         Promise.reject(new Error("There's no image of the board here.")),
       replica,

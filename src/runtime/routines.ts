@@ -222,6 +222,9 @@ export const testText = ({ instructions, title }: Routine, timed: boolean) =>
   ]
     .filter(Boolean)
     .join("\n");
+// One the user asked for elsewhere than among its bot's routines.
+export const askedText = ({ instructions, title }: Routine, why: string) =>
+  `${why}\nYour routine "${title}": ${instructions}`;
 export const happenedText = (
   { instructions, title }: Routine,
   { at, body, by, items, what }: Happened,
