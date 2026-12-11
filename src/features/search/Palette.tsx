@@ -201,9 +201,13 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
         detail: <Marked found={found} text={message.text} />,
         icon: <BotAvatar bot={bot} size={24} />,
         run: () => openBot(bot.id, { messageId: message.messageId! }),
-        title:
-          message.from ??
-          (message.role === "user" ? `You to ${bot.name}` : bot.name),
+        title: message.from
+          ? `${message.from} to ${bot.name}`
+          : message.to
+            ? `${bot.name} to ${message.to}`
+            : message.role === "user"
+              ? `You to ${bot.name}`
+              : bot.name,
       }),
     })),
   );

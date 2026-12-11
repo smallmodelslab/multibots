@@ -1,4 +1,4 @@
-import type { Message } from "@wrkrsh/multibots-runtime";
+import type { Message, Routine } from "@wrkrsh/multibots-runtime";
 import {
   lineWith,
   matcher,
@@ -11,6 +11,7 @@ import {
   type Reached,
   type SearchCommands,
 } from "../../shared/features/search";
+import { describeOne, triggersOf } from "../../shared/routines";
 import { defineFeature, type FeatureHost } from "../features";
 
 // Finds what was said, sent and linked to in every bot's chat, and their
@@ -36,7 +37,9 @@ const walk = async <T extends Found>(
   { budget, cap }: { budget: number; cap: number },
   find: (botId: string, message: Message, found: T[]) => void,
 ): Promise<{ found: T[]; reached: Reached }> => {
-  let chats = host.bots.list().map(({ id }) => {
+  const bots = host.bots.list();
+  const here = new Set(bots.map(({ id }) => id));
+  let chats = bots.map(({ id }) => {
     const messages = host.bots.messages(id);
     let next = messages.length - 1;
     if (before !== null)
@@ -56,7 +59,7 @@ const walk = async <T extends Found>(
         Math.min(messages[next]!.at, messages[Math.max(0, next - stretch)]!.at),
       ),
     );
-    const here: T[] = [];
+    const now: T[] = [];
     for (const chat of chats) {
       for (
         let message = chat.messages[chat.next];
@@ -66,16 +69,19 @@ const walk = async <T extends Found>(
         read += 1;
         if (
           message.role !== "error" &&
+          // What a bot sent another is in both chats: it is found in the
+          // other's, unless that bot is gone.
+          !(message.to && here.has(message.to.botId)) &&
           (before === null || message.at < before)
         )
-          find(chat.botId, message, here);
+          find(chat.botId, message, now);
       }
       if (performance.now() - began > turnMs) {
         await pause();
         began = performance.now();
       }
     }
-    found.push(...here.sort((a, b) => b.at - a.at));
+    found.push(...now.sort((a, b) => b.at - a.at));
     if (found.length >= cap) {
       // Those of the same moment stay together, as going on starts before it.
       const reached = found[cap - 1]!.at;
@@ -106,6 +112,7 @@ const inMessages =
         role: message.role,
         text: around(line, words),
         ...(message.from && { from: message.from.name }),
+        ...(message.to && { to: message.to.name }),
       });
   };
 
@@ -167,6 +174,22 @@ const inFiles = (host: FeatureHost, found: Matcher): FoundFile[] =>
       messageId: messageWith(host.bots.messages(file.botId), file.path),
     }));
 
+// What a routine is called and does, and all that starts it, as its details
+// say it.
+const wordsOf = (routine: Routine) =>
+  [
+    routine.title,
+    routine.instructions,
+    ...triggersOf(routine).flatMap((trigger) => {
+      const { narrowed, text } = describeOne(
+        trigger,
+        routine.nextRunAt,
+        undefined,
+      );
+      return [text, ...narrowed];
+    }),
+  ].join(" ");
+
 // One letter is in everything, though one of another script may be a word.
 const worth = (query: string) =>
   query.trim().length > 1 || /[^\u0000-\u007f]/.test(query);
@@ -205,9 +228,7 @@ export const search = defineFeature<SearchCommands>({
           .flatMap(({ id: botId }) =>
             host.routines
               .of(botId)
-              .filter(({ instructions, title }) =>
-                found.in(`${title} ${instructions}`),
-              )
+              .filter((routine) => found.in(wordsOf(routine)))
               .map(({ id, title }) => ({ botId, id, title })),
           )
           .slice(0, most.routines),

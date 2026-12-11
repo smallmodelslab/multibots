@@ -12,8 +12,9 @@ export type Found = {
 };
 export type FoundMessage = Found & {
   role: Message["role"];
-  // Who sent it, when another bot did.
+  // The other bot, when one sent it or was sent it.
   from?: string;
+  to?: string;
   // The words around what was found.
   text: string;
 };

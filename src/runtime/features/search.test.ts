@@ -139,3 +139,66 @@ test("a search ends where one computer's clock was ahead of the others'", async 
     await rm(dir, { force: true, recursive: true });
   }
 });
+
+test("a search finds a routine by any of what starts it, and what one bot sent another once", async () => {
+  const dir = await folder();
+  const first = await started(server({ dir, features: [search] }));
+  const { id: ada } = await first.bots.handle(bot("Ada"));
+  const { id: bob } = await first.bots.handle(bot("Bob"));
+  await first.bots.close();
+  const sent = { at: 1, text: "The invoices are paid" };
+  const write = (botId: string, file: string, value: unknown) =>
+    writeFile(join(dir, botId, file), JSON.stringify(value));
+  const chat = (message: Partial<Message>) => ({
+    deleted: [],
+    messages: [{ ...sent, ...message }],
+    recap: null,
+  });
+  await write(
+    ada,
+    "messages.json",
+    chat({ id: "sent", role: "bot", to: { botId: bob, name: "Bob" } }),
+  );
+  await write(
+    bob,
+    "messages.json",
+    chat({ from: { botId: ada, name: "Ada" }, id: "got", role: "user" }),
+  );
+  await write(ada, "routines.json", [
+    {
+      enabled: true,
+      id: "books",
+      instructions: "File it.",
+      nextRunAt: null,
+      schedule: { kind: "webhook" },
+      title: "Keep the books",
+      triggers: [
+        { kind: "webhook" },
+        {
+          kind: "event",
+          on: "mail",
+          only: "someone is late to pay",
+          spec: null,
+          words: "Mail from the accountant",
+        },
+      ],
+    },
+  ]);
+  const one = await started(server({ dir, features: [search] }));
+  try {
+    const { messages } = await ask(one, "find", { query: "invoices" });
+    assert.deepEqual(
+      messages.map(({ botId, from, messageId }) => [botId, from, messageId]),
+      [[bob, "Ada", "got"]],
+    );
+    for (const query of ["books", "accountant", "late to pay"])
+      assert.deepEqual(
+        (await ask(one, "find", { query })).routines,
+        [{ botId: ada, id: "books", title: "Keep the books" }],
+        query,
+      );
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});

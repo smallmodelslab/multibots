@@ -30,7 +30,9 @@ const placesOf = (words: RegExp, messages: HTMLElement) => {
       (node) =>
         node.nodeType === Node.TEXT_NODE
           ? NodeFilter.FILTER_ACCEPT
-          : (node as Element).matches(".message-bar-track, .message-reactions")
+          : (node as Element).matches(
+                ".message-bar-track, .message-reactions, .card-head",
+              )
             ? NodeFilter.FILTER_REJECT
             : NodeFilter.FILTER_SKIP,
     );
