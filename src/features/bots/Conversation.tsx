@@ -59,6 +59,7 @@ import { MessageCards, useOffered } from "../slots";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
+import { useComposed } from "../compose";
 import {
   endVoiceChat,
   muteVoiceChat,
@@ -325,6 +326,13 @@ export const Conversation = ({
       field.focus();
       field.setSelectionRange(field.value.length, field.value.length);
     });
+  // What else in the window has the user write, before what they had.
+  useComposed(id, (start) => {
+    if (draft?.mode === "edit") setDraft(null);
+    const had = draft?.mode === "edit" ? "" : text.trim();
+    setText(had ? `${start}\n\n${had}` : start);
+    writeOn();
+  });
   const clearDraft = () => {
     if (draft?.mode === "edit") setText("");
     setDraft(null);

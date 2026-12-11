@@ -2,7 +2,7 @@
 
 Bots that run on your own computers, on your ChatGPT subscription or models
 you host. An open alternative to Grok Bot: each bot has a conversation, routines that wake it on
-a schedule or when their webhook is called, a library of the files it keeps, and the computer it runs on.
+a schedule, when their webhook is called, or when an app or a web page changes, a library of the files it keeps, and the computer it runs on.
 
 No service of ours runs the bots. Any of the user's computers running
 Multibots can be a server, which keeps a copy of every bot and runs them with
@@ -154,8 +154,8 @@ detail:
   midway carries on with the next. A model further down is had only when a
   call reaches it, and gets as much of the conversation as fits its own
   window. It has a shell on its server, and, from a Mac or Linux, through
-  Multidesktop on the user's other computers, web search on ChatGPT, and tools to set and delete
-  its routines (`src/runtime/tools.ts`). A run sends the
+  Multidesktop on the user's other computers, and web search on ChatGPT
+  (`src/runtime/tools.ts`). A run sends the
   newest turns that fit, at most about half the first model's window, and
   leaves out its oldest tools' results once its own steps would not;
   messages that arrive during a run wait for the next one. A shell command
@@ -165,6 +165,18 @@ detail:
   crashes, or its server goes, it goes on from its last finished step: nothing
   is lost or said twice, but a tool call in flight at that moment may run
   again.
+- **Routines** are the bot's own instructions with what starts them, up to
+  eight triggers each: times, a webhook, what a feature says happened, and a
+  watch, which looks at a page, a tool's answer or a command's output on an
+  interval, with no model, and starts the routine once that changes
+  (`src/runtime/features/triggers.ts`). What is there at the first look counts
+  as seen, and so does what changes while the routine is paused. A trigger but
+  a time may be narrowed, to what meets conditions on its fields, and to what
+  fits a description, which a model checks before a run starts; what it can't
+  check starts the routine, the bot told so. One routine starts 200 runs an
+  hour and all of them 300, and scheduled ones are five minutes apart; a run
+  past that fails and isn't tried again. Each routine keeps its last 20 runs,
+  and how each ended, in the write the run itself is saved in.
 - **Webhooks** wake routines from elsewhere, such as admin.wrkrsh.com's
   alerts. With nothing of its own on the internet, Multibots takes them at a
   relay, a Cloudflare Worker and Durable Object at hooks.wrkrsh.com
@@ -178,7 +190,8 @@ detail:
   keeps it with the bot, and the secret its writer listens with, sealed like
   the ChatGPT sign-in (`src/runtime/webhooks.ts`), and the bot never sees either. The relay keeps
   the sender's secret to check each request and to answer the sender's own
-  checks while the computer sleeps. A request wakes the bot with its body as
+  checks while the computer sleeps. A request wakes the bot with its body and its
+  headers, but for those that prove who sent it, as
   data, once it is saved with the bot's context in one write, so a request
   is never taken twice, and the relay lets it go only once every server
   online has that write, so none is lost when the server that took it goes.
@@ -605,7 +618,9 @@ export const notesWindow: WindowFeature = {
   (`src/features/mentions`). `openBot` (`src/features/open.ts`) opens a bot's
   conversation from anywhere. `featureClient<Commands>(name)` asks the feature's
   commands: `use` shows what one answers, asked again when its server says it
-  changed, and `call` asks one now. Load what is more than a few lines with
+  changed, and `call` asks one now. `compose(botId, text)`
+  (`src/features/compose.ts`) starts a message in the bot's composer for the
+  user to go on with and send. Load what is more than a few lines with
   React's `lazy`, so the window starts as fast with the feature as without. A
   part that fails is left out, and the rest of the window stays. The phone
   (`mobile/`) and Multiwork's apps show cards as their text until they are
