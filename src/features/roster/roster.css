@@ -1,0 +1,101 @@
+/* A section of the sidebar, under its name, and the hidden bots at its
+   foot. */
+.roster-heading {
+  align-items: center;
+  display: flex;
+  height: 28px;
+  padding: 0 6px 0 10px;
+}
+
+.roster-name {
+  color: var(--text-muted);
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roster-name-field {
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+  border: 0;
+  border-radius: 6px;
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  height: 22px;
+  margin-left: -6px;
+  min-width: 0;
+  outline: none;
+  padding: 0 6px;
+}
+
+.roster-name-field:focus {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.icon-button.roster-more {
+  height: 22px;
+  width: 22px;
+}
+
+.icon-button.roster-more[data-popup-open] {
+  opacity: 1;
+}
+
+.roster-hidden {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  display: flex;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  width: 100%;
+}
+
+.roster-hidden:hover {
+  background: var(--hover);
+}
+
+.roster-chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 200ms var(--ease);
+}
+
+.roster-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.is-compact .roster-heading {
+  justify-content: center;
+  padding: 0 2px;
+}
+
+.is-compact .roster-heading .roster-name {
+  font-size: 11px;
+  text-align: center;
+}
+
+.is-compact .roster-more {
+  display: none;
+}
+
+.is-compact .roster-hidden .roster-name {
+  clip-path: inset(50%);
+  height: 1px;
+  position: absolute;
+  width: 1px;
+}
+
+.is-compact .roster-hidden {
+  justify-content: center;
+  padding: 0;
+  position: relative;
+}

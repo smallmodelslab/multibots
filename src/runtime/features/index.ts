@@ -8,6 +8,7 @@ import { newbots } from "./newbots";
 import { notifications } from "./notifications";
 import { pages } from "./pages";
 import { primary } from "./primary";
+import { roster } from "./roster";
 import { skills } from "./skills";
 import { takeover } from "./takeover";
 import { team } from "./team";
@@ -27,6 +28,7 @@ export const features: Feature[] = [
   notifications,
   pages,
   primary,
+  roster,
   skills,
   takeover,
   team,

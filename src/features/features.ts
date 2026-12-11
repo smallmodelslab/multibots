@@ -8,6 +8,7 @@ import { newbotsWindow } from "./newbots/window";
 import { notificationsWindow } from "./notifications/window";
 import { pagesWindow } from "./pages/window";
 import { primaryWindow } from "./primary/window";
+import { rosterWindow } from "./roster/window";
 import { skillsWindow } from "./skills/window";
 import { takeoverWindow } from "./takeover/window";
 import { teamWindow } from "./team/window";
@@ -27,6 +28,7 @@ export const features: WindowFeature[] = [
   notificationsWindow,
   pagesWindow,
   primaryWindow,
+  rosterWindow,
   skillsWindow,
   takeoverWindow,
   teamWindow,
