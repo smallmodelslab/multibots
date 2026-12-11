@@ -5,6 +5,7 @@ import { groups } from "./groups";
 import { handoffs } from "./handoffs";
 import { memory } from "./memory";
 import { newbots } from "./newbots";
+import { notifications } from "./notifications";
 import { primary } from "./primary";
 import { skills } from "./skills";
 import { triggers } from "./triggers";
@@ -18,6 +19,7 @@ export const features: Feature[] = [
   handoffs,
   memory,
   newbots,
+  notifications,
   primary,
   skills,
   triggers,

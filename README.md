@@ -448,6 +448,18 @@ detail:
   first speech model's reading of what the bot says (`voice.listen`), not
   hearing meanwhile. The bot then writes its replies to be read aloud. The
   call ends when no speech model answers.
+- **Notifications** (`src/main/features/notifications.ts`) are the app's:
+  each open one hears of every bot, whichever server runs it, and tells the
+  user once, when a bot has answered or waits for them, if they are at that
+  computer (used in the last two minutes), the bot's chat isn't in front of
+  them and the bot's are on. Back at a computer, they are told there of what
+  came meanwhile. The switch, which the bot turns too when asked, and how far
+  the user has seen each bot are kept in the folder the bots share
+  (`notifications.json`), so what they read on one computer is read on all.
+- **Links** to a bot's chat are `multibots://app/v1/prompt?id=…&text=…`, the
+  text put in the message box for the user to send, or the same after the #
+  of `https://multibots.ca/open/` (`site/open`), a page that opens the app
+  where such links can't be clicked.
 - **The phone** ([`mobile`](mobile/README.md)) is a client of the user's
   servers: an Expo app in Messages' layout that reaches the user's computers
   over the tailnet as they reach each other. Given one computer's address, it
@@ -510,6 +522,7 @@ uses costs a bot's run, the lists and the app's start nothing.
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | `src/runtime/features/<name>.ts` | The bot's tools, what its instructions say, the commands windows ask, its kinds of card, and what it keeps (`Feature`, `src/runtime/features.ts`)  | `src/runtime/features/index.ts` |
 | `src/features/<name>/window.tsx` | How its cards look, and its sections in a bot's details, in Settings and in the sidebar, and its page (`WindowFeature`, `src/features/feature.ts`) | `src/features/features.ts`      |
+| `src/main/features/<name>.ts`    | What only the app can do, beside its window and with it closed, such as notifications (`AppFeature`, `src/main/feature.ts`)                        | `src/main/features/index.ts`    |
 | `src/shared/features/<name>.ts`  | The types both sides share: its commands and what its cards hold. The phone reads them from here too                                               |                                 |
 
 ```ts
@@ -596,7 +609,8 @@ export const notesWindow: WindowFeature = {
   `host.askServer(hostId, command, input)`, for what that computer alone has:
   `host.servers()` are those online that have the feature.
   `host.changed(botId?)` has the windows that asked ask again; a file written
-  says so itself.
+  says so itself. Analytics counts each one by name; list in `quiet` those no
+  press of the user's asks, such as what only reads.
 - **Cards** are what a bot shows for the user to decide. `run.card(kind,
   data)` or `host.cards.show(botId, kind, data)` adds one, waiting, in a
   message of its own: the bot is marked in every list (`Bot.waiting`), and
@@ -726,11 +740,17 @@ export const notesWindow: WindowFeature = {
   changed, and `call` asks one now; `useFeatureHold(name)` is why neither can
   be, as with no server that has the feature. `compose(botId, text)`
   (`src/features/compose.ts`) starts a message in the bot's composer for the
-  user to go on with and send. Load what is more than a few lines with
+  user to go on with and send, before what they had written; `writeTo` puts one
+  there whether or not the conversation is open, unless the user is writing
+  something else. Load what is more than a few lines with
   React's `lazy`, so the window starts as fast with the feature as without. A
   part that fails is left out, and the rest of the window stays. The phone
   (`mobile/`) and Multiwork's apps show cards as their text until they are
   given a look.
+- **In the app**, a feature hears what changes and asks the runtime as a
+  window does, and `bridge.appFeature(feature, name, input)` is how its
+  window asks it something. It starts with the app, so it does nothing then
+  but listen.
 - **Links** open the app from a browser, a note or another app:
   `multibots://app/v1/<name>?<params>`, each name one of a feature's `links`,
   a function given what the link carries. The app takes it
