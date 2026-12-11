@@ -1,0 +1,66 @@
+/* What `@` offers over a composer, and a name picked from it in a message. */
+.mention-picker {
+  background: var(--float);
+  border-radius: 10px;
+  box-shadow: var(--float-shadow);
+  max-height: min(280px, var(--available-height));
+  max-width: var(--anchor-width);
+  min-width: 220px;
+  outline: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  scroll-padding-block: 4px;
+  transition:
+    opacity 100ms ease,
+    transform 140ms var(--ease);
+}
+
+.mention-picker[data-starting-style],
+.mention-picker[data-ending-style] {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mention-picker {
+    transition: none;
+  }
+}
+
+.mention-option {
+  align-items: center;
+  border-radius: 7px;
+  cursor: default;
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  user-select: none;
+}
+
+.mention-option[aria-selected="true"] {
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+
+.mention-name {
+  flex-shrink: 0;
+  font-weight: 500;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-detail {
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention {
+  font-weight: 600;
+}

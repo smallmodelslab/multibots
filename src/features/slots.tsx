@@ -53,6 +53,7 @@ const withSettings = features.filter(({ settings }) => settings);
 const withSidebar = features.filter(({ sidebar }) => sidebar);
 const withMenu = features.filter(({ menu }) => menu);
 const withPane = features.filter(({ pane }) => pane);
+const mentioned = features.flatMap(({ mentions }) => mentions ?? []);
 
 // The runtime hears what this window can do, as it tells windows what it can:
 // one of before features has nowhere to hear it.
@@ -176,6 +177,11 @@ export const MessageCards = ({
       <CardText card={card} key={card.id} />
     );
   });
+
+// What `@` offers in a bot's composer, of every feature; the features stay
+// the same for as long as the window is open, and so do their hooks.
+export const useOffered = (bot: Bot) =>
+  mentioned.flatMap((mentions) => mentions(bot));
 
 // The features' sections under a tab of a bot's details.
 export const DetailsSections = ({

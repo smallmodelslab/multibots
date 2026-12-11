@@ -7,6 +7,7 @@ import { markSeen, type Pane, Sidebar } from "@/features/bots/Sidebar";
 import { followVoiceChat } from "@/features/bots/voiceChat";
 import { useAppState, useBots, useRuntime } from "@/features/data";
 import { followChannel } from "@/features/flags";
+import { onOpenBot } from "@/features/open";
 import { Plugins } from "@/features/plugins/Plugins";
 import { Settings } from "@/features/settings/Settings";
 import { featurePane } from "@/features/slots";
@@ -45,6 +46,12 @@ export const App = () => {
   const [details, setDetails] = useState(() =>
     remembered("openbots.details", true),
   );
+
+  const select = ({ id }: Pick<Bot, "id">) => {
+    setChosen({ id });
+    setPane(null);
+  };
+  useEffect(() => onOpenBot((id) => select({ id })), []);
 
   useEffect(() => followPointerLight(document), []);
   const channel = state?.channel;
@@ -88,10 +95,6 @@ export const App = () => {
   // the connection comes and goes.
   if (!state || !self) return <RuntimeScreen status={runtime} />;
   const mac = window.multibots.platform === "darwin";
-  const select = (next: Pick<Bot, "id">) => {
-    setChosen({ id: next.id });
-    setPane(null);
-  };
   const shownDetails = Boolean(!pane && details && bot && host);
   return (
     <div

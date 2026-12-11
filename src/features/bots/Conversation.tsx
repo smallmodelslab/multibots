@@ -29,6 +29,9 @@ import {
 import { ChatHead } from "../messages/ChatHead";
 import { previewOf } from "../../shared/preview";
 import { Markdown } from "../messages/Markdown";
+import { Mentioned } from "../mentions/Mentioned";
+import { useMentions, type Mention } from "../mentions/useMentions";
+import { BotHead } from "../messages/BotHead";
 import {
   ForwardedBlock,
   MessageActions,
@@ -52,7 +55,7 @@ import {
 } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { BotAvatar } from "./BotAvatar";
-import { MessageCards } from "../slots";
+import { MessageCards, useOffered } from "../slots";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
@@ -127,12 +130,14 @@ type AuthorOf = (role: Message["role"]) => string;
 const Bubble = ({
   authorOf,
   bot,
+  mentions,
   message,
   onEdit,
   onReply,
 }: {
   authorOf: AuthorOf;
   bot: Bot;
+  mentions: Mention[];
   message: Message;
   onEdit: () => void;
   onReply: () => void;
@@ -140,6 +145,9 @@ const Bubble = ({
   // What another of the user's bots sent is its own, not the user's.
   const mine = message.role === "user" && !message.from;
   const author = message.from?.name ?? authorOf(message.role);
+  const files = message.attachments?.map((file) => (
+    <SentFile bot={bot} file={file} key={file.path || file.name} />
+  ));
   const bubble = mine ? (
     <div className="user-bubble">
       {message.replyTo ? (
@@ -148,10 +156,8 @@ const Bubble = ({
           quote={message.replyTo}
         />
       ) : null}
-      {message.attachments?.map((file) => (
-        <SentFile bot={bot} file={file} key={file.path || file.name} />
-      ))}
-      {message.text}
+      {files}
+      <Mentioned mentions={mentions} text={message.text} />
       {message.forwarded ? (
         <ForwardedBlock forwarded={message.forwarded} />
       ) : null}
@@ -167,9 +173,8 @@ const Bubble = ({
         message.role === "error" && "text-[var(--red)]",
       )}
     >
-      {message.from ? (
-        <div className="card-head">{message.from.name}</div>
-      ) : null}
+      <BotHead message={message} />
+      {files}
       <Markdown text={message.text} />
     </div>
   );
@@ -326,6 +331,8 @@ export const Conversation = ({
     setDraftState(next);
   };
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const offered = useOffered(bot);
+  const mentions = useMentions(textarea, text, offered);
   const writeOn = () =>
     requestAnimationFrame(() => {
       const field = textarea.current;
@@ -457,12 +464,15 @@ export const Conversation = ({
   const entries = messages.map((message, index) => ({
     at: message.at,
     message,
-    // What another bot sent stands apart from this bot's and the user's.
+    // What another bot sent, or was sent, stands apart from what this bot
+    // and the user say to each other.
     sender: message.from
       ? `from:${message.from.botId}`
-      : message.role === "user"
-        ? "user"
-        : "bot",
+      : message.to
+        ? `to:${message.to.botId}`
+        : message.role === "user"
+          ? "user"
+          : "bot",
     stamp: message.at - (messages[index - 1]?.at ?? 0) > stretchGapMs,
   }));
   // Another server with a model runs what the bot is sent, though not in
@@ -531,6 +541,7 @@ export const Conversation = ({
                 <Bubble
                   authorOf={authorOf}
                   bot={bot}
+                  mentions={offered}
                   message={entry.message}
                   onEdit={() => {
                     setDraft({ message: entry.message, mode: "edit" });
@@ -575,6 +586,7 @@ export const Conversation = ({
           so {bot.name} can answer.
         </p>
       ) : null}
+      {mentions.picker}
       <Composer
         autoFocus
         canSend={
@@ -606,6 +618,7 @@ export const Conversation = ({
         dropping={dropping}
         label={`Message ${bot.name}`}
         onFiles={addFiles}
+        onKeyDown={mentions.onKeyDown}
         onSend={send}
         onStop={
           working
@@ -617,7 +630,10 @@ export const Conversation = ({
               }
             : null
         }
-        onText={setText}
+        onText={(next) => {
+          setText(next);
+          mentions.onText();
+        }}
         placeholder={
           chat
             ? chat.live

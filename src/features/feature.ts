@@ -9,6 +9,7 @@ import type {
   Message,
 } from "@wrkrsh/multibots-runtime";
 import type { AppState } from "../shared/bridge";
+import type { Mention } from "./mentions/useMentions";
 
 // What a feature adds to the window, in a file of its own named in
 // ./features.ts: how its cards look, and its sections in a bot's details, in
@@ -71,6 +72,9 @@ export type WindowFeature = {
     tab: DetailsTab;
     Section: ComponentType<{ bot: Bot; detail: BotDetail; host: Host }>;
   }[];
+  // What `@` offers in a bot's composer, such as the user's other bots: a
+  // hook, asked as the conversation is drawn.
+  mentions?: (bot: Bot) => Mention[];
   // Its section in Settings (`SettingsSection`), above Updates; `onSelect`
   // opens a bot's conversation in place of Settings.
   settings?: ComponentType<SettingsProps>;

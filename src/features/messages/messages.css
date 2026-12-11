@@ -203,3 +203,25 @@
   animation: jumped 1.4s ease-out;
   border-radius: 14px;
 }
+
+/* The bot a message came from or went to, over it, which opens its
+   conversation. */
+.bot-head {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  display: flex;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0;
+}
+
+.bot-head-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-head:hover {
+  color: var(--text);
+}
