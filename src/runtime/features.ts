@@ -20,6 +20,8 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import type { Written } from "../shared/features/drafts";
 import type { Server } from "./bots";
+import type { Browser } from "./browser";
+import type { Computer } from "./computer";
 import type { VoiceTurn } from "../shared/voice";
 import type { Disk } from "./disk";
 import type { OwnModel } from "./ownModels";
@@ -27,7 +29,7 @@ import type { Plugins } from "./plugins";
 import { absent, type Replica } from "./replica";
 import { matched } from "./routines";
 import { triggersOf } from "../shared/routines";
-import type { Shell } from "./tools";
+import type { Ran, Secrets, Shell } from "./tools";
 import type { ServerVoice } from "./voice";
 
 // What a feature adds to the runtime, in a file of its own under ./features,
@@ -187,8 +189,11 @@ export type FeatureHost = {
   plugins: Pick<Plugins, "apps" | "ready" | "run" | "upload">;
   // The user's servers online that have the feature, this one first.
   servers: () => Pick<Server, "cloud" | "id" | "name">[];
+  // This server's Chrome, for a bot's own tabs there, when it is connected.
+  browser: Pick<Browser, "send" | "state">;
   // Asks a server, by its id, one of the feature's commands about no bot,
-  // for what that server alone has, as its plugins.
+  // for what that server alone has, as its plugins or its Chrome: a bot's
+  // card may be decided on another server than its run was on.
   askServer: (
     hostId: string,
     command: string,
@@ -203,6 +208,9 @@ export type FeatureHost = {
     chrome: () => boolean;
     // The user's other computers they reach through Multidesktop, by name.
     others: () => string[];
+    // REPLs on its screen and on those (./computer.ts), for the caller to
+    // close.
+    repls: Computer["repls"];
     // The user takes its screen in a view of it, by `screen.view`'s session:
     // the bots here wait to use it, or Chrome, until that view is closed.
     take: (session: string) => void;
@@ -332,6 +340,15 @@ export type Run = {
   // Aborted when the run is stopped.
   signal: AbortSignal;
   host: FeatureHost;
+  // The bot's shell on this server, from its folder: `secrets` are in the
+  // command's environment by name, and left out of its output.
+  shell: {
+    name: string;
+    run: (
+      command: string,
+      options: { secrets?: Secrets; timeoutSeconds: number },
+    ) => Promise<Ran>;
+  };
   // Says what the bot is doing, under its name, until its next step.
   working: (what: string) => void;
   // Whether it sets up what it brought over from Grok Bot, once it reads:
@@ -644,10 +661,11 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
     const path = pathOf(file);
     // Never written: nothing is read.
     if (!base.replica.has(id, file)) return fallback;
-    if (file.endsWith(".sealed"))
-      return (await base.disk.readSealed<T>(path)) ?? fallback;
     const saved = await base.disk.readFile(path).catch(absent);
-    return saved === null ? fallback : (JSON.parse(saved.toString()) as T);
+    if (saved === null) return fallback;
+    return file.endsWith(".sealed")
+      ? base.disk.unseal<T>(saved)
+      : (JSON.parse(saved.toString()) as T);
   };
   const write = async (file: string, value: unknown) => {
     pathOf(file);
@@ -749,6 +767,7 @@ export const featureSet = (features: Feature[], base: Base) => {
       made = {
         askServer: (hostId, command, input) =>
           base.askServer(hostId, feature, command, input),
+        browser: base.browser,
         bot: (botId) => ({
           ...kept(base, botId, feature, turns),
           add: (path, data) => base.add(botId, path, data),

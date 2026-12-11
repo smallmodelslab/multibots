@@ -118,7 +118,11 @@ export type Server = {
 // chats on `own`. Its shell and its plugins are what a test gives.
 export const server = ({
   asked = [],
-  computer,
+  browser = {
+    send: no("no Chrome"),
+    state: () => ({ connected: false, setUp: false }),
+  },
+  computer = {},
   dir,
   features,
   hostId = "one",
@@ -132,8 +136,9 @@ export const server = ({
   voice,
 }: {
   dir: string;
-  // Its screen, for a test that has one.
-  computer?: ConstructorParameters<typeof Bots>[0]["computer"];
+  // What it has of a computer, when a test is about it.
+  browser?: ConstructorParameters<typeof Bots>[0]["browser"];
+  computer?: Partial<ConstructorParameters<typeof Bots>[0]["computer"]>;
   features?: Feature[];
   hostId?: string;
   says?: Says;
@@ -173,16 +178,13 @@ export const server = ({
     analytics: { capture: () => {}, captureError: () => {} },
     ask: (command) => ask(command),
     awaited: () => null,
-    browser: {
-      send: no("no Chrome"),
-      state: () => ({ connected: false, setUp: false }),
-    },
+    browser,
     chatgpt: {
       request: no("no ChatGPT"),
       state: () => ({ email: null, pending: null, signedIn: false }),
       voiceCall: no("no voice"),
     },
-    computer: computer ?? {
+    computer: {
       edits: () => false,
       others: () => [],
       reads: () => false,
@@ -197,6 +199,7 @@ export const server = ({
       turn: () => {
         throw new Error("no screen");
       },
+      ...computer,
     },
     dir,
     disk,
@@ -286,12 +289,17 @@ export const started = async (made: Server) => {
 };
 
 // A bot's conversation once it rests with `replies` of its own.
-export const rested = (at: Server, botId: string, replies: number) =>
+export const rested = (
+  at: Server,
+  botId: string,
+  replies: number,
+  within = 5000,
+) =>
   new Promise<BotDetail>((done, fail) => {
     const never = setTimeout(() => {
       at.heard.delete(look);
       fail(new Error("The bot never rested."));
-    }, 5000);
+    }, within);
     const look = async () => {
       const detail = await at.bots.handle({ botId, type: "bot.get" });
       const said = detail?.messages.filter(({ role }) => role === "bot");

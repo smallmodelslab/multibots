@@ -108,7 +108,7 @@ void bridge
 // A feature's part of the window: nothing until it is loaded, and its
 // `fallback` once it failed, which goes to the log.
 class Part extends Component<
-  { children: ReactNode; fallback?: ReactNode },
+  { children: ReactNode; fallback?: ReactNode; loading?: ReactNode },
   { failed: boolean }
 > {
   override state = { failed: false };
@@ -117,8 +117,12 @@ class Part extends Component<
     bridge.reportError(serializeError(error));
   }
   override render() {
-    const { children, fallback = null } = this.props;
-    return this.state.failed ? fallback : <Suspense>{children}</Suspense>;
+    const { children, fallback = null, loading = null } = this.props;
+    return this.state.failed ? (
+      fallback
+    ) : (
+      <Suspense fallback={loading}>{children}</Suspense>
+    );
   }
 }
 
@@ -179,7 +183,10 @@ const FeatureCard = ({
     setDeciding(false);
   };
   return (
-    <Part fallback={<CardText card={card} />}>
+    <Part
+      fallback={<CardText card={card} />}
+      loading={<CardFrame>{card.text}</CardFrame>}
+    >
       <Look
         bot={bot}
         card={card}

@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { BrowserTab } from "../shared/browser";
+import { concealing, formsOf } from "../shared/conceal";
 import type { Browser } from "./browser";
 import { remoteShell, type Repls } from "./computer";
 import type { Conversation, Imessage, Text } from "./imessage";
@@ -73,18 +74,25 @@ const shell = windows
 // asked first, then made to. It is done once its shell exits: what it left
 // running, as a server it started in the background, may hold its output
 // open, which is read a moment longer and then no more.
-type Ran = { exitCode: number | null; output: string };
+export type Ran = { exitCode: number | null; output: string };
+// What a command has in its environment, by name, and its output never says.
+export type Secrets = { [name: string]: string };
+export const withoutSecrets = (
+  secrets: Secrets,
+  take: (text: string) => void,
+) => concealing(Object.values(secrets).flatMap(formsOf), take);
 const runShell = (
   run: { file: string; args: string[] },
   cwd: string,
   timeoutSeconds: number,
   signal: AbortSignal | undefined,
+  secrets: Secrets = {},
 ) =>
   new Promise<Ran>((done) => {
     const child = spawn(run.file, run.args, {
       cwd,
       detached: !windows,
-      env: process.env,
+      env: { ...process.env, ...secrets },
       windowsHide: true,
     });
     let stopped: string | null = null;
@@ -123,11 +131,16 @@ const runShell = (
     const take = (text: string) => {
       if (!settled) output.add(text);
     };
-    // Each stream decoded on its own, so no character is split.
-    child.stdout.setEncoding("utf8").on("data", take);
-    child.stderr.setEncoding("utf8").on("data", take);
+    // Each stream decoded on its own, so no character, and no secret, is
+    // split.
+    const streams = [child.stdout, child.stderr].map((stream) => {
+      const shown = withoutSecrets(secrets, take);
+      stream.setEncoding("utf8").on("data", shown.add);
+      return shown;
+    });
     const settle = (exitCode: number | null) => {
       if (settled) return;
+      for (const shown of streams) shown.end();
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
@@ -154,6 +167,8 @@ export type Shell = {
     options: {
       computer?: string;
       folder: string;
+      // Only here: another computer's shell is given none.
+      secrets?: Secrets;
       timeoutSeconds: number;
       signal?: AbortSignal;
     },
@@ -161,7 +176,7 @@ export type Shell = {
 };
 export const localShell: Shell = {
   name: shell.name,
-  run: (command, { computer, folder, signal, timeoutSeconds }) =>
+  run: (command, { computer, folder, secrets, signal, timeoutSeconds }) =>
     runShell(
       computer
         ? remoteShell(computer, command)
@@ -169,6 +184,7 @@ export const localShell: Shell = {
       folder,
       timeoutSeconds,
       signal,
+      computer ? undefined : secrets,
     ),
 };
 

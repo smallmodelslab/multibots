@@ -313,26 +313,27 @@ export const removeSealed = (file: string) =>
   });
 
 // The files of a data folder that may be sealed: the computer's own, and
-// each bot's.
-export const sealedFiles = async (home: string) => [
-  ...[
+// each bot's, those features keep among them.
+export const sealedFiles = async (home: string) => {
+  const names = (folder: string) =>
+    readdir(join(home, folder)).catch(() => [] as string[]);
+  const bots = await Promise.all(
+    (await names("bots")).map(async (id) =>
+      (await names(`bots/${id}`))
+        .filter((file) => file.endsWith(".sealed"))
+        .map((file) => `bots/${id}/${file}`),
+    ),
+  );
+  return [
     "chatgpt.json",
     "multiwork.json",
     "own-models.json",
     "pairing.json",
     "plugins.json",
     "webhooks.json",
-  ],
-  ...(
-    await readdir(join(home, "bots"), { withFileTypes: true }).catch(() => [])
-  )
-    .filter((entry) => entry.isDirectory())
-    .flatMap((entry) =>
-      ["webhooks.sealed", "multiwork.sealed"].map(
-        (file) => `bots/${entry.name}/${file}`,
-      ),
-    ),
-];
+    ...bots.flat(),
+  ];
+};
 
 // Those still sealed by the Multibots app, which its identity alone opens.
 export const appSealed = async (home: string) => {

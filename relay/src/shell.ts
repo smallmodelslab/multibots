@@ -1,7 +1,7 @@
 import { Sandbox } from "e2b";
 
 import type { Disk } from "../../src/runtime/disk";
-import { clipped, type Shell } from "../../src/runtime/tools";
+import { clipped, withoutSecrets, type Shell } from "../../src/runtime/tools";
 import type { Env } from "./env";
 
 // A cloud's shell: a Linux machine at E2B that is this cloud's alone, or in a
@@ -281,19 +281,21 @@ export const sandboxShell = (
 
   return {
     name: "bash",
-    run: async (command, { folder, signal, timeoutSeconds }) => {
+    run: async (command, { folder, secrets = {}, signal, timeoutSeconds }) => {
       const box = await machine(folder, timeoutSeconds * 1000 + idleMs);
       await cross(folder, () => push(box, folder));
       signal?.throwIfAborted();
       const output = clipped();
+      const [out, err] = [0, 1].map(() => withoutSecrets(secrets, output.add));
       let stopped: string | null = null;
       // In a process group of its own, so stopping it ends what it started.
       const own = `exec setsid bash -lc ${quote(command)}`;
       const running = await box.commands.run(own, {
         background: true,
         cwd: folder,
-        onStderr: output.add,
-        onStdout: output.add,
+        envs: secrets,
+        onStderr: err!.add,
+        onStdout: out!.add,
         timeoutMs: 0,
         user,
       });
@@ -321,6 +323,8 @@ export const sandboxShell = (
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
       }
+      out!.end();
+      err!.end();
       await cross(folder, () => pull(box, folder));
       return {
         exitCode: stopped ? null : exitCode,

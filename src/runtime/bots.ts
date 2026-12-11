@@ -118,7 +118,7 @@ import {
   type Runs,
   type Waiting,
 } from "./routines";
-import { botTools, type Shell } from "./tools";
+import { botTools, type Secrets, type Shell } from "./tools";
 import { startOwnVoiceCall, type ServerVoice, type VoiceCall } from "./voice";
 import { newHook, type SavedWebhook } from "./webhook";
 import type { Webhooks } from "./webhooks";
@@ -404,6 +404,16 @@ const withImages = async (
     }),
   );
   return shown.toReversed();
+};
+
+// Keeps a command a run gives a shell among the bot's last, and says it runs.
+const runs = (
+  bot: Record,
+  command: string,
+  working: (what: string) => void,
+) => {
+  bot.commands = [...bot.commands, command].slice(-20);
+  working(`Running ${command.split("\n")[0]}`);
 };
 
 // Screenshots are large, and soon out of date: a run shows the model the
@@ -715,6 +725,7 @@ export class Bots {
           this.changeCard(botId, feature, cardId, change as never),
         show: (botId, kind, data) => this.showCard(botId, feature, kind, data),
       }),
+      browser: options.browser,
       changed: (id, extra) => options.onChange(id, extra),
       fire: (feature, event) => this.fire(feature, event),
       take: (botId, event) => this.takeFired(botId, event),
@@ -763,6 +774,7 @@ export class Bots {
       computer: {
         chrome: () => options.browser.state().connected,
         others: () => options.computer.others(),
+        repls: (...args) => options.computer.repls(...args),
         screen: () => options.computer.screen(),
         take: (session) => options.computer.take(session),
       },
@@ -3155,6 +3167,20 @@ export class Bots {
       },
       show: (files: Attachment[], text: string) =>
         this.showFiles(botId, files, text, () => signal.aborted),
+      shell: {
+        name: this.options.shell.name,
+        run: (
+          command: string,
+          options: { secrets?: Secrets; timeoutSeconds: number },
+        ) => {
+          runs(bot, command, working);
+          return this.options.shell.run(command, {
+            ...options,
+            folder: this.folder(botId, "files"),
+            signal,
+          });
+        },
+      },
       signal,
       working,
     };
@@ -3906,10 +3932,7 @@ export class Bots {
                 regions: computer.regions(),
                 reads: computer.reads(),
                 edits: computer.edits(),
-                onCommand: (command) => {
-                  bot.commands = [...bot.commands, command].slice(-20);
-                  setWorking(`Running ${command.split("\n")[0]}`);
-                },
+                onCommand: (command) => runs(bot, command, setWorking),
                 onRecap: async (recap) => {
                   await this.saveConversation(botId, bot, () => ({ recap }));
                 },
