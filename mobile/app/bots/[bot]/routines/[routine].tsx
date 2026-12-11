@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { describeTrigger } from "../../../../../src/shared/schedule";
+import { describeTrigger } from "../../../../../src/shared/routines";
 import { showError } from "../../../../src/actions";
 import { call, useBotDetail } from "../../../../src/data";
 import { TopBar } from "../../../../src/top-bar";

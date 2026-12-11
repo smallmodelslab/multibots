@@ -36,7 +36,6 @@ import { BotAvatar } from "./BotAvatar";
 import { BotWhiteboard } from "./BotWhiteboard";
 import { cue } from "./avatars";
 import { LiveScreen } from "./LiveScreen";
-import { Routines } from "./Routines";
 import { Section } from "./Section";
 import { AppearanceSection } from "../avatars/AppearanceSection";
 
@@ -249,11 +248,6 @@ const DetailsTab = ({
       </Section>
       <RunsOnSection bot={detail.bot} />
       <VoiceSettingsSection bot={bot} host={host} voice={detail.bot.voice} />
-      {detail.routines.length ? (
-        <Section title="Routines">
-          <Routines bot={bot} detail={detail} />
-        </Section>
-      ) : null}
     </>
   );
 };

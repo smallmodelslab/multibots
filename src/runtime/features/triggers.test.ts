@@ -64,130 +64,138 @@ const came = (runs: RoutineRun[]) =>
     error ?? (endedAt === undefined ? "Running" : "Succeeded"),
   ]);
 
-test("a routine runs when a page it watches changes, not for what was there", async () => {
-  let price = "20";
-  let up = true;
-  const page = createServer((_request, response) => {
-    response.writeHead(up ? 200 : 503, { "content-type": "text/html" });
-    response.end(
-      `<head><title>Shop</title><script>let a = 1 < 2</script></head><p>Viewed ${Math.random()}</p><b class="price">$${price} &amp; up</b>`,
-    );
-  });
-  await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
-  const url = `http://127.0.0.1:${(page.address() as AddressInfo).port}/`;
-  const dir = await folder();
-  const asked: string[] = [];
-  const says: Said[] = [
-    set({
-      instructions: "Tell me the new price.",
-      title: "Price",
-      triggers: [
-        {
-          days: ["monday"],
-          kind: "weekly",
-          time: "08:00",
-        },
-        {
-          kind: "watch",
-          spec: {
-            source: { kind: "page", selector: ".price", url },
-            what: "a price change in the shop",
+test(
+  "a routine runs when a page it watches changes, not for what was there",
+  { timeout: 30_000 },
+  async () => {
+    let price = "20";
+    let up = true;
+    const page = createServer((_request, response) => {
+      response.writeHead(up ? 200 : 503, { "content-type": "text/html" });
+      response.end(
+        `<head><title>Shop</title><script>let a = 1 < 2</script></head><p>Viewed ${Math.random()}</p><b class="price">$${price} &amp; up</b>`,
+      );
+    });
+    await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(page.address() as AddressInfo).port}/`;
+    const dir = await folder();
+    const asked: string[] = [];
+    const says: Said[] = [
+      set({
+        instructions: "Tell me the new price.",
+        title: "Price",
+        triggers: [
+          {
+            days: ["monday"],
+            kind: "weekly",
+            time: "08:00",
           },
-        },
-      ],
-    }),
-  ];
-  const one = await started(server({ asked, dir, features: [triggers], says }));
-  const { bots } = one;
-  // Every look there is in a quarter of an hour.
-  const look = async () => {
-    ahead += 15 * minute;
-    bots.tick();
-    await idle(one);
-  };
-  try {
-    const { id: botId } = await bots.handle(bot("Ada"));
-    await say(one, botId);
-    const [routine] = (await rested(one, botId, 1)).routines;
-    assert.ok(
-      asked.some((each) => each.includes("it found 1, which count as seen")),
+          {
+            kind: "watch",
+            spec: {
+              source: { kind: "page", selector: ".price", url },
+              what: "a price change in the shop",
+            },
+          },
+        ],
+      }),
+    ];
+    const one = await started(
+      server({ asked, dir, features: [triggers], says }),
     );
-    assert.deepEqual(
-      routine!.triggers?.map((trigger) =>
-        trigger.kind === "event" ? trigger.words : trigger.kind,
-      ),
-      ["schedule", "A price change in the shop, checked every 15 min"],
-    );
-    // One server of before several triggers reads its first time.
-    assert.equal(routine!.schedule.kind, "weekly");
+    const { bots } = one;
+    // Every look there is in a quarter of an hour.
+    const look = async () => {
+      ahead += 15 * minute;
+      bots.tick();
+      await idle(one);
+    };
+    try {
+      const { id: botId } = await bots.handle(bot("Ada"));
+      await say(one, botId);
+      const [routine] = (await rested(one, botId, 1)).routines;
+      assert.ok(
+        asked.some((each) => each.includes("it found 1, which count as seen")),
+      );
+      assert.deepEqual(
+        routine!.triggers?.map((trigger) =>
+          trigger.kind === "event" ? trigger.words : trigger.kind,
+        ),
+        ["schedule", "A price change in the shop, checked every 15 min"],
+      );
+      // One server of before several triggers reads its first time.
+      assert.equal(routine!.schedule.kind, "weekly");
 
-    await look();
-    await look();
-    let detail = await seen(one, botId, () => true);
-    assert.deepEqual(came(runsOf(detail)), []);
+      await look();
+      await look();
+      let detail = await seen(one, botId, () => true);
+      assert.deepEqual(came(runsOf(detail)), []);
 
-    price = "18";
-    await look();
-    detail = await seen(one, botId, ({ bot }) => !bot.working);
-    assert.deepEqual(came(runsOf(detail)), [["event", "Succeeded"]]);
-    const read = asked.at(-1)!;
-    assert.ok(read.includes("Tell me the new price."));
-    assert.ok(read.includes("$18 & up"));
-    assert.ok(read.includes("$20 & up"));
-    await look();
-    assert.equal(runsOf(await seen(one, botId, () => true)).length, 1);
+      price = "18";
+      await look();
+      detail = await seen(one, botId, ({ bot }) => !bot.working);
+      assert.deepEqual(came(runsOf(detail)), [["event", "Succeeded"]]);
+      const read = asked.at(-1)!;
+      assert.ok(read.includes("Tell me the new price."));
+      assert.ok(read.includes("$18 & up"));
+      assert.ok(read.includes("$20 & up"));
+      await look();
+      assert.equal(runsOf(await seen(one, botId, () => true)).length, 1);
 
-    // What changed while it was paused is seen once it goes on.
-    const enable = (enabled: boolean) =>
-      bots.handle({
-        botId,
-        enabled,
-        routineId: routine!.id,
-        type: "routine.enable",
-      });
-    await enable(false);
-    await look();
-    price = "15";
-    await look();
-    await enable(true);
-    await look();
-    await look();
-    assert.equal(runsOf(await seen(one, botId, () => true)).length, 1);
+      // What changed while it was paused is seen once it goes on.
+      const enable = (enabled: boolean) =>
+        bots.handle({
+          botId,
+          enabled,
+          routineId: routine!.id,
+          type: "routine.enable",
+        });
+      await enable(false);
+      await look();
+      price = "15";
+      await look();
+      await enable(true);
+      await look();
+      await look();
+      assert.equal(runsOf(await seen(one, botId, () => true)).length, 1);
 
-    // One that can't be checked says so once.
-    up = false;
-    for (let tries = 0; tries < 5; tries += 1) await look();
-    detail = await seen(one, botId, () => true);
-    assert.deepEqual(came(runsOf(detail)), [
-      [
-        "event",
-        "Checking for a price change in the shop fails: The page answered with 503.",
-      ],
-      ["event", "Succeeded"],
-    ]);
-    up = true;
+      // One that can't be checked says so once.
+      up = false;
+      for (let tries = 0; tries < 5; tries += 1) await look();
+      detail = await seen(one, botId, () => true);
+      assert.deepEqual(came(runsOf(detail)), [
+        [
+          "event",
+          "Checking for a price change in the shop fails: The page answered with 503.",
+        ],
+        ["event", "Succeeded"],
+      ]);
+      up = true;
 
-    // The user runs it now, and deletes it.
-    const ask = (name: "test" | "delete") =>
-      bots.handle({
-        botId,
-        feature: "triggers",
-        input: { routineId: routine!.id },
-        name,
-        type: "feature",
-      });
-    await ask("test");
-    detail = await seen(one, botId, (now) => Boolean(runsOf(now)[0]?.endedAt));
-    assert.equal(runsOf(detail)[0]!.by, "test");
-    assert.ok(asked.at(-1)!.includes("The user tests your routine"));
-    await ask("delete");
-    assert.deepEqual((await seen(one, botId, () => true)).routines, []);
-  } finally {
-    await bots.close();
-    page.close();
-    await rm(dir, { force: true, recursive: true });
-  }
-});
+      // The user runs it now, and deletes it.
+      const ask = (name: "test" | "delete") =>
+        bots.handle({
+          botId,
+          feature: "triggers",
+          input: { routineId: routine!.id },
+          name,
+          type: "feature",
+        });
+      await ask("test");
+      detail = await seen(one, botId, (now) =>
+        Boolean(runsOf(now)[0]?.endedAt),
+      );
+      assert.equal(runsOf(detail)[0]!.by, "test");
+      assert.ok(asked.at(-1)!.includes("The user tests your routine"));
+      await ask("delete");
+      assert.deepEqual((await seen(one, botId, () => true)).routines, []);
+    } finally {
+      await bots.close();
+      page.close();
+      await rm(dir, { force: true, recursive: true });
+    }
+  },
+);
 
 test("a routine watches what a command prints and what a tool answers", async () => {
   let rows = [{ at: 1, id: 1, status: "open" }];

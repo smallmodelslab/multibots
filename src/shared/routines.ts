@@ -4,8 +4,10 @@ import type {
   Routine,
   Schedule,
   Trigger,
+  Webhook,
 } from "@wrkrsh/multibots-runtime";
-import { nextRun } from "./schedule";
+import { senders } from "@wrkrsh/webhooks";
+import { describeSchedule, nextRun } from "./schedule";
 
 // What starts a routine, as servers and windows both read it.
 
@@ -116,3 +118,68 @@ export const meeting = <T>(items: T[], { where }: Narrowed) =>
   where?.length
     ? items.filter((item) => where.every((each) => meets(item, each)))
     : items;
+
+// What a routine's webhook waits for before it takes its sender's requests, or
+// null once it takes them.
+export const webhookWait = (routine: Routine, webhook: Webhook | undefined) =>
+  !hooked(routine) || !webhook
+    ? null
+    : webhook.secret === null
+      ? "needs its secret"
+      : webhook.registered
+        ? null
+        : "not registered yet";
+
+const anyOf = (values: string[]) =>
+  values.map((value) => `“${value}”`).join(" or ");
+const conditionText = ({ field, is, values }: Condition) =>
+  `${field} ${{ contains: "has", is: "is", isNot: "is not", lacks: "has no" }[is]} ${anyOf(values)}`;
+
+// What narrows a trigger: "Only when body.action is “opened”", "Only: a
+// customer complains".
+const narrowedText = ({ only, where = [] }: Narrowed) => [
+  ...(where.length
+    ? [`Only when ${where.map(conditionText).join(" and ")}`]
+    : []),
+  ...(only ? [`Only: ${only}`] : []),
+];
+
+// A trigger as the user reads it: when it runs; for a webhook who calls it,
+// as "Webhook · GitHub"; or what it waits for, as its feature says it.
+export const describeOne = (
+  trigger: Trigger,
+  nextRunAt: number | null,
+  webhook: Webhook | undefined,
+) => ({
+  narrowed: trigger.kind === "schedule" ? [] : narrowedText(trigger),
+  text:
+    trigger.kind === "schedule"
+      ? describeSchedule(trigger.schedule, nextRunAt)
+      : trigger.kind === "event"
+        ? trigger.words
+        : webhook
+          ? `Webhook · ${senders[webhook.sender].label}`
+          : "Webhook",
+});
+
+// What wakes a routine, in a line: the first of its triggers, and how many
+// more there are.
+export const describeSource = (
+  routine: Routine,
+  webhook: Webhook | undefined,
+) => {
+  const [first, ...more] = triggersOf(routine);
+  const { text } = describeOne(first!, routine.nextRunAt, webhook);
+  return more.length ? `${text}, and ${more.length} more` : text;
+};
+
+// A routine's line in a list: what wakes it, and what a webhook waits for,
+// as "Webhook · Stripe · needs its secret".
+export const describeTrigger = (
+  routine: Routine,
+  webhook: Webhook | undefined,
+) => {
+  const wait = webhookWait(routine, webhook);
+  const source = describeSource(routine, webhook);
+  return wait ? `${source} · ${wait}` : source;
+};

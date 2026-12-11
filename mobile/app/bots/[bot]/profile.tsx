@@ -19,7 +19,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { describeTrigger } from "../../../../src/shared/schedule";
+import { describeTrigger } from "../../../../src/shared/routines";
 import type {
   Bot,
   BotDetail,

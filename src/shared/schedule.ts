@@ -1,6 +1,4 @@
-import { senders } from "@wrkrsh/webhooks";
-
-import type { Routine, Schedule, Webhook } from "@wrkrsh/multibots-runtime";
+import type { Schedule } from "@wrkrsh/multibots-runtime";
 
 // The calendar date and time `at` shows in `timeZone`.
 const wallClock = (at: number, timeZone: string) => {
@@ -213,38 +211,4 @@ export const describeSchedule = (
         ? `Every ${minutes / 60} hours`
         : `Every ${minutes} min`;
   return when ? `${every}, ${when}` : every;
-};
-
-// What a webhook routine waits for before it takes its sender's requests,
-// or null once it takes them.
-export const webhookWait = (routine: Routine, webhook: Webhook | undefined) =>
-  routine.schedule.kind !== "webhook" || !webhook
-    ? null
-    : webhook.secret === null
-      ? "needs its secret"
-      : webhook.registered
-        ? null
-        : "not registered yet";
-
-// What wakes a routine: when it runs, or for a webhook who calls it, as
-// "Webhook · GitHub".
-export const describeSource = (
-  routine: Routine,
-  webhook: Webhook | undefined,
-) =>
-  routine.schedule.kind !== "webhook"
-    ? describeSchedule(routine.schedule, routine.nextRunAt)
-    : webhook
-      ? `Webhook · ${senders[webhook.sender].label}`
-      : "Webhook";
-
-// A routine's line in a list: what wakes it, and what a webhook waits for,
-// as "Webhook · Stripe · needs its secret".
-export const describeTrigger = (
-  routine: Routine,
-  webhook: Webhook | undefined,
-) => {
-  const wait = webhookWait(routine, webhook);
-  const source = describeSource(routine, webhook);
-  return wait ? `${source} · ${wait}` : source;
 };

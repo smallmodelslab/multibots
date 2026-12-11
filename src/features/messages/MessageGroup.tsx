@@ -5,7 +5,7 @@ export type MessageNeighbor = { at: number; sender: string | null };
 // A gap this long between messages starts a new stretch, headed by its time.
 export const stretchGapMs = 30 * 60_000;
 
-const when = (at: number) => {
+export const when = (at: number) => {
   const date = new Date(at);
   const time = date.toLocaleTimeString(undefined, {
     hour: "numeric",
