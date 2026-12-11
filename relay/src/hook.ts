@@ -32,7 +32,7 @@ const sent = ({ headers, ...held }: Held) => ({
 // What of a request's headers says nothing of what happened: how it came
 // here, and what proves who sent it, which a bot never sees.
 const unkept =
-  /^(?:accept|cdn-|cf-|connection$|content-length$|host$|proxy-|svix-|true-client-ip$|via$|x-forwarded-|x-real-ip$)|api-?key|authorization|cookie|password|secret|signature|token/;
+  /^(?:accept|cdn-|cf-|connection$|content-length$|host$|proxy-|svix-|true-client-ip$|via$|x-forwarded-|x-real-ip$)|(?:access|api|functions|private|subscription)-?key|auth|cookie|credential|hmac|password|secret|signature|token/;
 const headerLimit = 1024;
 const headersLimit = 50;
 

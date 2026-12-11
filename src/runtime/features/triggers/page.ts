@@ -25,6 +25,17 @@ const unseen = new Set([
   "template",
   "title",
 ]);
+// Calls `act` where an element ends: at once for one that closes itself, as
+// “<path/>” in an icon does.
+const atEnd = (element: Element, act: () => void) => {
+  if (alone.has(element.tagName.toLowerCase())) return act();
+  try {
+    element.onEndTag(act);
+  } catch {
+    act();
+  }
+};
+
 // What runs on in a line. Everything else starts one of its own.
 const inline = new Set(
   "a abbr b bdi bdo cite code data del dfn em font i ins kbd label mark q s samp small span strong sub sup time u var".split(
@@ -80,10 +91,9 @@ export const pageText = async (response: Response, selector?: string) => {
     element: (element) => {
       const name = element.tagName.toLowerCase();
       if (!inline.has(name)) add("\n");
-      if (alone.has(name)) return;
       const skipped = unseen.has(name);
       if (skipped) hidden += 1;
-      element.onEndTag(() => {
+      atEnd(element, () => {
         if (skipped) hidden -= 1;
         if (!inline.has(name)) add("\n");
       });
@@ -94,9 +104,8 @@ export const pageText = async (response: Response, selector?: string) => {
       element: (element) => {
         const found = { text: "" };
         picked.push(found);
-        if (alone.has(element.tagName.toLowerCase())) return;
         open.push(found);
-        element.onEndTag(() => void open.splice(open.indexOf(found), 1));
+        atEnd(element, () => void open.splice(open.indexOf(found), 1));
       },
     });
   await rewriter

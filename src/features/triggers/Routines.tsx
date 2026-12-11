@@ -1,6 +1,6 @@
 import { WizardDialog } from "@wrkrsh/wizard";
 import { senders, type Sender } from "@wrkrsh/webhooks";
-import { Check, Copy, Eye, EyeOff, Trash2 } from "lucide-react";
+import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -117,26 +117,21 @@ const useTest = (bot: Bot, { id }: Routine, runs: RoutineRun[]) => {
 // them; the user switches each off and on here, and opens one to manage it.
 const Routines = ({ bot, detail }: { bot: Bot; detail: BotDetail }) => {
   const hold = cardHold("triggers", bot, useAppState()?.hosts ?? []);
+  if (!detail.routines.length) return null;
   return (
     <Section title="Routines">
-      {detail.routines.length ? (
-        <ul className="m-0 -ml-2 flex list-none flex-col gap-1 p-0">
-          {detail.routines.map((routine) => (
-            <RoutineRow
-              bot={bot}
-              hold={hold}
-              key={routine.id}
-              routine={routine}
-              runs={detail.runs?.[routine.id] ?? []}
-              webhook={detail.webhooks[routine.id]}
-            />
-          ))}
-        </ul>
-      ) : (
-        <p className="m-0 text-muted-foreground">
-          Ask in chat to set a routine
-        </p>
-      )}
+      <ul className="m-0 -ml-2 flex list-none flex-col gap-1 p-0">
+        {detail.routines.map((routine) => (
+          <RoutineRow
+            bot={bot}
+            hold={hold}
+            key={routine.id}
+            routine={routine}
+            runs={detail.runs?.[routine.id] ?? []}
+            webhook={detail.webhooks[routine.id]}
+          />
+        ))}
+      </ul>
     </Section>
   );
 };
@@ -144,7 +139,8 @@ export default Routines;
 
 type RoutineProps = {
   bot: Bot;
-  // Why its server can neither test nor delete one, as one of before this.
+  // Why its server can neither test nor delete one, nor waits for what
+  // features say happens, as one of before this.
   hold: string | null;
   routine: Routine;
   runs: RoutineRun[];
@@ -171,15 +167,6 @@ const RoutineRow = (props: RoutineProps) => {
             </MenuItem>
           </Hint>
           <MenuItem onClick={() => edit(bot, routine)}>Edit</MenuItem>
-          <Hint label={hold} side="right">
-            <MenuItem
-              disabled={hold !== null}
-              onClick={() => void remove(bot, routine)}
-              variant="destructive"
-            >
-              Delete
-            </MenuItem>
-          </Hint>
         </ContextMenuContent>
       </ContextMenu>
       <Switch
@@ -205,6 +192,9 @@ const RoutineDialog = ({
 }: RoutineProps & { onTest: () => void; testing: boolean }) => {
   const [open, setOpen] = useState(false);
   const wait = webhookWait(routine, webhook);
+  const unheard = triggersOf(routine).some(({ kind }) => kind === "event")
+    ? hold
+    : null;
   return (
     <WizardDialog
       onOpenChange={setOpen}
@@ -217,7 +207,9 @@ const RoutineDialog = ({
             {/* What it waits for stays whole; a long trigger is cut short. */}
             <span className="flex min-w-0 text-muted-foreground">
               <span className="truncate">
-                {routine.enabled ? describeSource(routine, webhook) : "Paused"}
+                {routine.enabled
+                  ? (unheard ?? describeSource(routine, webhook))
+                  : "Paused"}
               </span>
               {wait && routine.enabled ? (
                 <span className="shrink-0 whitespace-pre"> · {wait}</span>
@@ -249,6 +241,9 @@ const RoutineDialog = ({
                 <li className="wrap-anywhere select-text" key={index}>
                   {text}
                   {trigger.kind === "webhook" && wait ? ` · ${wait}` : null}
+                  {trigger.kind === "event" && hold ? (
+                    <p className="m-0 text-muted-foreground">{hold}</p>
+                  ) : null}
                   {narrowed.map((line) => (
                     <p className="m-0 text-muted-foreground" key={line}>
                       {line}
@@ -266,18 +261,17 @@ const RoutineDialog = ({
         ) : null}
         {runs.length ? <RunHistory runs={runs} /> : null}
         <footer className="flex items-center gap-2">
-          <Hint label={hold ?? "Delete routine"}>
-            <button
-              aria-disabled={hold !== null}
-              aria-label="Delete routine"
-              className="icon-button mr-auto aria-disabled:opacity-50"
-              onClick={() => {
-                if (hold === null) void remove(bot, routine);
-              }}
-              type="button"
+          <Hint label={hold}>
+            <Button
+              className="mr-auto -ml-2.5 text-destructive hover:text-destructive"
+              disabled={hold !== null}
+              focusableWhenDisabled
+              onClick={() => void remove(bot, routine)}
+              size="sm"
+              variant="ghost"
             >
-              <Trash2 aria-hidden size={16} strokeWidth={1.5} />
-            </button>
+              Delete
+            </Button>
           </Hint>
           <Button
             onClick={() => {
@@ -289,7 +283,7 @@ const RoutineDialog = ({
           >
             Edit
           </Button>
-          <Hint label={hold ?? (testing ? null : "Runs it now, for real")}>
+          <Hint label={hold ?? "Runs it now, for real"}>
             <Button
               disabled={hold !== null || testing}
               focusableWhenDisabled

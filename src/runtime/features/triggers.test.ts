@@ -73,7 +73,7 @@ test(
     const page = createServer((_request, response) => {
       response.writeHead(up ? 200 : 503, { "content-type": "text/html" });
       response.end(
-        `<head><title>Shop</title><script>let a = 1 < 2</script></head><p>Viewed ${Math.random()}</p><b class="price">$${price} &amp; up</b>`,
+        `<head><title>Shop</title><script>let a = 1 < 2</script></head><p>Viewed ${Math.random()}</p><b class="price"><svg><path d="M0 0"/></svg>$${price} &amp; up</b>`,
       );
     });
     await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
@@ -123,7 +123,7 @@ test(
         ),
         ["schedule", "A price change in the shop, checked every 15 min"],
       );
-      // One server of before several triggers reads its first time.
+      // A server of before several triggers goes by its time.
       assert.equal(routine!.schedule.kind, "weekly");
 
       await look();
@@ -152,12 +152,18 @@ test(
         });
       await enable(false);
       await look();
-      price = "15";
+      price = "20";
       await look();
       await enable(true);
       await look();
       await look();
       assert.equal(runsOf(await seen(one, botId, () => true)).length, 1);
+      // The same change as the one before is another.
+      price = "18";
+      await look();
+      detail = await seen(one, botId, ({ bot }) => !bot.working);
+      assert.equal(runsOf(detail).length, 2);
+      await look();
 
       // One that can't be checked says so once.
       up = false;
@@ -168,6 +174,7 @@ test(
           "event",
           "Checking for a price change in the shop fails: The page answered with 503.",
         ],
+        ["event", "Succeeded"],
         ["event", "Succeeded"],
       ]);
       up = true;
@@ -198,7 +205,11 @@ test(
 );
 
 test("a routine watches what a command prints and what a tool answers", async () => {
-  let rows = [{ at: 1, id: 1, status: "open" }];
+  // Two with one id, which count as one.
+  let rows = [
+    { at: 1, id: 1, status: "open" },
+    { at: 1, id: 1, status: "new" },
+  ];
   let issues = [{ key: "A-1", title: "One" }];
   const dir = await folder();
   const asked: string[] = [];
@@ -266,7 +277,7 @@ test("a routine watches what a command prints and what a tool answers", async ()
     await say(one, botId);
     await rested(one, botId, 1);
     // Neither a field that doesn't count nor a change that isn't asked for.
-    rows = [{ at: 2, id: 1, status: "open" }];
+    rows = rows.map((row) => ({ ...row, at: 2 })).reverse();
     issues = [{ key: "A-1", title: "One, renamed" }];
     await look();
     assert.deepEqual(runsOf(await seen(one, botId, () => true)), []);

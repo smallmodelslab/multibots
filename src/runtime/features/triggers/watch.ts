@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import type { Routine } from "@wrkrsh/multibots-runtime";
@@ -39,7 +39,7 @@ const source = z.discriminatedUnion("kind", [
     command: z
       .string()
       .describe(
-        "Run by your shell in your folder: it only reads, prints JSON or one item a line, at most 16,000 characters, and exits with an error when it can't look",
+        "Run by your shell in your folder, on whichever of the user's computers you run on at the time, so for what all of them see alike, not one's own files: it only reads, prints JSON or one item a line, at most 16,000 characters, and exits with an error when it can't look",
       ),
   }),
 ]);
@@ -98,16 +98,24 @@ const saidItems = 500;
 const told = 3;
 
 // What is kept of one between looks: the items there were, by what tells each
-// apart, with a hash of it; how many times it changed; and how many looks
-// failed in a row. `items` is null until one worked.
+// apart, with a hash of it, null until a look worked; since which first look
+// it is so, at random; how many times it changed since; how many looks failed
+// in a row; and the newest change, until the routine is told of it.
 type Seen = {
   items: { [id: string]: string } | null;
+  since: string;
   changes: number;
   failures: number;
+  telling?: RoutineEvent;
 };
 type State = { [key: string]: Seen };
 const file = "triggers.json";
-const fresh: Seen = { changes: 0, failures: 0, items: null };
+const fresh = (): Seen => ({
+  changes: 0,
+  failures: 0,
+  items: null,
+  since: randomUUID().slice(0, 8),
+});
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("base64url").slice(0, 16);
@@ -151,6 +159,18 @@ const answerOf = (result: unknown): unknown => {
   return structuredContent ?? (text === null ? result : read(text));
 };
 
+// A page's bytes, no more than one may have, whatever it says of its length.
+const limited = async ({ body }: Response) => {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  for await (const part of body ?? []) {
+    length += part.length;
+    if (length > pageBytes) throw new Error("The page is too large to watch.");
+    parts.push(part);
+  }
+  return new Blob(parts);
+};
+
 const looked = async (
   { source }: Watch,
   botId: string,
@@ -164,11 +184,10 @@ const looked = async (
     });
     if (!response.ok)
       throw new Error(`The page answered with ${response.status}.`);
-    if (Number(response.headers.get("content-length")) > pageBytes)
-      throw new Error("The page is too large to watch.");
+    const page = new Response(await limited(response), response);
     return response.headers.get("content-type")?.includes("html")
-      ? pageText(response, source.selector)
-      : read(await response.text());
+      ? pageText(page, source.selector)
+      : read(await page.text());
   }
   if (source.kind === "command") {
     const { exitCode, output } = await host.shell(botId, source.command, {
@@ -251,7 +270,12 @@ const look = async (
   stopping: AbortSignal,
 ) => {
   const signal = AbortSignal.any([stopping, AbortSignal.timeout(lookMs)]);
-  return itemsOf(spec, await looked(spec, botId, host, signal));
+  const items = itemsOf(spec, await looked(spec, botId, host, signal));
+  if (items.length > keptItems)
+    throw new Error(
+      `It found ${items.length} items, and at most ${keptItems} can be watched: narrow it.`,
+    );
+  return items;
 };
 
 const textOf = (value: unknown) => JSON.stringify(value) ?? "null";
@@ -259,17 +283,24 @@ const textOf = (value: unknown) => JSON.stringify(value) ?? "null";
 // What changed since `seen`, and what is kept of it now. Items told apart by
 // an id stay seen once they leave the list, as one of its newest does; of
 // others, what went counts too, so its text is kept rather than its hash.
+// Ones with the same id count as one.
 const compared = (seen: { [id: string]: string }, items: Item[]) => {
   const changes: RoutineEvent["items"] = [];
   const told = items.some(({ id }) => id !== null);
   const now: { [id: string]: string } = {};
-  for (const { id, value } of items) {
-    const text = textOf(value);
-    const key = id === null ? `=${hash(text)}` : `#${id}`;
-    now[key] = id === null ? text.slice(0, 300) : hash(text);
-    if (!Object.hasOwn(seen, key)) changes.push({ change: "new", item: value });
-    else if (id !== null && seen[key] !== now[key])
-      changes.push({ change: "changed", item: value });
+  const groups = Map.groupBy(items, ({ id, value }) =>
+    id === null ? `=${hash(textOf(value))}` : `#${id}`,
+  );
+  for (const [key, group] of groups) {
+    const texts = group.map(({ value }) => textOf(value)).sort();
+    now[key] = key.startsWith("=")
+      ? texts[0]!.slice(0, 300)
+      : hash(texts.join("\n"));
+    const before = Object.hasOwn(seen, key) ? seen[key] : undefined;
+    if (before === now[key]) continue;
+    const change = before === undefined ? "new" : "changed";
+    for (const { value } of key.startsWith("=") ? group.slice(0, 1) : group)
+      changes.push({ change, item: value });
   }
   const left = Object.entries(seen).filter(([key]) => !Object.hasOwn(now, key));
   if (!told)
@@ -304,7 +335,7 @@ export const watch = defineTrigger<Watch>({
     await host.bot(botId).update<State>(file, {}, (state) => ({
       ...state,
       [keyOf(routineId, spec)]: {
-        ...fresh,
+        ...fresh(),
         items: compared({}, items).items,
       },
     }));
@@ -413,8 +444,9 @@ export const lookAround = async (host: FeatureHost) => {
           const before = beats.get(one.key);
           beats.set(one.key, last);
           const due = last > (before ?? now - lateMs);
-          if (!due && Object.hasOwn(state, one.key)) return;
-          await lookAt(host, botId, one, state[one.key] ?? fresh, stop.signal);
+          const seen = Object.hasOwn(state, one.key) ? state[one.key]! : null;
+          if (!due && seen && !seen.telling) return;
+          await lookAt(host, botId, one, seen ?? fresh(), stop.signal);
         }),
       );
     }),
@@ -427,9 +459,10 @@ const every = async (looks: Promise<unknown>[]) => {
     if (look.status === "rejected") throw look.reason;
 };
 
-// One look, outside the bot's turn. What changed is said to the routine
-// before it counts as seen, so a server that stops between says it again; it
-// is taken once, as it has the same id.
+// One look, outside the bot's turn. What changed is kept as seen with what
+// the routine is to be told of it, which is said and then let go: a server
+// that stops between, or that its run takes the bot from, leaves it for the
+// next look to say again, and it is taken once, as it has the same id.
 const lookAt = async (
   host: FeatureHost,
   botId: string,
@@ -448,11 +481,17 @@ const lookAt = async (
               (trigger) => keyOf(routine.id, trigger.spec) === key,
             ),
         );
-      if (!still) return;
-      await host
-        .bot(botId)
-        .update<State>(file, {}, (state) => ({ ...state, [key]: next }));
+      if (still)
+        await host
+          .bot(botId)
+          .update<State>(file, {}, (state) => ({ ...state, [key]: next }));
     });
+  const tell = async ({ telling, ...next }: Seen) => {
+    if (!telling) return;
+    await host.fire(telling);
+    if (host.writes(botId)) await keep(next);
+  };
+  if (seen.telling) return tell(seen);
   let items: Item[];
   try {
     items = await look(spec, botId, host, stopping);
@@ -471,24 +510,28 @@ const lookAt = async (
     return;
   }
   const { changes, items: kept } = compared(seen.items ?? {}, items);
-  const changed = seen.items !== null && changes.length > 0;
-  if (changed) {
-    const more = changes.length - saidItems;
-    await host.fire({
+  if (seen.items === null || !changes.length) {
+    if (seen.items === null || seen.failures)
+      await keep({ ...seen, failures: 0, items: kept });
+    return;
+  }
+  const more = changes.length - saidItems;
+  const next: Seen = {
+    ...seen,
+    changes: seen.changes + 1,
+    failures: 0,
+    items: kept,
+    telling: {
       at: Date.now(),
-      id: `${specKey(spec)}:${seen.changes}:${hash(textOf(changes))}`,
+      id: `${specKey(spec)}:${seen.since}:${seen.changes}`,
       items:
         more > 0
           ? [...changes.slice(0, saidItems), { change: `${more} more` }]
           : changes,
       on: watched,
       routineId,
-    });
-  }
-  if (changed || seen.items === null || seen.failures)
-    await keep({
-      changes: seen.changes + (changed ? 1 : 0),
-      failures: 0,
-      items: kept,
-    });
+    },
+  };
+  await keep(next);
+  await tell(next);
 };

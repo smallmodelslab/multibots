@@ -21,13 +21,20 @@ export const triggersOf = ({ schedule, triggers }: Started): Trigger[] =>
   ];
 
 // How a routine keeps what starts it: one time, or its webhook alone, as
-// every release has kept it.
+// every release has kept it. Of more, a server of before them goes by
+// `schedule`, which is what it would otherwise undo: it deletes a webhook it
+// sees no use for, and a whole routine once a one-off has passed.
 export const startedBy = (triggers: Trigger[]): Started => {
   const [first] = triggers;
-  const times = triggers.flatMap((trigger) =>
-    trigger.kind === "schedule" ? [trigger.schedule] : [],
-  );
-  const schedule: Schedule = times[0] ?? { kind: "webhook" };
+  const schedule: Schedule = (triggers.length === 1 ||
+  !triggers.some(({ kind }) => kind === "webhook")
+    ? triggers.flatMap((trigger) =>
+        trigger.kind === "schedule" &&
+        (triggers.length === 1 || trigger.schedule.kind !== "once")
+          ? [trigger.schedule]
+          : [],
+      )[0]
+    : undefined) ?? { kind: "webhook" };
   const plain =
     triggers.length === 1 &&
     (first!.kind === "schedule" ||

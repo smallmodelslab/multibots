@@ -213,27 +213,31 @@ const tools = ({ botId, host, importing }: Run) => ({
           });
         if (said) checks.push(said);
       }
-      const now = Date.now();
       const started = startedBy(triggers);
-      const routine: Routine = {
-        enabled: (enabled ?? changed?.enabled ?? true) && !importing(),
-        id: routineId,
-        instructions,
-        nextRunAt:
-          changed &&
-          changed.nextRunAt !== null &&
-          changed.nextRunAt > now &&
-          sameTimes(schedulesOf(changed), schedulesOf(started))
-            ? changed.nextRunAt
-            : nextOf(started, now),
-        ...started,
-        title,
-      };
-      await host.routines.change(botId, (now) =>
-        now.some((each) => each.id === routineId)
-          ? now.map((each) => (each.id === routineId ? routine : each))
-          : [...now, routine],
-      );
+      // Checks can take a while: the user may have paused it since, or
+      // deleted it.
+      await host.routines.change(botId, (routines) => {
+        const was = routines.find((each) => each.id === routineId);
+        if (id && !was) throw new Error("The user has deleted that routine.");
+        const now = Date.now();
+        const routine: Routine = {
+          enabled: (enabled ?? was?.enabled ?? true) && !importing(),
+          id: routineId,
+          instructions,
+          nextRunAt:
+            was &&
+            was.nextRunAt !== null &&
+            was.nextRunAt > now &&
+            sameTimes(schedulesOf(was), schedulesOf(started))
+              ? was.nextRunAt
+              : nextOf(started, now),
+          ...started,
+          title,
+        };
+        return was
+          ? routines.map((each) => (each === was ? routine : each))
+          : [...routines, routine];
+      });
       return { checks, routines: answer(host.routines.of(botId)) };
     },
   }),

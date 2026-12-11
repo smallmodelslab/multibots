@@ -38,7 +38,7 @@ import {
   triggersOf,
   withoutPast,
 } from "../shared/routines";
-import { within } from "../shared/schedule";
+import { nextRun, within } from "../shared/schedule";
 import {
   accessoriesSchema,
   defaultAccessories,
@@ -659,11 +659,12 @@ export class Bots {
         of: (botId) => this.bot(botId).routines,
         test: (botId, routineId) => this.testRoutine(botId, routineId),
       },
-      shell: (botId, command, run) =>
-        options.shell.run(command, {
-          ...run,
-          folder: this.folder(botId, "files"),
-        }),
+      shell: async (botId, command, run) => {
+        // Not there yet where it never ran.
+        const folder = this.folder(botId, "files");
+        await options.disk.mkdir(folder, { recursive: true });
+        return options.shell.run(command, { ...run, folder });
+      },
       timeZone: options.timeZone,
       tools: (feature, botId, signal) => this.tools(feature, botId, signal),
       turn: (botId, act) =>
@@ -2902,10 +2903,20 @@ export class Bots {
           (routine) =>
             (bot.taken[dueOf(routine.id)]?.[0] ?? -1) < routine.nextRunAt! &&
             (seen - routine.nextRunAt! <= lateMs ||
-              schedulesOf(routine).some(
-                (schedule) =>
-                  schedule.kind !== "every" || within(schedule, seen),
+              schedulesOf(routine).some((schedule) =>
+                schedule.kind === "every"
+                  ? within(schedule, seen)
+                  : // It came due itself, perhaps held back by a run before.
+                    (nextRun(schedule, routine.nextRunAt! - spacedMs) ??
+                      Infinity) <= seen,
               )),
+        );
+        // Ones a server of before several triggers left with no next time.
+        const lost = bot.routines.filter(
+          (routine) =>
+            routine.enabled &&
+            routine.nextRunAt === null &&
+            nextOf(routine, now) !== null,
         );
         // One-offs whose time passed while their routines were off.
         const missed = bot.routines.some(
@@ -2919,18 +2930,28 @@ export class Bots {
           }
           await this.save(botId, bot);
         }
-        if (due.length || missed) {
-          for (const routine of due) {
+        if (due.length || lost.length || missed) {
+          for (const routine of [...due, ...lost]) {
             const next = nextOf(routine, now);
             routine.nextRunAt =
               next === null ? null : Math.max(next, now + spacedMs);
           }
-          // A one-off is done once it has run.
-          bot.routines = bot.routines.flatMap((routine) =>
-            due.includes(routine) || !routine.enabled
-              ? (withoutPast(routine, now) ?? [])
-              : [routine],
-          );
+          // A one-off is done once it has run. Its routine stays the same one,
+          // for a webhook's request that waits for this to end.
+          bot.routines = bot.routines.filter((routine) => {
+            if (
+              routine.enabled &&
+              !due.includes(routine) &&
+              !lost.includes(routine)
+            )
+              return true;
+            const left = withoutPast(routine, now);
+            if (left && left !== routine) {
+              delete routine.triggers;
+              Object.assign(routine, left);
+            }
+            return left !== null;
+          });
           await this.saveRoutines(botId, bot);
         }
         await this.resume(botId, bot);
