@@ -55,6 +55,10 @@ export type Updates = {
   // while paused, the release is neither confirmed nor rolled back for not
   // being ready. Resumed, it has the whole time again.
   pauseReady(pause: boolean): void;
+  // The link that opened the app on a Mac, which comes while the app's code is
+  // still loading, so the launcher hears it; null for none. Asked once the app
+  // listens for `open-url` itself, as the launcher then stops.
+  launchLink(): string | null;
   // A path in the window code of the release running.
   renderer(...path: string[]): string;
 };
@@ -73,6 +77,7 @@ export const updates = (): Updates =>
     },
     cli: false,
     session: fallbackSession,
+    launchLink: () => null,
     state: () => ({
       status: "disabled",
       reason: "Started without its launcher.",

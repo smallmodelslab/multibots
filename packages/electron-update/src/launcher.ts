@@ -443,6 +443,15 @@ const checkFromMenu = async () => {
     });
 };
 
+// macOS hands over the link that opens the app once, moments after this code
+// runs and often before the app's has loaded.
+let launchLink: string | null = null;
+const keepLink = (event: { preventDefault(): void }, link: string) => {
+  event.preventDefault();
+  launchLink = link;
+};
+app.on("open-url", keepLink);
+
 let timers: ReturnType<typeof setTimeout>[] = [];
 const updates: Updates = {
   get release() {
@@ -532,6 +541,12 @@ const updates: Updates = {
     // Resumed, the release has the whole time again.
     if (!pause && unready)
       healthTimer = setTimeout(unready, __UPDATE__.readyTimeoutMs);
+  },
+  launchLink() {
+    app.off("open-url", keepLink);
+    const link = launchLink;
+    launchLink = null;
+    return link;
   },
   renderer: (...path) => join(root, "out/renderer", ...path),
 };
