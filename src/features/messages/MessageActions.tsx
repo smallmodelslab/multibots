@@ -17,6 +17,7 @@ import { Hint } from "../shell/Hint";
 import { useFeatureBots } from "../slots";
 import { ForwardIcon, PencilIcon, ReplyIcon, TrashIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
+import { FilesMenu } from "../slots";
 import { confirm } from "../ui/confirm";
 import {
   ContextMenu,
@@ -42,6 +43,10 @@ const report = (error: unknown) => toastError(messageOf(error));
 
 export const textOf = (message: Message) =>
   message.draft?.text || message.text || message.forwarded?.text || "";
+
+// Its words, to copy or pass on: a message of the bot's that shows files has
+// none of its own.
+const wordsOf = (message: Message) => (message.files ? "" : textOf(message));
 
 // Adds or takes back the user's reaction, shown at once.
 const react = (bot: Bot, messageId: string, emoji: string) => {
@@ -111,13 +116,15 @@ const ForwardTargets = ({
 // The rest of what can be done with it, in the bar's menu and on
 // right-click alike.
 const MenuItems = ({ author, bot, message, onEdit, onReply }: Acts) => {
-  const text = textOf(message);
+  const text = wordsOf(message);
+  const files = message.files ?? message.attachments;
   return (
     <>
       <MenuItem onClick={onReply}>
         <ReplyIcon />
         Reply
       </MenuItem>
+      {files ? <FilesMenu bot={bot} files={files} message={message} /> : null}
       {text ? (
         <>
           <MenuSub
@@ -237,7 +244,7 @@ export const MessageActions = ({
                 <ReplyIcon />
               </button>
             </Hint>
-            {textOf(message) ? (
+            {wordsOf(message) ? (
               <Menu onOpenChange={setForwardOpen} open={forwardOpen}>
                 <Hint label="Forward">
                   <MenuTrigger

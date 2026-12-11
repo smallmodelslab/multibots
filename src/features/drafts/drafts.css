@@ -132,7 +132,7 @@
   margin: 3px 0;
 }
 
-.outgoing-file > .context-card {
+.outgoing-file > .file-card {
   flex: 1;
   margin: 0;
   min-width: 0;

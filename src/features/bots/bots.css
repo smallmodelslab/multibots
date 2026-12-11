@@ -491,34 +491,25 @@ input.details-name:focus {
   padding: 5px;
 }
 
-/* A file the user sent: a card in their bubble that opens it. */
-.context-card {
+/* Files in a message, over what it says: each a card that opens it, unless
+   a feature draws its type. */
+.message-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.message-files:not(:only-child, :has(+ .message-bar-track)) {
+  margin-bottom: 4px;
+}
+
+.file-card {
+  align-items: center;
   background: var(--background-0);
   border: 1px solid var(--border);
   border-radius: 10px;
   color: var(--text);
-  font-size: 12px;
-  margin: 0 0 8px;
-  white-space: normal;
-}
-
-.user-bubble > .context-card:last-child {
-  margin-bottom: 0;
-}
-
-.context-icon {
-  color: var(--text-muted);
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-.context-icon .icon {
-  height: 14px;
-  width: 14px;
-}
-
-.sent-file {
-  align-items: center;
   cursor: pointer;
   display: flex;
   font: inherit;
@@ -526,14 +517,24 @@ input.details-name:focus {
   gap: 8px;
   padding: 7px 10px;
   text-align: left;
-  width: 100%;
 }
 
-.sent-file:disabled {
+.file-card:disabled {
   cursor: default;
 }
 
-.sent-file-name {
+.file-card-icon {
+  color: var(--text-muted);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.file-card-icon .icon {
+  height: 14px;
+  width: 14px;
+}
+
+.file-card-name {
   font-weight: 500;
   min-width: 0;
   overflow: hidden;
@@ -541,7 +542,7 @@ input.details-name:focus {
   white-space: nowrap;
 }
 
-.sent-file-size {
+.file-card-size {
   color: var(--text-muted);
   flex-shrink: 0;
   margin-left: auto;

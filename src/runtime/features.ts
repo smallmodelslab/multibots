@@ -113,11 +113,14 @@ export type FeatureHost = {
   timeZone: () => string;
   // Where this server keeps files (./disk.ts), for what is no JSON.
   disk: Disk;
-  // The feature's files in a bot's folder; the folder its shell starts in;
-  // and `keep`, for files the user gives it, kept there as those that come
-  // with a message are.
+  // The feature's files in a bot's folder; the folder its shell starts in,
+  // whose files are the bot's library; `add`, for what the feature makes for
+  // the user, kept there under the path given, numbered when that is taken,
+  // and sent to the other servers; and `keep`, for files the user gives it,
+  // kept there as those that come with a message are.
   bot: (botId: string) => Kept & {
     folder: string;
+    add: (path: string, data: Uint8Array) => Promise<Attachment>;
     keep: (uploads: Upload[]) => Promise<Attachment[]>;
   };
   // The feature's files in the folder all the bots share, and its folder of
@@ -325,6 +328,10 @@ export type Run = {
   // they asked for it and turned drafts off for the bot. Settles with what to
   // tell the bot.
   send: (message: Outgoing) => Promise<unknown>;
+  // Shows files of the bot's library in its conversation, unless the run is
+  // over. `text` says the same in plain words, for a window that doesn't
+  // draw them.
+  show: (files: Attachment[], text: string) => Promise<void>;
 };
 
 // A kind of card: what it says in plain words, in its state, which the bot's
@@ -561,6 +568,7 @@ type Base = Omit<
   | "wake"
 > & {
   servers: () => Server[];
+  add: (botId: string, path: string, data: Uint8Array) => Promise<Attachment>;
   // Asks a server a feature's command about no bot.
   askServer: (
     hostId: string,
@@ -725,6 +733,7 @@ export const featureSet = (features: Feature[], base: Base) => {
           base.askServer(hostId, feature, command, input),
         bot: (botId) => ({
           ...kept(base, botId, feature, turns),
+          add: (path, data) => base.add(botId, path, data),
           folder: join(base.dir, botId, "files"),
           keep: (uploads) => base.keep(botId, uploads),
         }),

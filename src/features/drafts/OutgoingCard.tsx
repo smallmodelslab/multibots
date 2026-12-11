@@ -80,16 +80,16 @@ const FileRow = ({
 }) => (
   <div className="outgoing-file">
     <button
-      className="context-card sent-file glow"
+      className="file-card glow"
       disabled={!onOpen || changed === "gone"}
       onClick={onOpen}
       type="button"
     >
-      <span aria-hidden="true" className="context-icon">
+      <span aria-hidden="true" className="file-card-icon">
         <PaperclipIcon />
       </span>
-      <span className="sent-file-name">{name}</span>
-      <span className={cn("sent-file-size", changed && "is-changed")}>
+      <span className="file-card-name">{name}</span>
+      <span className={cn("file-card-size", changed && "is-changed")}>
         {changed ? marks[changed] : bytes(size)}
       </span>
     </button>

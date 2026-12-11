@@ -1,5 +1,6 @@
 import {
   Component,
+  Fragment,
   Suspense,
   useState,
   type ComponentType,
@@ -10,6 +11,7 @@ import {
 import {
   cardHold,
   featuresName,
+  type Attachment,
   type Bot,
   type BotDetail,
   type Card,
@@ -32,6 +34,8 @@ import type {
   DialogProps,
   FeatureBot,
   FeaturePane,
+  FilesLook,
+  FilesProps,
   PaneProps,
   SettingsProps,
   SidebarProps,
@@ -39,6 +43,7 @@ import type {
 } from "./feature";
 import { features } from "./features";
 import { CardAction, CardFrame } from "./bots/CardFrame";
+import { FileCard } from "./bots/FileCard";
 import { Markdown } from "./messages/Markdown";
 import { openPane } from "./open";
 import { windowActions } from "./shell/actions";
@@ -60,6 +65,7 @@ for (const feature of features)
       feature: feature.name,
       Look: Look as unknown as ComponentType<CardProps>,
     });
+const fileLooks = features.flatMap(({ files }) => (files ? [files] : []));
 const sections = features.flatMap(({ details = [], name }) =>
   details.map((section, index) => ({ ...section, key: `${name}:${index}` })),
 );
@@ -222,6 +228,50 @@ export const ComposerButtons = (props: ComposerProps) =>
   withComposer.map(({ composer: Button, name }) => (
     <Part key={name}>{Button ? <Button {...props} /> : null}</Part>
   ));
+
+// The files of a message by what draws them, in order; one no feature takes,
+// by none.
+const byLook = (files: Attachment[]) => {
+  const groups: { files: Attachment[]; look: FilesLook | undefined }[] = [];
+  for (const file of files) {
+    const look = fileLooks.find(({ takes }) => takes(file));
+    const last = groups.at(-1);
+    if (last && last.look === look) last.files.push(file);
+    else groups.push({ files: [file], look });
+  }
+  return groups;
+};
+
+const FileCards = ({ bot, files }: FilesProps) =>
+  files.map((file) => (
+    <FileCard bot={bot} file={file} key={file.path || file.name} />
+  ));
+
+// A message's files, each as the feature that takes its type draws it.
+export const MessageFiles = ({ files, ...message }: FilesProps) => (
+  <div className="message-files">
+    {byLook(files).map(({ files: group, look }, index) => {
+      const cards = <FileCards files={group} {...message} />;
+      return look ? (
+        <Part fallback={cards} key={index}>
+          <look.Files files={group} {...message} />
+        </Part>
+      ) : (
+        <Fragment key={index}>{cards}</Fragment>
+      );
+    })}
+  </div>
+);
+
+// What the features that draw a message's files do with them, in its menu.
+export const FilesMenu = ({ files, ...message }: FilesProps) =>
+  byLook(files).map(({ files: group, look }, index) =>
+    look?.Menu ? (
+      <Part key={index}>
+        <look.Menu files={group} {...message} />
+      </Part>
+    ) : null,
+  );
 
 // The features' sections under a tab of a bot's details, or over it.
 export const DetailsSections = ({

@@ -726,6 +726,13 @@ export const notesWindow: WindowFeature = {
   `host.changed(botId?)` has the windows that asked ask again; a file written
   says so itself. Analytics counts each one by name; list in `quiet` those no
   press of the user's asks, such as what only reads.
+- **Files** a bot makes for the user go in its library:
+  `host.bot(botId).add(path, data)` keeps one in the bot's `files` folder,
+  numbered when its name is taken, and `run.show(files, text)` shows files of
+  the library in the conversation (`Message.files`). In the window, `files`
+  says how a feature draws the types it takes, in the bot's messages and the
+  user's, and what their menu does with them; a file no feature takes is a
+  card that opens it.
 - **Cards** are what a bot shows for the user to decide. `run.card(kind,
   data)` or `host.cards.show(botId, kind, data)` adds one, waiting, in a
   message of its own: the bot is marked in every list (`Bot.waiting`), and

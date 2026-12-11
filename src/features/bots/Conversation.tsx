@@ -2,10 +2,9 @@ import { ArrowDown } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 
-import { bytes, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   commentsText,
-  type Attachment,
   type Bot,
   type BotDetail,
   type Host,
@@ -13,7 +12,6 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import {
   botKey,
-  bridge,
   call,
   messageOf,
   patch,
@@ -47,7 +45,6 @@ import {
   HangUpIcon,
   MicrophoneIcon,
   MicrophoneOffIcon,
-  PaperclipIcon,
   VoiceIcon,
 } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
@@ -58,6 +55,7 @@ import {
   ConversationBars,
   FeatureBotCorner,
   MessageCards,
+  MessageFiles,
   useOffered,
   WorkingOn,
   type ListedBot,
@@ -84,32 +82,6 @@ import {
   useVoiceChat,
   type VoiceChat,
 } from "./voiceChat";
-
-// A file the user sent, as a card that opens it from the bot's folder.
-export const SentFile = ({
-  bot,
-  file,
-}: {
-  bot: Pick<Bot, "id">;
-  file: Attachment;
-}) => (
-  <button
-    className="context-card sent-file glow"
-    disabled={!file.path}
-    onClick={() =>
-      bridge
-        .openFile(bot.id, file.path)
-        .catch((error: unknown) => toastError(messageOf(error)))
-    }
-    type="button"
-  >
-    <span aria-hidden="true" className="context-icon">
-      <PaperclipIcon />
-    </span>
-    <span className="sent-file-name">{file.name}</span>
-    <span className="sent-file-size">{bytes(file.size)}</span>
-  </button>
-);
 
 // What the composer shows of the message replied to or edited.
 export const excerpt = (text: string) =>
@@ -151,30 +123,39 @@ const Bubble = ({
   // What another of the user's bots sent is its own, not the user's.
   const mine = message.role === "user" && !message.from;
   const author = message.from?.name ?? authorOf(message.role);
-  const files = message.attachments?.map((file) => (
-    <SentFile bot={bot} file={file} key={file.path || file.name} />
-  ));
+  const files = message.attachments?.length ? (
+    <MessageFiles bot={bot} files={message.attachments} message={message} />
+  ) : null;
   const bubble = mine ? (
-    <div className="user-bubble">
-      {message.replyTo ? (
-        <QuoteBlock
-          author={message.replyTo.from ?? authorOf(message.replyTo.role)}
-          bot={bot}
-          quote={message.replyTo}
-        />
-      ) : null}
+    <>
       {files}
-      <Mentioned mentions={mentions} text={wordsOf(message)} />
-      {message.comments?.map(({ on, text }, index) => (
-        <div className="message-comment" key={index}>
-          <span className="message-quote-author">{on}</span>
-          <span className="message-forwarded-text">{text}</span>
+      {message.replyTo ||
+      wordsOf(message) ||
+      message.comments?.length ||
+      message.forwarded ? (
+        <div className="user-bubble">
+          {message.replyTo ? (
+            <QuoteBlock
+              author={message.replyTo.from ?? authorOf(message.replyTo.role)}
+              bot={bot}
+              quote={message.replyTo}
+            />
+          ) : null}
+          <Mentioned mentions={mentions} text={wordsOf(message)} />
+          {message.comments?.map(({ on, text }, index) => (
+            <div className="message-comment" key={index}>
+              <span className="message-quote-author">{on}</span>
+              <span className="message-forwarded-text">{text}</span>
+            </div>
+          ))}
+          {message.forwarded ? (
+            <ForwardedBlock forwarded={message.forwarded} />
+          ) : null}
         </div>
-      ))}
-      {message.forwarded ? (
-        <ForwardedBlock forwarded={message.forwarded} />
       ) : null}
-    </div>
+    </>
+  ) : message.files?.length ? (
+    <MessageFiles bot={bot} files={message.files} message={message} />
   ) : message.draft ? (
     <DraftCard bot={bot} draft={message.draft} message={message} />
   ) : message.cards?.length ? (

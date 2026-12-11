@@ -6,7 +6,8 @@ import { sharedId, type Bot } from "@wrkrsh/multibots-runtime";
 import { groupName, type GroupMessage } from "../../shared/features/groups";
 import { previewOf } from "../../shared/preview";
 import { BotAvatar } from "../bots/BotAvatar";
-import { excerpt, Sent, SentFile } from "../bots/Conversation";
+import { excerpt, Sent } from "../bots/Conversation";
+import { FileCard } from "../bots/FileCard";
 import { useReading } from "../bots/reading";
 import { call, useBots } from "../data";
 import type { PaneProps } from "../feature";
@@ -126,7 +127,7 @@ const Bubble = ({
 }) => {
   const { attachments, from, replyTo, role, text } = message;
   const files = attachments?.map((file) => (
-    <SentFile bot={{ id: sharedId }} file={file} key={file.path || file.name} />
+    <FileCard bot={{ id: sharedId }} file={file} key={file.path || file.name} />
   ));
   return from ? (
     <div className="group-said">

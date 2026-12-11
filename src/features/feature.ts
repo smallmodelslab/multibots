@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { ComponentType, ReactNode, RefObject } from "react";
 
 import type {
+  Attachment,
   Bot,
   BotDetail,
   Card,
@@ -32,6 +33,23 @@ export type CardProps<D = unknown> = {
   // Decides it: `choice` is one the kind's `decide` knows, with what the
   // user entered. What fails is shown to them.
   decide: (choice: string, input?: unknown) => void;
+};
+
+// Files in a message, the bot's or the user's, in the order they were sent.
+export type FilesProps = {
+  bot: Bot;
+  files: Attachment[];
+  message: Message;
+};
+
+// How a feature draws files in a message, of the types it takes: one still on
+// its way to the bot's folder has no `path` yet. A file no feature takes is a
+// card that opens it.
+export type FilesLook = {
+  takes: (file: Attachment) => boolean;
+  Files: ComponentType<FilesProps>;
+  // What can be done with them, in the message's menu.
+  Menu?: ComponentType<FilesProps>;
 };
 
 // The tabs of a bot's details.
@@ -190,6 +208,8 @@ export type WindowFeature = {
   // Its button in a bot's composer, beside the voice chat's. It is there from
   // the start, so not loaded later.
   composer?: ComponentType<ComposerProps>;
+  // How it draws files in a message.
+  files?: FilesLook;
   // Its sections in a bot's details, each under a tab's own, or over it when
   // it comes `first`.
   details?: {

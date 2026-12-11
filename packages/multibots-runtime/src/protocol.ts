@@ -197,7 +197,60 @@ export type Attachment = {
   path: string;
   size: number;
   type: string;
+  // An image's or a video's, in pixels, when known.
+  width?: number;
+  height?: number;
 };
+
+// What a file is, by its name's extension, for one nothing else says.
+const fileTypes: { [extension: string]: string } = {
+  aac: "audio/aac",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  css: "text/css",
+  csv: "text/csv",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  eml: "message/rfc822",
+  flac: "audio/flac",
+  gif: "image/gif",
+  htm: "text/html",
+  html: "text/html",
+  ico: "image/x-icon",
+  ipynb: "application/x-ipynb+json",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  js: "text/javascript",
+  json: "application/json",
+  m4a: "audio/mp4",
+  m4v: "video/mp4",
+  md: "text/markdown",
+  mjs: "text/javascript",
+  mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  mp4: "video/mp4",
+  oga: "audio/ogg",
+  ogg: "audio/ogg",
+  opus: "audio/ogg",
+  pdf: "application/pdf",
+  png: "image/png",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  svg: "image/svg+xml",
+  tsv: "text/tab-separated-values",
+  txt: "text/plain",
+  wav: "audio/wav",
+  webm: "video/webm",
+  webp: "image/webp",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  yaml: "application/yaml",
+  yml: "application/yaml",
+  zip: "application/zip",
+};
+export const fileType = (name: string) =>
+  fileTypes[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ??
+  "application/octet-stream";
 
 export type Message = {
   id: string;
@@ -205,6 +258,9 @@ export type Message = {
   text: string;
   at: number;
   attachments?: Attachment[];
+  // Files in its folder the bot shows the user, such as an image it made.
+  // `text` says which in plain words, for a GUI that doesn't draw them.
+  files?: Attachment[];
   // The message it replies to, as that said when it was quoted.
   replyTo?: Quote;
   // Another conversation's message it passes on.

@@ -10,7 +10,7 @@ export const writeNew = async (
   disk: Pick<Disk, "writeFile">,
   dir: string,
   name: string,
-  data: Buffer,
+  data: Uint8Array,
 ) => {
   const original = basename(name.replaceAll("\\", "/")) || "file";
   const extension = extname(original);

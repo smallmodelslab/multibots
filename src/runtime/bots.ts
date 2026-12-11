@@ -46,6 +46,7 @@ import {
   quickReactions,
   routineLimits,
   sharedId,
+  fileType,
   toggleReaction,
   furtherDraft,
   undecided,
@@ -674,6 +675,7 @@ export class Bots {
     },
   ) {
     this.features = featureSet(options.features ?? everyFeature, {
+      add: (botId, path, data) => this.add(botId, path, data),
       askServer: (hostId, feature, name, input) =>
         options.ask({ feature, hostId, input, name, type: "feature" }),
       bots: {
@@ -1457,6 +1459,32 @@ export class Bots {
     // One that only shows something is nothing to say in a voice chat.
     if (found.kind.decide) bot.call?.speak(message.text);
     return card;
+  }
+
+  // Files of a bot's library, shown in a message of its own, unless `fenced`
+  // says the run that shows them is over.
+  private async showFiles(
+    botId: string,
+    shown: Attachment[],
+    text: string,
+    fenced: () => boolean,
+  ) {
+    const message: Message = {
+      at: Date.now(),
+      files: shown,
+      id: randomUUID(),
+      role: "bot",
+      text,
+    };
+    const kept = await this.saveConversation(
+      botId,
+      this.bot(botId),
+      ({ messages }) => {
+        if (fenced()) throw new Error("This run is over.");
+        return { messages: [...messages, message] };
+      },
+    );
+    if (!kept) throw new Error("That bot is gone.");
   }
 
   // Keeps a card as `change` makes it, saying so in plain words, later than
@@ -2505,8 +2533,6 @@ export class Bots {
       ) > largest
     )
       throw tooMuch(hostName, largest);
-    const dir = this.folder(botId, "files", "attachments");
-    await this.options.disk.mkdir(dir, { recursive: true });
     const kept: Attachment[] = [];
     for (const upload of uploads) {
       const data = Buffer.from(upload.data, "base64");
@@ -2514,16 +2540,47 @@ export class Bots {
         throw new Error(
           `${upload.name} is larger than ${uploadLimits.bytes / (1024 * 1024)} MB.`,
         );
-      const name = await writeNew(this.options.disk, dir, upload.name, data);
-      kept.push({
-        name,
-        path: `attachments/${name}`,
-        size: data.length,
-        type: upload.type,
-      });
+      const name = basename(upload.name.replaceAll("\\", "/")) || "file";
+      const file = await this.placeFile(botId, `attachments/${name}`, data);
+      kept.push({ ...file, type: upload.type || file.type });
     }
     if (kept.length) await this.options.replica.scan(botId);
     return kept;
+  }
+
+  // Writes a new file in a bot's library, under its name, numbered when that
+  // is taken.
+  private async placeFile(
+    botId: string,
+    path: string,
+    data: Uint8Array,
+  ): Promise<Attachment> {
+    const root = this.folder(botId, "files");
+    const original = basename(path);
+    const dir = dirname(resolve(root, path));
+    if (!`${dir}${sep}`.startsWith(root + sep))
+      throw new Error("That file is outside the bot's folder.");
+    await this.options.disk.mkdir(dir, { recursive: true });
+    const name = await writeNew(this.options.disk, dir, original, data);
+    return {
+      name,
+      path: relative(root, join(dir, name)).replaceAll(sep, "/"),
+      size: data.length,
+      type: fileType(name),
+    };
+  }
+
+  // A file a feature made for the user, in the bot's library.
+  private async add(botId: string, path: string, data: Uint8Array) {
+    this.bot(botId);
+    const { hostName, largest } = this.options;
+    if (data.length > largest)
+      throw new Error(
+        `${basename(path)} is larger than the ${largest / (1024 * 1024)} MB ${hostName} keeps a file of.`,
+      );
+    const file = await this.placeFile(botId, path, data);
+    await this.options.replica.scan(botId);
+    return file;
   }
 
   // A message from a bot this server writes to another, with files of its
@@ -3071,6 +3128,8 @@ export class Bots {
         if (signal.aborted) close();
         else signal.addEventListener("abort", close, { once: true });
       },
+      show: (files: Attachment[], text: string) =>
+        this.showFiles(botId, files, text, () => signal.aborted),
       signal,
       working,
     };
@@ -3670,6 +3729,7 @@ export class Bots {
               },
               reads: () => bot.reading?.map(wakeNameOf) ?? [],
               onEnd: (close) => ends.push(close),
+              show: (files, text) => this.showFiles(botId, files, text, fenced),
             }),
             bot.told,
             answers,
