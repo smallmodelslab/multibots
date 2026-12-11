@@ -1,6 +1,21 @@
 import { WizardDialog } from "@wrkrsh/wizard";
 import { senders, type Sender } from "@wrkrsh/webhooks";
-import { Check, Copy, Eye, EyeOff } from "lucide-react";
+import {
+  Check,
+  CircleCheck,
+  CircleX,
+  Clock,
+  Copy,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  Pause,
+  Pencil,
+  Play,
+  ScanEye,
+  Webhook as WebhookIcon,
+  Zap,
+} from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -16,6 +31,7 @@ import {
   type BotDetail,
   type Routine,
   type RoutineRun,
+  type Trigger,
   type Webhook,
 } from "@wrkrsh/multibots-runtime";
 import { Section } from "../bots/Section";
@@ -51,6 +67,7 @@ import {
 } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import "./routines.css";
 
 const feature = featureClient<TriggersCommands>("triggers");
 
@@ -120,7 +137,7 @@ const Routines = ({ bot, detail }: { bot: Bot; detail: BotDetail }) => {
   if (!detail.routines.length) return null;
   return (
     <Section title="Routines">
-      <ul className="m-0 -ml-2 flex list-none flex-col gap-1 p-0">
+      <ul className="routine-group routine-list">
         {detail.routines.map((routine) => (
           <RoutineRow
             bot={bot}
@@ -150,23 +167,32 @@ type RoutineProps = {
 const RoutineRow = (props: RoutineProps) => {
   const { bot, hold, routine, runs } = props;
   const { start, testing } = useTest(bot, routine, runs);
-  const pause = routine.enabled ? "Pause" : "Resume";
   return (
-    <li className="flex items-center gap-2">
+    <li>
       <ContextMenu>
         <ContextMenuTrigger className="flex min-w-0 flex-1">
           <RoutineDialog {...props} onTest={start} testing={testing} />
         </ContextMenuTrigger>
         <ContextMenuContent>
           <MenuItem onClick={() => enable(bot, routine, !routine.enabled)}>
-            {pause}
+            {routine.enabled ? (
+              <Pause aria-hidden size={16} strokeWidth={1.5} />
+            ) : (
+              <Play aria-hidden size={16} strokeWidth={1.5} />
+            )}
+            {routine.enabled ? "Pause" : "Resume"}
           </MenuItem>
-          <Hint label={hold} side="right">
-            <MenuItem disabled={hold !== null || testing} onClick={start}>
-              {testing ? "Running…" : "Test"}
-            </MenuItem>
-          </Hint>
-          <MenuItem onClick={() => edit(bot, routine)}>Edit</MenuItem>
+          <MenuItem
+            hold={hold ?? (testing ? "It is running" : null)}
+            onClick={start}
+          >
+            <Zap aria-hidden size={16} strokeWidth={1.5} />
+            Test
+          </MenuItem>
+          <MenuItem onClick={() => edit(bot, routine)}>
+            <Pencil aria-hidden size={16} strokeWidth={1.5} />
+            Edit
+          </MenuItem>
         </ContextMenuContent>
       </ContextMenu>
       <Switch
@@ -219,93 +245,116 @@ const RoutineDialog = ({
         </button>
       }
     >
-      <div className="relative flex max-h-[calc(100vh-64px)] flex-col gap-5 overflow-y-auto p-5">
+      <div className="routine">
         <WizardTop />
-        <h2 className="m-0 pr-8 text-[15px] font-semibold wrap-anywhere">
+        <h2 className="routine-head m-0 text-[15px] font-semibold wrap-anywhere">
           {routine.title}
         </h2>
-        <Section title="Instruction">
-          <p className="m-0 whitespace-pre-wrap wrap-anywhere select-text">
-            {routine.instructions}
-          </p>
-        </Section>
-        <Section title="When to run">
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {triggersOf(routine).map((trigger, index) => {
-              const { narrowed, text } = describeOne(
-                trigger,
-                routine.nextRunAt,
-                webhook,
-              );
-              return (
-                <li className="wrap-anywhere select-text" key={index}>
-                  {text}
-                  {trigger.kind === "webhook" && wait ? ` · ${wait}` : null}
-                  {trigger.kind === "event" && hold ? (
-                    <p className="m-0 text-muted-foreground">{hold}</p>
-                  ) : null}
-                  {narrowed.map((line) => (
-                    <p className="m-0 text-muted-foreground" key={line}>
-                      {line}
-                    </p>
-                  ))}
-                </li>
-              );
-            })}
-          </ul>
-        </Section>
-        {webhook ? (
-          <Section title="Webhook">
-            <WebhookFields bot={bot} routineId={routine.id} webhook={webhook} />
+        <div className="routine-body">
+          <Section title="Instruction">
+            <p className="m-0 whitespace-pre-wrap wrap-anywhere select-text">
+              {routine.instructions}
+            </p>
           </Section>
-        ) : null}
-        {runs.length ? <RunHistory runs={runs} /> : null}
-        <footer className="flex items-center gap-2">
+          <Section title="When to run">
+            <ul className="routine-group">
+              {triggersOf(routine).map((trigger, index) => {
+                const { narrowed, text } = describeOne(
+                  trigger,
+                  routine.nextRunAt,
+                  webhook,
+                );
+                const Icon = iconOf(trigger);
+                return (
+                  <li className="routine-line" key={index}>
+                    <Icon aria-hidden strokeWidth={1.75} />
+                    <div className="min-w-0 wrap-anywhere select-text">
+                      {text}
+                      {trigger.kind === "webhook" && wait ? ` · ${wait}` : null}
+                      {[
+                        ...narrowed,
+                        ...(trigger.kind === "event" && hold ? [hold] : []),
+                      ].map((line) => (
+                        <p className="m-0 text-muted-foreground" key={line}>
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+          {webhook ? (
+            <Section title="Webhook">
+              <WebhookFields
+                bot={bot}
+                routineId={routine.id}
+                webhook={webhook}
+              />
+            </Section>
+          ) : null}
+          {runs.length ? <RunHistory runs={runs} /> : null}
+        </div>
+        <footer className="routine-foot">
           <Hint label={hold}>
             <Button
-              className="mr-auto -ml-2.5 text-destructive hover:text-destructive"
+              className="mr-auto -ml-2.5"
               disabled={hold !== null}
               focusableWhenDisabled
               onClick={() => void remove(bot, routine)}
               size="sm"
-              variant="ghost"
+              variant="destructive"
             >
               Delete
             </Button>
           </Hint>
+          <Button
+            onClick={() => enable(bot, routine, !routine.enabled)}
+            size="sm"
+            variant="outline"
+          >
+            {routine.enabled ? "Pause" : "Resume"}
+          </Button>
           <Button
             onClick={() => {
               setOpen(false);
               edit(bot, routine);
             }}
             size="sm"
-            variant="ghost"
+            variant="outline"
           >
             Edit
           </Button>
-          <Hint label={hold ?? "Runs it now, for real"}>
+          <Hint
+            label={
+              hold ?? (testing ? "It is running" : "Runs it now, for real")
+            }
+          >
             <Button
               disabled={hold !== null || testing}
               focusableWhenDisabled
               onClick={onTest}
               size="sm"
-              variant="ghost"
             >
-              {testing ? "Running…" : "Test"}
+              Test
             </Button>
           </Hint>
-          <Button
-            onClick={() => enable(bot, routine, !routine.enabled)}
-            size="sm"
-            variant="secondary"
-          >
-            {routine.enabled ? "Pause" : "Resume"}
-          </Button>
         </footer>
       </div>
     </WizardDialog>
   );
 };
+
+// What each thing that starts one looks like.
+const iconOf = (trigger: Trigger) =>
+  trigger.kind === "schedule"
+    ? Clock
+    : trigger.kind === "webhook"
+      ? WebhookIcon
+      : trigger.on === "watch"
+        ? ScanEye
+        : Zap;
 
 // How many of its runs show before the user asks for the rest.
 const newest = 5;
@@ -314,38 +363,48 @@ const RunHistory = ({ runs }: { runs: RoutineRun[] }) => {
   const [whole, setWhole] = useState(false);
   return (
     <Section title="Run history">
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul className="routine-group">
         {(whole ? runs : runs.slice(0, newest)).map((run) => (
-          <li key={run.id}>
-            <span className="flex justify-between gap-3">
-              {running(run)
-                ? "Running"
-                : run.error === undefined
-                  ? "Succeeded"
-                  : "Failed"}
-              <span className="text-muted-foreground">
-                {run.by === "test" ? "Test · " : ""}
-                {when(run.at)}
-              </span>
-            </span>
-            {run.error === undefined ? null : (
-              <p className="m-0 wrap-anywhere text-muted-foreground select-text">
-                {run.error}
-              </p>
+          <li className="routine-line" key={run.id}>
+            {running(run) ? (
+              <LoaderCircle aria-hidden className="motion-safe:animate-spin" />
+            ) : run.error === undefined ? (
+              <CircleCheck aria-hidden className="is-done" />
+            ) : (
+              <CircleX aria-hidden className="is-failed" />
             )}
+            <div className="min-w-0 flex-1">
+              <span className="flex justify-between gap-3">
+                {running(run)
+                  ? "Running"
+                  : run.error === undefined
+                    ? "Succeeded"
+                    : "Failed"}
+                <span className="text-muted-foreground tabular-nums">
+                  {run.by === "test" ? "Test · " : ""}
+                  {when(run.at)}
+                </span>
+              </span>
+              {run.error === undefined ? null : (
+                <p className="m-0 wrap-anywhere text-muted-foreground select-text">
+                  {run.error}
+                </p>
+              )}
+            </div>
           </li>
         ))}
+        {!whole && runs.length > newest ? (
+          <li className="p-0!">
+            <Button
+              className="w-full rounded-none"
+              onClick={() => setWhole(true)}
+              variant="ghost"
+            >
+              Show all
+            </Button>
+          </li>
+        ) : null}
       </ul>
-      {!whole && runs.length > newest ? (
-        <Button
-          className="-ml-2.5 self-start"
-          onClick={() => setWhole(true)}
-          size="sm"
-          variant="ghost"
-        >
-          Show all
-        </Button>
-      ) : null}
     </Section>
   );
 };
@@ -371,27 +430,28 @@ const WebhookFields = ({
       type: "routine.webhook",
     }).catch((error: unknown) => toastError(messageOf(error)));
   return (
-    <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3">
-        <span className="text-muted-foreground">Sender</span>
-        <Select
-          onValueChange={(next) => next !== null && void set(next)}
-          value={webhook.sender}
-        >
-          <SelectTrigger aria-label="Sender" className="-ml-2.5" size="sm">
-            <SelectValue>
-              {(current: Sender) => senders[current].label}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="start">
-            {Object.entries(senders).map(([value, { label }]) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <span />
+    <>
+      <div className="routine-group routine-fields">
+        <div>
+          <span className="text-muted-foreground">Sender</span>
+          <Select
+            onValueChange={(next) => next !== null && void set(next)}
+            value={webhook.sender}
+          >
+            <SelectTrigger aria-label="Sender" className="-ml-2.5" size="sm">
+              <SelectValue>
+                {(current: Sender) => senders[current].label}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start">
+              {Object.entries(senders).map(([value, { label }]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         <WebhookValue label="POST to" name="URL" value={webhook.url} />
         {sender.ours ? (
           <WebhookValue
@@ -410,7 +470,7 @@ const WebhookFields = ({
         )}
       </div>
       <p className="m-0 text-muted-foreground">{sender.setup}</p>
-    </div>
+    </>
   );
 };
 
@@ -432,7 +492,7 @@ const WebhookValue = ({
   // shown as copied.
   const [copied, setCopied] = useState<string | null>(null);
   return (
-    <>
+    <div>
       <span className="text-muted-foreground">{label}</span>
       <span
         className="truncate font-mono text-xs select-text"
@@ -476,7 +536,7 @@ const WebhookValue = ({
           </button>
         </Hint>
       </span>
-    </>
+    </div>
   );
 };
 
@@ -505,7 +565,7 @@ const PastedSecret = ({
       ? "Saved"
       : null;
   return (
-    <>
+    <div>
       <span className="text-muted-foreground">{label}</span>
       <Input
         aria-label={label}
@@ -537,6 +597,6 @@ const PastedSecret = ({
         />
         <TooltipContent>{why}</TooltipContent>
       </Tooltip>
-    </>
+    </div>
   );
 };

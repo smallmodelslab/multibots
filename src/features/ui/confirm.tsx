@@ -60,18 +60,22 @@ export function Confirmations() {
       open={open}
     >
       {question ? (
-        <AlertDialogContent className="gap-5 p-5" size="sm">
-          <AlertDialogHeader className="place-items-start text-left">
+        <AlertDialogContent
+          className="gap-0 overflow-hidden border border-border p-0"
+          size="sm"
+        >
+          <AlertDialogHeader className="place-items-start p-5 text-left">
             <AlertDialogTitle>{question.title}</AlertDialogTitle>
             {question.detail ? (
               <AlertDialogDescription>{question.detail}</AlertDialogDescription>
             ) : null}
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel variant="secondary">Cancel</AlertDialogCancel>
+          <AlertDialogFooter className="gap-2 border-t border-border bg-(--background-1) px-5 py-3">
+            <AlertDialogCancel variant="outline">Cancel</AlertDialogCancel>
             <AlertDialogAction
+              className="text-destructive"
               onClick={() => settle(true)}
-              variant="destructive"
+              variant="outline"
             >
               {question.action}
             </AlertDialogAction>

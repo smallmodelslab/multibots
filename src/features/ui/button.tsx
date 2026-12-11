@@ -16,6 +16,8 @@ const buttonVariants = cva(
           "bg-primary text-primary-foreground [--glow-color:var(--accent-text)] not-aria-disabled:hover:bg-primary/85",
         secondary:
           "bg-secondary text-secondary-foreground not-aria-disabled:hover:bg-[color-mix(in_oklch,var(--bubble),var(--text)_5%)] aria-expanded:bg-secondary",
+        outline:
+          "border border-(--field-border) bg-(--field) text-foreground not-aria-disabled:hover:bg-(--hover)",
         ghost:
           "not-aria-disabled:hover:bg-(--hover) not-aria-disabled:hover:text-foreground aria-expanded:bg-(--hover) aria-expanded:text-foreground",
         destructive: "text-destructive not-aria-disabled:hover:bg-(--hover)",
