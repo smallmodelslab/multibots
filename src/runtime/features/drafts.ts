@@ -1,6 +1,14 @@
 import { tool, type ToolSet } from "ai";
 import { createHash, randomUUID } from "node:crypto";
-import { basename, extname, join, normalize, relative } from "node:path";
+import {
+  basename,
+  extname,
+  isAbsolute,
+  join,
+  normalize,
+  relative,
+  sep,
+} from "node:path";
 import { z } from "zod";
 
 import { uploadLimits } from "@wrkrsh/multibots-runtime";
@@ -28,8 +36,39 @@ import { draftingByApp, sendByApp } from "./appMessages";
 
 // What a bot keeps: whether drafts are off, and the drafts being sent or
 // sent, the last of them, so that none goes out twice.
-type Kept = { off?: boolean; sends?: { [cardId: string]: "sending" | "sent" } };
+type Mark = "replaced" | "sending" | "sent";
+type Kept = { off?: boolean; sends?: { [cardId: string]: Mark } };
 const file = "drafts.json";
+
+// Marks a draft once, for whoever comes first, and settles with the mark it
+// had if one did: so one being sent is not replaced, nor the other way round.
+const claim = async (
+  host: FeatureHost,
+  botId: string,
+  id: string,
+  as: Mark,
+) => {
+  let was: Mark | undefined;
+  await host.bot(botId).update<Kept>(file, {}, (kept) => {
+    was = kept.sends?.[id];
+    return was ? kept : marked(kept, id, as);
+  });
+  return was;
+};
+const marked = (
+  { sends = {}, ...rest }: Kept,
+  id: string,
+  as: Mark | null,
+): Kept => {
+  const { [id]: _, ...others } = sends;
+  return {
+    ...rest,
+    sends: Object.fromEntries([
+      ...Object.entries(others).slice(-20),
+      ...(as ? [[id, as] as const] : []),
+    ]),
+  };
+};
 
 const isOff = async (host: FeatureHost, botId: string) =>
   Boolean((await host.bot(botId).read<Kept>(file, {})).off);
@@ -84,10 +123,11 @@ const filesOf = async (run: Run, paths: string[]) => {
     throw new Error(`A message carries at most ${uploadLimits.count} files.`);
   const found: { data: Buffer; file: DraftFile }[] = [];
   for (const given of paths) {
-    const path = normalize(
-      given.startsWith("/") ? relative(folder, given) : given,
-    );
-    if (path.startsWith("..") || path.startsWith("/"))
+    // With the same path on every server.
+    const path = normalize(isAbsolute(given) ? relative(folder, given) : given)
+      .split(sep)
+      .join("/");
+    if (path.startsWith("..") || isAbsolute(path))
       throw new Error(`${given} isn't in your folder. Copy it there first.`);
     const data = await read(host, botId, path);
     if (!data) throw new Error(`There is no ${given} in your folder.`);
@@ -110,20 +150,26 @@ const filesOf = async (run: Run, paths: string[]) => {
 
 // A draft the bot writes again: the one before goes, if it still waits.
 const replace = async (host: FeatureHost, botId: string, id: string) => {
-  let before = "" as string;
-  await host.cards.change<DraftCard>(botId, id, ({ data, state }) => {
-    if (state === "waiting")
-      return { data: { ...data, outcome: "replaced" }, state: "done" };
-    before = data.outcome ?? "decided";
-    return {};
-  });
-  return before;
+  const was = await claim(host, botId, id, "replaced");
+  if (was === "sending" || was === "sent")
+    throw new Error(
+      `Nothing was written: the draft it was to replace ${was === "sent" ? "was already sent" : "is being sent, or may have been"}. Tell the user, and write it without replaces_draft if they still want it.`,
+    );
+  // One that is gone, or that the user discarded, is in no one's way.
+  await host.cards
+    .change<DraftCard>(botId, id, ({ data, state }) =>
+      state === "waiting"
+        ? { data: { ...data, outcome: "replaced" }, state: "done" }
+        : {},
+    )
+    .catch(() => {});
 };
 
 const drafts = async (message: Outgoing, run: Run) => {
   const { files = [], replaces, ...written } = message;
   const { botId, host } = run;
   const found = await filesOf(run, files);
+  if (replaces) await replace(host, botId, replaces);
   if (await direct(run)) {
     const sent = await host
       .send(botId, {
@@ -140,12 +186,8 @@ const drafts = async (message: Outgoing, run: Run) => {
           ? new Error(maybe(written.app))
           : error;
       });
-    if (replaces) await replace(host, botId, replaces).catch(() => {});
     return sent ?? "Sent.";
   }
-  const before = replaces
-    ? await replace(host, botId, replaces).catch(() => "gone")
-    : "";
   const card = await run.card<DraftCard>("outgoing", {
     ...written,
     files: found.map(({ file }) => file),
@@ -153,7 +195,7 @@ const drafts = async (message: Outgoing, run: Run) => {
   });
   return {
     draft: card.id,
-    status: `Not sent. It waits in this conversation as a draft, for the user to review, change, and send or discard there; you are told what came of it when you next run.${before ? ` The draft it was to replace was already ${before === "gone" ? "gone" : before}.` : ""}`,
+    status: `Not sent. It waits in this conversation as a draft, for the user to review, change, and send or discard there; you are told what came of it when you next run.`,
   };
 };
 
@@ -265,19 +307,12 @@ export const draftsFeature = defineFeature<DraftsCommands>({
           return { data: { ...edited(data, input), outcome: "discarded" } };
         if (choice !== "send") throw new Error(`A draft has no ${choice}.`);
         const kept = host.bot(botId);
-        const mark = (as: "sending" | "sent" | null) =>
-          kept.update<Kept>(file, {}, ({ sends = {}, ...rest }) => {
-            const { [id]: _, ...others } = sends;
-            return {
-              ...rest,
-              sends: Object.fromEntries([
-                ...Object.entries(others).slice(-20),
-                ...(as ? [[id, as]] : []),
-              ]),
-            };
-          });
+        const mark = (as: "sent" | null) =>
+          kept.update<Kept>(file, {}, (now) => marked(now, id, as));
         const next = edited(data, input);
         const was = (await kept.read<Kept>(file, {})).sends?.[id];
+        if (was === "replaced")
+          return { data: { ...data, outcome: "replaced" } };
         if (was === "sent") return { data: { ...next, outcome: "sent" } };
 
         const added = (input as Partial<DraftEdit> | undefined)?.added ?? [];
@@ -310,7 +345,8 @@ export const draftsFeature = defineFeature<DraftsCommands>({
         next.files = files;
         if (changed) return { data: next, state: "waiting" };
         const { by, edited: _e, files: _f, from, ...rest } = next;
-        await mark("sending");
+        if (await claim(host, botId, id, "sending"))
+          return { data: { ...next, outcome: "replaced" } };
         try {
           await deliver(host, botId, from, { ...rest, by, files: sent, id });
         } catch (error) {
@@ -340,7 +376,7 @@ export const draftsFeature = defineFeature<DraftsCommands>({
               ? `not sent: ${outcome === "replaced" ? "written again" : "you discarded it"}`
               : "waiting for you to send it in Multibots on your computer";
         return [
-          `${app} to ${to.join(", ")}${subject ? `, “${subject}”` : ""}, ${state}${files.length ? `, with ${files.map(({ name }) => name).join(", ")}` : ""}:`,
+          `${app}${to.length ? ` to ${to.join(", ")}` : ""}${subject ? `, “${subject}”` : ""}, ${state}${files.length ? `, with ${files.map(({ name }) => name).join(", ")}` : ""}:`,
           ...(error && !outcome ? [error] : []),
           body,
         ].join("\n\n");

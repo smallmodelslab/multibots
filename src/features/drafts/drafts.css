@@ -100,13 +100,29 @@
 .outgoing-copies {
   background: transparent;
   border: 0;
+  border-radius: 6px;
   color: var(--text-muted);
   font: inherit;
-  padding: 0;
+  margin: 0 -6px 0 auto;
+  padding: 0 6px;
 }
 
 .outgoing-copies:hover:not(:disabled) {
+  background: var(--hover);
   color: var(--text);
+}
+
+.outgoing-copies:active:not(:disabled) {
+  background: var(--active);
+}
+
+/* Its × shows as it is hovered, or reached by the keyboard. */
+.outgoing-file > .icon-button {
+  opacity: 0;
+}
+
+.outgoing-file:is(:hover, :focus-within) > .icon-button {
+  opacity: 1;
 }
 
 .outgoing-file {

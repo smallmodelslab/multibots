@@ -20,12 +20,15 @@ type Shape = {
   bcc?: string[];
   subject?: string[];
   files?: string[];
+  // Whom it goes to when the app alone knows, in words.
+  answers?: string;
   // Those the draft can't show.
   hidden?: string[];
   // What it takes that names someone or something by an id, as the user
   // knows it; what isn't found is left as it is.
   look?: (args: Args, ask: Ask) => Promise<Partial<Outgoing>>;
 };
+// Runs a tool of the same app's, its name without the app's.
 type Ask = (tool: string, args: Args) => Promise<unknown>;
 
 // A value of that name anywhere in an answer, whose shape is each app's own.
@@ -69,11 +72,25 @@ const outlook = {
   files: ["attachment"],
   kind: "email",
 } satisfies Partial<Shape>;
+// Every address under a name anywhere in an answer.
+const addressesIn = (value: unknown, name: string): string[] => {
+  if (!value || typeof value !== "object") return [];
+  if (name in value) {
+    const all = (within: unknown): string[] =>
+      within && typeof within === "object"
+        ? Object.entries(within).flatMap(([key, each]) =>
+            key === "address" && typeof each === "string" ? [each] : all(each),
+          )
+        : [];
+    return all((value as Args)[name]);
+  }
+  return Object.values(value).flatMap((each) => addressesIn(each, name));
+};
 const outlookMail = (ask: Ask, { message_id, user_id }: Args) =>
-  ask("OUTLOOK_GET_MESSAGE", {
+  ask("GET_MESSAGE", {
     message_id,
     ...(user_id ? { user_id } : {}),
-    select: ["subject", "from"],
+    select: ["subject", "from", "replyTo"],
   });
 const slackId = /^[CDGUW][A-Z0-9]{7,}$/;
 const slack: Shape = {
@@ -85,14 +102,14 @@ const slack: Shape = {
     if (!slackId.test(id)) return { to: [`#${id.replace(/^#/, "")}`] };
     const person = async (user: string) => ({
       to: [
-        find(await ask("SLACK_RETRIEVE_DETAILED_USER_INFORMATION", { user }), [
+        find(await ask("RETRIEVE_DETAILED_USER_INFORMATION", { user }), [
           "real_name",
           "display_name",
         ]) ?? id,
       ],
     });
     if (/^[UW]/.test(id)) return person(id);
-    const about = await ask("SLACK_RETRIEVE_CONVERSATION_INFORMATION", {
+    const about = await ask("RETRIEVE_CONVERSATION_INFORMATION", {
       channel: id,
     });
     const user = id.startsWith("D") ? find(about, ["user"]) : null;
@@ -108,11 +125,10 @@ const teams: Shape = {
   kind: "chat",
   look: async ({ channel_id, chat_id, team_id }, ask) => {
     const name = chat_id
-      ? find(await ask("MICROSOFT_TEAMS_GET_CHAT", { chat_id }), ["topic"])
-      : find(
-          await ask("MICROSOFT_TEAMS_GET_CHANNEL", { channel_id, team_id }),
-          ["displayName"],
-        );
+      ? find(await ask("GET_CHAT", { chat_id }), ["topic"])
+      : find(await ask("GET_CHANNEL", { channel_id, team_id }), [
+          "displayName",
+        ]);
     return name ? { to: [name] } : {};
   },
   subject: ["subject"],
@@ -127,7 +143,7 @@ const shapes: { [tool: string]: Shape } = {
       titled(
         "Fwd:",
         find(
-          await ask("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", {
+          await ask("FETCH_MESSAGE_BY_MESSAGE_ID", {
             format: "metadata",
             message_id,
           }),
@@ -143,7 +159,7 @@ const shapes: { [tool: string]: Shape } = {
     look: async ({ thread_id }, ask) =>
       titled(
         "Re:",
-        find(await ask("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id }), [
+        find(await ask("FETCH_MESSAGE_BY_THREAD_ID", { thread_id }), [
           "subject",
         ]),
       ),
@@ -161,22 +177,24 @@ const shapes: { [tool: string]: Shape } = {
     to: ["to_recipients"],
   },
   OUTLOOK_REPLY_ALL: {
+    answers: "Everyone on the email it answers",
     body: ["comment"],
     kind: "email",
-    look: async (args, ask) => ({
-      to: ["Everyone on the email it answers"],
-      ...titled("Re:", find(await outlookMail(ask, args), ["subject"])),
-    }),
+    look: async (args, ask) =>
+      titled("Re:", find(await outlookMail(ask, args), ["subject"])),
   },
   OUTLOOK_REPLY_EMAIL: {
     ...outlook,
+    answers: "Whoever wrote the email it answers",
     body: ["comment"],
     look: async (args, ask) => {
       const mail = await outlookMail(ask, args);
-      const from = find(mail, ["address"]);
+      // Whom it asks to be answered at, before whom it is from.
+      const asks = addressesIn(mail, "replyTo");
+      const to = asks.length ? asks : addressesIn(mail, "from");
       return {
         ...titled("Re:", find(mail, ["subject"])),
-        ...(from ? { to: [from] } : {}),
+        ...(to.length ? { to } : {}),
       };
     },
   },
@@ -186,15 +204,8 @@ const shapes: { [tool: string]: Shape } = {
     subject: ["subject"],
     to: ["to", "to_email"],
   },
-  SLACK_UPLOAD_OR_CREATE_A_FILE_IN_SLACK: {
-    ...slack,
-    body: ["initial_comment"],
-    files: ["file"],
-    hidden: ["blocks", "content"],
-    to: ["channels", "channel"],
-  },
 };
-for (const app of ["SLACK", "SLACKBOT"])
+for (const app of ["SLACK", "SLACKBOT"]) {
   for (const tool of [
     "CHAT_POST_MESSAGE",
     "SCHEDULE_MESSAGE",
@@ -203,15 +214,25 @@ for (const app of ["SLACK", "SLACKBOT"])
     "SEND_MESSAGE",
   ])
     shapes[`${app}_${tool}`] = slack;
+  shapes[`${app}_UPLOAD_OR_CREATE_A_FILE_IN_SLACK`] = {
+    ...slack,
+    body: ["initial_comment"],
+    files: ["file"],
+    hidden: ["blocks", "content"],
+    to: ["channels", "channel"],
+  };
+}
 
 // Every other app's, by what its tools are called: what sends, answers or
 // forwards something, or makes a message. Its parts are guessed by the names
 // apps give them, and the rest shown as it is.
-const sends = /_(FORWARD|REPLY|SEND)(_|$)/;
+const sends = /_(FORWARDS?|REPLIES|REPLY|SENDS?)(_|$)/;
 const makes =
-  /_(CREATE|CROSSPOST|POST|PUBLISH|RESEND|SCHEDULE)_(\w+_)?(DM|EMAIL|MESSAGE|MESSAGE_REPLY|SMS|CAMPAIGN)$/;
+  /_(CREATE|CROSSPOST|POST|PUBLISH|SCHEDULE)S?_(\w+_)?(DM|EMAIL|MESSAGE|MESSAGE_REPLY|SMS)(_(IN|TO)_\w+)?$|_(RESEND|SCHEDULE)_(\w+_)?(CAMPAIGN|SEND)$/;
+// Unless it only reads or tidies, as its first word says, after its app's
+// name of a word or two; or it makes what is sent later, such as a draft.
 const reads =
-  /_(ADD|CANCEL|DELETE|DUPLICATE|EDIT|EXPORT|FETCH|FIND|GET|LIST|PATCH|REMOVE|RETRIEVE|SEARCH|SETTINGS|THREAD_FROM|UNSCHEDULE|UPDATE|VERIFY|VIEW)_/;
+  /^[A-Z]+_((?!(CREATE|FORWARD|POST|REPLY|SCHEDULE|SEND)S?_)[A-Z]+_)?(CANCEL|DELETE|DUPLICATE|EDIT|EXPORT|FETCH|FIND|GET|HIDE|LIST|PATCH|REMOVE|RETRIEVE|SEARCH|SETTINGS|UNSCHEDULE|UPDATE|VERIFY|VIEW)S?_|^OUTLOOK_CREATE_|_CREATE_(\w+_)?(DRAFT|SEND|THREAD_FROM_MESSAGE)$|SEND_GRID_IP/;
 const guessed: Shape = {
   bcc: ["bcc", "bcc_emails"],
   body: [
@@ -261,11 +282,12 @@ const apps: [prefix: string, app: string, name: string][] = [
 ];
 const appOf = (tool: string) => {
   const known = apps.find(([prefix]) => tool.startsWith(`${prefix}_`));
-  if (known) return { app: known[1], name: known[2] };
+  if (known) return { app: known[1], name: known[2], prefix: known[0] };
   const [first = tool] = tool.split("_");
   return {
     app: first.toLowerCase(),
     name: first[0] + first.slice(1).toLowerCase(),
+    prefix: first,
   };
 };
 
@@ -274,8 +296,6 @@ const quiet = new Set([
   "as_user",
   "content_type",
   "disable_web_page_preview",
-  "fallback_text",
-  "include_signature",
   "is_html",
   "link_names",
   "locale",
@@ -284,13 +304,18 @@ const quiet = new Set([
   "save_to_sent_items",
   "team_id",
   "timezone",
-  "to_name",
   "unfurl_links",
   "unfurl_media",
 ]);
-const said = (name: string, value: unknown): [string, string] | null => {
+const said = (
+  name: string,
+  value: unknown,
+  timeZone: string,
+): [string, string] | null => {
   if (value === undefined || value === null || value === "") return null;
   if (name === "thread_ts") return ["Thread", "A reply in a thread"];
+  if (name === "include_signature")
+    return value === true ? ["Signature", "Yours is added"] : null;
   if (name === "from_email" || name === "from_address" || name === "from")
     return [
       "From",
@@ -302,6 +327,7 @@ const said = (name: string, value: unknown): [string, string] | null => {
       new Date(Number(value) * 1000).toLocaleString("en-US", {
         dateStyle: "medium",
         timeStyle: "short",
+        timeZone,
       }),
     ];
   const words = name.replaceAll("_", " ");
@@ -323,6 +349,10 @@ const addresses = (value: unknown): string[] =>
       : typeof value === "number"
         ? [String(value)]
         : [];
+
+// What a draft can show and change: words, or a list of them.
+const plain = (value: unknown) =>
+  [value].flat().every((each) => ["number", "string"].includes(typeof each));
 
 type Call = { tool: string; args: Args; account?: string };
 type Part = "bcc" | "body" | "cc" | "files" | "subject" | "to";
@@ -355,6 +385,11 @@ const messageOf = async (
   shown: boolean,
 ): Promise<Outgoing> => {
   const { replaces_draft: replaces, ...args } = given;
+  // Words that would go out beside those the user leaves.
+  if (shapes[tool]) {
+    delete args.fallback_text;
+    delete args.to_name;
+  }
   const html =
     args.is_html === true ||
     args.content_type === "html" ||
@@ -378,14 +413,24 @@ const messageOf = async (
   for (const part of parts) {
     const keys = shape[part];
     if (!keys) continue;
-    const key = keys.find((each) => args[each] !== undefined);
+    const names = Object.keys(args);
+    const key = keys
+      .map((each) => names.find((name) => name.toLowerCase() === each))
+      .find((name) => name && plain(args[name]));
     // One of another app's tool without it can't take it, for all we know.
     if (!key && !shapes[tool]) continue;
+    const odd = keys.find((each) => args[each] && !plain(args[each]));
+    if (shapes[tool] && odd)
+      throw new Error(
+        `Give its ${odd} as ${part === "files" ? "paths in your folder" : "text"}.`,
+      );
     at[part] = key ?? keys[0]!;
     if (key ? Array.isArray(args[key]) : part === "bcc" || part === "cc")
       lists.push(part);
     // A tool whose arguments are only guessed at keeps its others, shown.
     for (const each of shapes[tool] ? keys : [key!]) delete rest[each];
+    // The same said twice goes out as the user leaves the one they see.
+    if (part === "body" && !shapes[tool]) delete rest.html;
   }
   if (shape.rest) delete rest[shape.rest];
   const text = (part: "body" | "subject") => {
@@ -397,17 +442,14 @@ const messageOf = async (
     ...(shape.rest ? addresses(args[shape.rest]) : []),
   ];
   const files = at.files ? [args[at.files]].flat().filter(Boolean) : [];
-  if (files.some((file) => typeof file !== "string"))
-    throw new Error(
-      `Give its files in ${at.files} by their paths in your folder.`,
-    );
-
   const looked =
     (shown
       ? await within(
           8000,
           shape
-            .look?.(args, (of, its) => host.plugins.run(of, its, account))
+            .look?.(args, (of, its) =>
+              host.plugins.run(`${appOf(tool).prefix}_${of}`, its, account),
+            )
             .catch(() => null) ?? Promise.resolve(null),
         )
       : null) ?? {};
@@ -436,6 +478,7 @@ const messageOf = async (
         const row = said(
           shape === teams && key === "message_id" ? "thread_ts" : key,
           value,
+          host.timeZone(),
         );
         return row ? [row] : [];
       }),
@@ -448,9 +491,9 @@ const messageOf = async (
       ? goesTo
       : shape === teams && chat
         ? [String(chat)]
-        : at.to
-          ? []
-          : ["Whoever wrote what it answers"],
+        : shape.answers && !at.to
+          ? [shape.answers]
+          : [],
     ...(typeof replaces === "string" ? { replaces } : {}),
     with: {
       ...(account ? { account } : {}),
@@ -518,7 +561,7 @@ const slackName = (app: string, to: string) =>
 const runner = "COMPOSIO_MULTI_EXECUTE_TOOL";
 const about = `
 
-A message you send to anyone with it, such as an email or a chat message, does not go out: the user is shown it as a draft in this conversation to review, change and send. Write it as plain text (Markdown where the tool takes it). Files to send with it go in the tool's file argument (attachment, file) as their paths in your folder. To write a draft again in place of one still waiting, add "replaces_draft": its id to the tool's arguments. Only the user can turn drafts off, on a draft's card.`;
+A message you send to anyone with it, such as an email or a chat message, does not go out: the user is shown it as a draft in this conversation to review, change and send. If they turned drafts off for you, what they ask you to send goes out at once, so then call it only when they asked you to send. Write it as plain text (Markdown where the tool takes it). Files to send with it go in the tool's file argument (attachment, file) as their paths in your folder. To write a draft again in place of one still waiting, add "replaces_draft": its id to the tool's arguments. A message the answer says nothing of was not written. Only the user can turn drafts off, on a draft's card.`;
 
 const parsed = (value: unknown): unknown => {
   if (typeof value !== "string") return value;
@@ -553,19 +596,25 @@ export const draftingByApp = (
         const asked = parsed((input as Args | null)?.tools);
         if (!Array.isArray(asked))
           throw new Error("Give the tools to run as a list in tools.");
-        const results: unknown[] = [];
+        const results: { index?: number; error?: unknown }[] = [];
+        const written: { index: number; slug: unknown; message: Outgoing }[] =
+          [];
         const rest: { index: number; call: unknown }[] = [];
         for (const [index, call] of asked.entries()) {
-          const { account, arguments: given, tool_slug } = (call ?? {}) as Args;
-          const tool = String(tool_slug ?? "").toUpperCase();
+          const {
+            account,
+            arguments: given,
+            tool_slug: slug,
+          } = (call ?? {}) as Args;
+          const tool = String(slug ?? "").toUpperCase();
           const args = parsed(given ?? {}) as Args | undefined;
           const shape = shapeOf(tool);
-          const answer = (about: object) =>
-            results.push({ index, tool_slug, ...about });
           // A file kept for oneself is sent to no one.
           const unshared =
             shape?.files?.[0] === "file" && !args?.channels && !args?.channel;
-          if (!shape || (args && unshared) || (atOnce && !shapes[tool])) {
+          // One written in a draft's place is written as that was.
+          const raw = atOnce && !args?.replaces_draft;
+          if (!shape || (args && unshared) || (raw && !shapes[tool])) {
             rest.push({ call, index });
             continue;
           }
@@ -585,50 +634,55 @@ export const draftingByApp = (
               shape,
               run.host,
               !atOnce,
-            ).catch((error: unknown) => {
-              if (atOnce) return null;
-              throw error;
-            });
-            if (!message) {
-              rest.push({ call, index });
-              continue;
-            }
-            answer({
-              response: { data: await run.send(message), successful: true },
-            });
+            );
+            written.push({ index, message, slug });
           } catch (error) {
-            answer({ error: reason(error) });
+            if (raw) rest.push({ call, index });
+            else
+              results.push({
+                error: reason(error),
+                index,
+                tool_slug: slug,
+              } as object);
           }
         }
-        if (!results.length) return execute(input as never, options);
-        let ran: unknown = null;
+        if (!written.length && !results.length)
+          return execute(input as never, options);
+        // The rest first: should it fail, the bot starts over, and nothing
+        // was sent or written twice.
+        let ran: Args | null = null;
         if (rest.length) {
-          ran = await execute(
+          ran = (await execute(
             {
               ...(input as object),
               tools: rest.map(({ call }) => call),
             } as never,
             options,
-          );
-          const { results: theirs } = ((ran as Args)?.data ?? {}) as Args;
-          if (!Array.isArray(theirs)) return { drafts: results, others: ran };
-          for (const [place, result] of theirs.entries()) {
-            const { index } = result as { index?: number };
-            results.push({
-              ...(result as object),
-              index: rest[typeof index === "number" ? index : place]?.index,
-            });
-          }
+          )) as Args;
+          const { results: theirs } = (ran?.data ?? {}) as Args;
+          if (Array.isArray(theirs))
+            for (const [place, result] of theirs.entries())
+              results.push({
+                ...(result as object),
+                index: rest[place]?.index,
+              });
         }
-        const failed = results.filter((each) => (each as Args).error).length;
+        for (const { index, message, slug } of written)
+          results.push({
+            index,
+            tool_slug: slug,
+            ...(await run.send(message).then(
+              (data) => ({ response: { data, successful: true } }),
+              (error: unknown) => ({ error: reason(error) }),
+            )),
+          } as object);
+        const failed = results.filter(({ error }) => error).length;
         return {
           ...(ran as object | null),
           data: {
             ...((ran as Args | null)?.data as object | undefined),
             error_count: failed,
-            results: results.sort(
-              (a, b) => Number((a as Args).index) - Number((b as Args).index),
-            ),
+            results: results.sort((a, b) => (a.index ?? 0) - (b.index ?? 0)),
             success_count: results.length - failed,
             total_count: results.length,
           },

@@ -39,6 +39,8 @@ const apps = (answers: { [tool: string]: () => unknown } = {}) => {
             description: "Runs tools.",
             execute: async (input) => {
               const { tools } = input as { tools: Call[] };
+              if (tools.some(({ tool_slug }) => tool_slug === "BREAKS"))
+                throw new Error("Timed out.");
               raw.push(...tools);
               return {
                 data: {
@@ -135,6 +137,7 @@ const begin = async (
     },
     one,
     put,
+    says,
     // Has the bot run, asked by the user or by another bot, until it rests
     // with that many messages of its own.
     run: async (replies: number, from?: string) => {
@@ -289,6 +292,53 @@ test("a file changed since stops the send, and what fails keeps the draft", asyn
     const sent = await at.decide(card!, "send");
     assert.deepEqual([sent.state, sent.data.error], ["done", undefined]);
     assert.equal(made.held.at(-1), "report.txt: Two");
+  } finally {
+    await at.end();
+  }
+});
+
+test("no message is written twice, whatever else fails", async () => {
+  const made = apps();
+  const asked: string[] = [];
+  const at = await begin(
+    made,
+    [
+      calls(email(), { arguments: {}, tool_slug: "BREAKS" }),
+      "It broke.",
+      calls(email()),
+      "Wrote it.",
+    ],
+    asked,
+  );
+  try {
+    // The call failed whole, so the bot starts it over: no draft was left.
+    await at.run(1);
+    assert.deepEqual(await at.cards(), []);
+
+    await at.run(3);
+    const [card] = await at.cards();
+    await at.decide(card!, "send");
+    at.says.push(calls(email({ replaces_draft: card!.id })), "It went.");
+    await at.run(4);
+    assert.match(asked.at(-1)!, /was already sent/);
+    assert.equal((await at.cards()).length, 1);
+
+    // Nor does one replaced go out.
+    at.says.push(calls(email()), "Wrote another.");
+    await at.run(6);
+    const second = (await at.cards())[1]!;
+    at.says.push(calls(email({ replaces_draft: second.id })), "Again.");
+    await at.run(8);
+    const cards = await at.cards();
+    assert.deepEqual(
+      cards.map(({ data, state }) => [state, data.outcome]),
+      [
+        ["done", "sent"],
+        ["done", "replaced"],
+        ["waiting", undefined],
+      ],
+    );
+    assert.equal(made.ran.length, 1);
   } finally {
     await at.end();
   }

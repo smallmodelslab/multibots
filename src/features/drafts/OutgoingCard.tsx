@@ -38,11 +38,14 @@ type Typed = {
 const keyOf = (cardId: string) => `multibots.outgoing.${cardId}`;
 const addedFiles = new Map<string, File[]>();
 
-// Addresses with commas between; a name in quotes keeps its own.
-const listOf = (text: string) =>
-  (text.match(/(?:"[^"]*"|[^,;])+/g) ?? [])
-    .map((each) => each.trim())
-    .filter(Boolean);
+// Addresses with commas between; a name in quotes keeps its own, and those
+// the user left as they were are as they came.
+const listOf = (text: string, came: string[] = []) =>
+  text === came.join(", ")
+    ? came
+    : (text.match(/(?:"[^"]*"|[^,;])+/g) ?? [])
+        .map((each) => each.trim())
+        .filter(Boolean);
 
 const typedOf = (data: DraftCard, at: number): Typed => ({
   at,
@@ -106,10 +109,19 @@ const FileRow = ({
   </div>
 );
 
-const Row = ({ children, name }: { children: ReactNode; name: string }) => (
+const Row = ({
+  beside,
+  children,
+  name,
+}: {
+  beside?: ReactNode;
+  children: ReactNode;
+  name: string;
+}) => (
   <div className="outgoing-row">
     <span className="outgoing-name">{name}</span>
     <span className="outgoing-value">{children}</span>
+    {beside}
   </div>
 );
 
@@ -174,7 +186,7 @@ const Decided = ({ bot, card, hold }: CardProps<DraftCard>) => {
       muted={outcome !== "sent"}
     >
       <div className="outgoing">
-        <Row name="To">{to.join(", ")}</Row>
+        {to.length ? <Row name="To">{to.join(", ")}</Row> : null}
         {cc?.length ? <Row name="Cc">{cc.join(", ")}</Row> : null}
         {bcc?.length ? <Row name="Bcc">{bcc.join(", ")}</Row> : null}
         {subject ? <Row name="Subject">{subject}</Row> : null}
@@ -246,12 +258,12 @@ const Waiting = ({
     try {
       const edit: DraftEdit = {
         added: choice === "send" ? await Promise.all(added.map(upload)) : [],
-        bcc: listOf(typed.bcc),
+        bcc: listOf(typed.bcc, data.bcc),
         body: typed.body,
-        cc: listOf(typed.cc),
+        cc: listOf(typed.cc, data.cc),
         files: typed.files,
         subject: typed.subject,
-        to: listOf(typed.to),
+        to: listOf(typed.to, data.to),
       };
       decide(choice, edit);
     } catch (error) {
@@ -283,7 +295,9 @@ const Waiting = ({
         {beside}
       </label>
     ) : typed[part] ? (
-      <Row name={name}>{typed[part]}</Row>
+      <Row beside={beside} name={name}>
+        {typed[part]}
+      </Row>
     ) : null;
   const missing =
     can("to") && !listOf(typed.to).length
@@ -361,7 +375,7 @@ const Waiting = ({
           "To",
           (can("cc") || can("bcc")) && !copies ? (
             <button
-              className="outgoing-copies"
+              className="outgoing-copies glow"
               disabled={deciding}
               onClick={() => setCopies(true)}
               type="button"

@@ -241,6 +241,9 @@ export class Plugins {
           ? new Error(message)
           : new MaybeSent(message);
       });
+    // A hook of the user's project may hold back what a tool that ran says.
+    if (result.blockReason?.type === "response_blocked")
+      throw new MaybeSent(result.error ?? "Its answer was blocked.");
     if (result.resultType !== "completed")
       throw new Error(result.error || `${tool} failed.`);
     return result.data;
