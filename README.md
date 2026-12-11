@@ -267,6 +267,14 @@ detail:
   it beside its releases, where an update renews it in place so its entry in
   System Settings stays, and checks its signature each time it runs it. Only a bot running on that Mac has the tools, and only
   what it asks for is read.
+- **Handoffs** (`src/runtime/features/handoffs.ts`) let a bot message
+  another with files from its folder. The other wakes, does the work, and can
+  message back later, which wakes the first; neither waits. Each message is in
+  both conversations, under the bot it went to or came from, which opens that
+  bot. Each bot is told the others' names and what they are for, so the user
+  writes `@` and a name in the composer to say who a piece of work goes to.
+  There is no switch: the user tells a bot not to message others, or to ask
+  first.
 - **ChatGPT** (`src/runtime/chatgpt.ts`) signs in with Codex's device code. The
   tokens stay on this computer, sealed with a key the runtime keeps in the
   system keychain (Windows' DPAPI), or on Linux without a keyring in a file
