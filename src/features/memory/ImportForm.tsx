@@ -70,27 +70,30 @@ const ImportForm = ({
   return (
     <form
       aria-describedby={problem ? ids.problem : undefined}
-      className="animate-in pb-2 fade-in-0 motion-reduce:animate-none [&_.setting-row]:items-start!"
+      // Parted from the row it opens under, edge to edge of the card.
+      className="-mx-3.5 animate-in border-t px-3.5 pt-1.5 pb-3 fade-in-0 motion-reduce:animate-none [&_.setting-label]:pt-1.5 [&_.setting-row]:items-start! md:[&_.setting-detail]:col-span-2"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !busy) onClose();
       }}
       onSubmit={submit}
     >
       <SettingRow
-        action={
-          <div className="-mt-1">
-            <CopyMessage message={ask} />
-          </div>
-        }
         detail={
-          <span className="text-muted-foreground select-text">{ask}</span>
+          <div className="flex items-start gap-2 rounded-lg border py-1.5 pr-1 pl-2.5">
+            <span className="flex-1 text-muted-foreground select-text">
+              {ask}
+            </span>
+            <div className="-mt-0.5">
+              <CopyMessage message={ask} />
+            </div>
+          </div>
         }
         label="Ask it this"
       />
       <SettingField id={ids.answer} label="Its answer">
         <textarea
           autoFocus
-          className="-mt-1.5 block max-h-80 min-h-28 w-full resize-none rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-[13px] leading-normal text-foreground outline-none field-sizing-content placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+          className="block max-h-80 min-h-28 w-full resize-none rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-[13px] leading-normal text-foreground outline-none field-sizing-content placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
           disabled={busy}
           id={ids.answer}
           onChange={(event) => {
@@ -109,7 +112,11 @@ const ImportForm = ({
             onValueChange={(next) => next && setChosen(next)}
             value={bot.id}
           >
-            <SelectTrigger className="-mt-1 -ml-2.5" id={ids.bot} size="sm">
+            <SelectTrigger
+              className="border border-input"
+              id={ids.bot}
+              size="sm"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -127,9 +134,10 @@ const ImportForm = ({
           {problem}
         </p>
       ) : null}
-      <div className="flex items-center justify-end gap-1.5">
+      <div className="flex items-center justify-end gap-1.5 pt-1.5">
         <Hint label={busy ? `Sending it to ${bot.name}.` : null}>
           <Button
+            className="border border-input"
             disabled={busy}
             focusableWhenDisabled
             onClick={onClose}
