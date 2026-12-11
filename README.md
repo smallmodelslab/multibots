@@ -97,6 +97,15 @@ detail:
   sees the newest four images and reaches the rest by path. `messages.json`
   also keeps the recap the bot last wrote with `write_recap` of what it has
   in progress, shown as plain text after its newest message.
+- **A bot's memory** (`src/runtime/features/memory.ts`) is what it saved
+  itself with `remember`, deciding what is worth it: the user's preferences,
+  the rules they gave it, facts, and a dated log of its work, in `memory.json`
+  beside its conversation, and facts about the user in the one all the bots
+  share. Each run is told it, the newest first as room allows, and finds the
+  rest with `search_memory`. The user sees, corrects and removes it by asking.
+  It goes with the bot, the facts it shared included, and not with its
+  conversation. Import in Settings gives what another AI assistant knows about
+  the user to a bot of theirs, in its conversation.
 - **Servers** (`src/runtime/replica.ts`) each keep every bot's folder. One server
   writes a bot at a time and sends each file it changes to the others at
   once, with its version: when it was written, and by which server. The one
@@ -349,8 +358,8 @@ detail:
   one of those Grok Bot's app keeps on this computer, with its name,
   instructions and colour, or one from a Grok Bot template recipe, a JSON
   file the user asks their Grok bot for. A recipe's skills become skills here,
-  and the log of its work a file in the bot's folder, named in its instructions
-  with the rest of what it remembers; on its first run the bot sets up its routines,
+  and what it remembers goes to the bot's memory; on its first run the bot
+  sets up its routines,
   whose schedules Grok Bot gives in words, paused until the user turns them
   on, and links the apps it used.
 - **Bots make new bots** (`src/runtime/features/newbots.ts`). One suggests

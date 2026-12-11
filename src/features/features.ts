@@ -1,6 +1,7 @@
 import { draftsWindow } from "./drafts/window";
 import type { WindowFeature } from "./feature";
 import { handoffsWindow } from "./handoffs/window";
+import { memoryWindow } from "./memory/window";
 import { newbotsWindow } from "./newbots/window";
 import { skillsWindow } from "./skills/window";
 import { triggersWindow } from "./triggers/window";
@@ -10,6 +11,7 @@ import { triggersWindow } from "./triggers/window";
 export const features: WindowFeature[] = [
   draftsWindow,
   handoffsWindow,
+  memoryWindow,
   newbotsWindow,
   skillsWindow,
   triggersWindow,

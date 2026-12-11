@@ -85,32 +85,16 @@ export const localGrokBots = async (appData: string): Promise<GrokRecipe[]> => {
   return recipes;
 };
 
-// A bot made from a recipe: its name and instructions, the files its folder
-// starts with, by path, and what it sets up itself on its first run, null
-// when nothing. The log of its work becomes a file, named in its instructions
-// with the rest of what it remembers; it sets up its routines, whose
-// schedules Grok Bot says in words, and its apps itself. Its skills are the
-// skills feature's to take (./features/skills.ts).
+// A bot made from a recipe: its name and instructions, and what it sets up
+// itself on its first run, null when nothing: its routines, whose schedules
+// Grok Bot says in words, and its apps. What it remembers and its skills are the memory
+// and skills features' to take (./features/memory.ts, ./features/skills.ts).
 export const fromRecipe = ({
   gettingStarted,
-  memory,
   plugins,
   profile,
   routines,
 }: GrokRecipe) => {
-  const known = memory.filter((entry) => entry.kind !== "log");
-  const log = memory.filter((entry) => entry.kind === "log");
-  const files: [path: string, content: string][] = [];
-  if (log.length)
-    files.push([
-      "memory.md",
-      log
-        .map(
-          ({ content, createdAt }) =>
-            `- ${createdAt ? `${createdAt}: ` : ""}${content}`,
-        )
-        .join("\n"),
-    ]);
   const setup = [
     routines.length
       ? `Set up your routines from there with set_routine, each paused on the schedule it describes, since your bot in Grok Bot may still run them; ask the user for any schedule one leaves out, and whether to turn them on: ${JSON.stringify(routines.map(({ content, description, name }) => ({ description, instructions: content, name })))}`
@@ -123,18 +107,7 @@ export const fromRecipe = ({
       : "",
   ].filter(Boolean);
   return {
-    files,
-    instructions: [
-      profile.description,
-      known.length
-        ? `What you know of the user:\n${known.map(({ content }) => `- ${content}`).join("\n")}`
-        : "",
-      log.length
-        ? "What you did before is logged in memory.md in your folder."
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
+    instructions: profile.description,
     name: profile.name,
     setup: setup.length
       ? [
