@@ -788,7 +788,9 @@ export const notesWindow: WindowFeature = {
   its conversation and each `about` go on apart; `working` draws what its own
   conversation says meanwhile.
 - **A bot's beginning and end**: `onImport` keeps what the feature takes of a
-  Grok Bot recipe in the new bot's folder before the bot is there, and
+  Grok Bot recipe, or of a bot someone shared, in the new bot's folder before
+  the bot is there; `onShare` says what of the feature goes with a bot the user
+  shares, such as its skills, for someone else's `onImport` to take; and
   `onDelete` removes what it keeps of a deleted bot outside its folder, which
   goes by itself.
 - **The internet**: `host.relay(path, init)` asks the relay, for what has to

@@ -63,6 +63,9 @@ export type NewBot = Commands["bot.create"]["args"] &
       Routine,
       "enabled" | "instructions" | "schedule" | "title" | "triggers"
     >[];
+    // What it brings from elsewhere, as a bot of Grok Bot's or one someone
+    // shared does, which each feature takes its part of (`onImport`).
+    recipe?: GrokRecipe;
     // The bot it is a copy of, whose settings the features keep in its folder
     // (`Feature.copied`) go with it.
     copyOf?: string;
@@ -137,6 +140,10 @@ export type FeatureHost = {
     ) => Promise<void>;
     // A new bot, whole on every server online once it settles.
     create: (bot: NewBot) => Promise<Bot>;
+    // What a copy of a bot for someone else starts with beside its looks and
+    // its routines: its name, its instructions, and what the features say goes
+    // with it (`onShare`), never anything it knows of the user.
+    recipe: (botId: string) => Promise<GrokRecipe>;
   };
   // Asks the relay, Multibots' place on the internet (relay/), at a path of
   // its.
@@ -417,8 +424,15 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   anytime?: (keyof C & string)[];
   // The kinds of card it shows, by kind.
   cards?: { [kind: string]: CardKind<never> };
-  // What it keeps of a bot brought over from Grok Bot, from its recipe, in
-  // the new bot's folder before the bot is there; failing, no bot is made.
+  // What of it goes with a bot the user shares with someone else, as its
+  // skills do: never what it knows of the user. Failing, nothing is shared.
+  onShare?: (at: {
+    botId: string;
+    host: FeatureHost;
+  }) => Promise<Partial<Pick<GrokRecipe, "skills">>>;
+  // What it keeps of a bot brought over from Grok Bot, or from someone who
+  // shared it, from its recipe, in the new bot's folder before the bot is
+  // there; failing, no bot is made.
   onImport?: (
     recipe: GrokRecipe,
     at: { botId: string; host: FeatureHost },
@@ -890,6 +904,15 @@ export const featureSet = (features: Feature[], base: Base) => {
         botId,
         host: anytime(name, command) ? host(name) : inTurn(name, botId),
       });
+    },
+    // What of each goes with a bot shared with someone else.
+    shared: async (botId: string) => {
+      const skills: GrokRecipe["skills"] = [];
+      for (const { name, onShare } of features) {
+        const gave = await onShare?.({ botId, host: host(name) });
+        skills.push(...(gave?.skills ?? []));
+      }
+      return { skills };
     },
     imported: async (botId: string, recipe: GrokRecipe) => {
       for (const { name, onImport } of features)

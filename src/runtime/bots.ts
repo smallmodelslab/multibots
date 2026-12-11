@@ -683,6 +683,16 @@ export class Bots {
         list: () => this.list(),
         send: (from, to, text, files = []) =>
           this.sendTo(from, to, text, files),
+        recipe: async (botId) => {
+          const { instructions, name } = this.bot(botId).saved;
+          return {
+            memory: [],
+            plugins: [],
+            profile: { description: instructions, name },
+            routines: [],
+            ...(await this.features.shared(botId)),
+          };
+        },
       },
       canLook: (botId) => this.canLook(botId),
       cards: (feature) => ({
@@ -1648,26 +1658,24 @@ export class Bots {
     this.options.onChange(botId);
   }
 
-  // A new bot, or the one there is with the id given, with what the features
-  // keep of it (`begin`); one that cannot be made whole leaves nothing behind.
-  // One with a first message has it from the first, and is held here until it
-  // runs, so that no other server needs to take the message.
-  private async create(
-    {
-      accessories,
-      copyOf,
-      files: starting = [],
-      hello,
-      hue,
-      id: wanted,
-      instructions,
-      name,
-      routines = [],
-      runsOn,
-      voice = defaultVoice,
-    }: NewBot,
-    begin?: (botId: string) => Promise<void>,
-  ) {
+  // A new bot, or the one there is with the id given; one that cannot be
+  // made whole leaves nothing behind. One with a first message has it from the
+  // first, and is held here until it runs, so that no other server needs to
+  // take the message.
+  private async create({
+    accessories,
+    copyOf,
+    files: starting = [],
+    hello,
+    hue,
+    id: wanted,
+    instructions,
+    name,
+    recipe,
+    routines = [],
+    runsOn,
+    voice = defaultVoice,
+  }: NewBot) {
     const there = wanted && this.bots.get(wanted);
     if (there) return there;
     if (!Number.isFinite(hue) || hue < 0 || hue >= 360)
@@ -1758,7 +1766,7 @@ export class Bots {
           const data = JSON.parse(kept.toString()) as unknown;
           await replica.write(id, file, () => ({ data }));
         }
-      await begin?.(id);
+      if (recipe) await this.features.imported(id, recipe);
       if (routines.length) await this.saveRoutines(id, bot);
       if (hello) {
         const { deleted, messages, recap } = bot;
@@ -1940,10 +1948,12 @@ export class Bots {
       case "bot.import": {
         const recipe = grokRecipeSchema.parse(command.recipe);
         const { setup, ...made } = fromRecipe(recipe);
-        const bot = await this.create(
-          { ...made, accessories: command.accessories, hue: command.hue },
-          (botId) => this.features.imported(botId, recipe),
-        );
+        const bot = await this.create({
+          ...made,
+          accessories: command.accessories,
+          hue: command.hue,
+          recipe,
+        });
         if (setup)
           await this.wake(
             bot.saved.id,
