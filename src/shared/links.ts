@@ -1,5 +1,6 @@
 // The app's links, as Grok Bot's are: `multibots://app/v1/<name>?<params>`,
-// each name a feature's (`links`, src/features/feature.ts).
+// each name a feature's (`links`, src/features/feature.ts), in small letters,
+// digits, hyphens and slashes.
 
 export const linkScheme = "multibots";
 
@@ -7,7 +8,7 @@ export const linkScheme = "multibots";
 export const readLink = (link: string) => {
   if (!URL.canParse(link)) return null;
   const { host, pathname, protocol, searchParams } = new URL(link);
-  const name = /^\/v1\/([a-z/]+?)\/?$/.exec(pathname)?.[1];
+  const name = /^\/v1\/([a-z0-9/-]+?)\/?$/.exec(pathname)?.[1];
   return protocol === `${linkScheme}:` && host === "app" && name
     ? { name, params: searchParams }
     : null;

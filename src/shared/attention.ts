@@ -7,6 +7,10 @@ import {
 // What of a bot's is for the user to look at: what it asks of them, and what
 // it said that they haven't seen.
 
+// What a bot says it is doing while it uses its server's screen, as the user
+// would.
+export const usingScreen = "Using the screen";
+
 // What of a bot's waits for the user: the drafts to send or not, and the
 // cards to decide.
 export const waits = (bot: Pick<Bot, "drafts" | "waiting">) => [
@@ -18,6 +22,11 @@ export const waits = (bot: Pick<Bot, "drafts" | "waiting">) => [
 // that was its newest at `at`, or none when they marked it unread then.
 export type Seen = { id: string | null; at: number };
 export type SeenBots = { [botId: string]: Seen };
+
+// When a change to what was kept at `before` is made: later than it, though
+// another computer's clock is ahead of this one's.
+export const after = (before: number | undefined) =>
+  Math.max(Date.now(), (before ?? 0) + 1);
 
 // Whether one says more than another: the one that came later.
 export const laterSeen = (a: Seen, b: Seen | undefined) => !b || a.at > b.at;

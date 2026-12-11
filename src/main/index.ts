@@ -203,7 +203,15 @@ const startFeatures = () => {
       },
       error: (msg, fields) => logError(name, msg, fields),
       hosts: () => runtimeState?.hosts ?? [],
-      onChange: (listener) => void changeListeners.add(listener),
+      // One that fails keeps nothing from the others.
+      onChange: (listener) =>
+        void changeListeners.add((change) => {
+          try {
+            listener(change);
+          } catch (error) {
+            logError(name, "A feature failed on a change.", { error });
+          }
+        }),
       open: opened.open,
       window: () => [...windows][0] ?? null,
     };
@@ -572,6 +580,7 @@ else {
     event.preventDefault();
     openLink(link);
   });
+  openLink(updates().launchLink() ?? undefined);
   app.on("second-instance", (_event, argv) => {
     void app.whenReady().then(show);
     openLink(linkIn(argv));

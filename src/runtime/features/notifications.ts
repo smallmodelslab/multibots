@@ -7,6 +7,7 @@ import {
   type NotificationsCommands,
   type NotificationsKept,
 } from "../../shared/features/notifications";
+import { after } from "../../shared/attention";
 import { defineFeature, type FeatureHost } from "../features";
 
 // Whether the user is told when a bot answers or waits for them, and how far
@@ -22,8 +23,12 @@ const keep = async ({ shared }: FeatureHost, change: NotificationsKept) => {
     );
   return null;
 };
-const turn = (host: FeatureHost, botId: string, on: boolean) =>
-  keep(host, { [botId]: { at: Date.now(), on } });
+const turn = async ({ shared }: FeatureHost, botId: string, on: boolean) => {
+  await shared.update<NotificationsKept>(file, {}, (kept) =>
+    withLater(kept, { [botId]: { at: after(kept[botId]?.at), on } }),
+  );
+  return null;
+};
 
 export const notifications = defineFeature<NotificationsCommands>({
   commands: {

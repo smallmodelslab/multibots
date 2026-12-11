@@ -30,6 +30,7 @@ import {
   triggersOf,
   withoutPast,
 } from "../shared/routines";
+import { usingScreen } from "../shared/attention";
 import { nextRun, within } from "../shared/schedule";
 import {
   accessoriesSchema,
@@ -3666,7 +3667,7 @@ export class Bots {
                 others: computer.others(),
                 shell: this.options.shell,
                 repls: () => {
-                  setWorking("Using the screen");
+                  setWorking(usingScreen);
                   return (repls ??= computer.repls());
                 },
                 screen: computer.screen() === "ready",

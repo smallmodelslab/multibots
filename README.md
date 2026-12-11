@@ -451,8 +451,8 @@ detail:
 - **Notifications** (`src/main/features/notifications.ts`) are the app's:
   each open one hears of every bot, whichever server runs it, and tells the
   user once, when a bot has answered or waits for them, if they are at that
-  computer (used in the last two minutes), the bot's chat isn't in front of
-  them and the bot's are on. Back at a computer, they are told there of what
+  computer (used in the last two minutes, and not by a bot), the bot's chat
+  isn't in front of them and the bot's are on. Back at a computer, they are told there of what
   came meanwhile. The switch, which the bot turns too when asked, and how far
   the user has seen each bot are kept in the folder the bots share
   (`notifications.json`), so what they read on one computer is read on all.

@@ -1,6 +1,6 @@
 import { app, type BrowserWindow } from "electron";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -44,11 +44,17 @@ NoDisplay=true
   if ((await readFile(file, "utf8").catch(() => null)) === entry) return;
   await mkdir(folder, { recursive: true });
   await writeFile(file, entry);
-  await new Promise<void>((done, fail) =>
-    execFile("xdg-mime", ["default", name, type], (error) =>
-      error ? fail(error) : done(),
-    ),
-  );
+  try {
+    await new Promise<void>((done, fail) =>
+      execFile("xdg-mime", ["default", name, type], (error) =>
+        error ? fail(error) : done(),
+      ),
+    );
+  } catch (error) {
+    // Tried again at the next start.
+    await rm(file, { force: true });
+    throw error;
+  }
 };
 
 // Opens links in the window `show` brings to the front: the newest, as soon

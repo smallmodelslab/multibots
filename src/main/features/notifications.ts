@@ -1,7 +1,12 @@
 import { app, Notification, powerMonitor } from "electron";
 
 import type { Bot } from "@wrkrsh/multibots-runtime";
-import { unread, waits } from "../../shared/attention";
+import {
+  unread,
+  usingScreen,
+  waits,
+  type SeenBots,
+} from "../../shared/attention";
 import {
   keptSeen,
   notifies,
@@ -38,6 +43,15 @@ const burstMs = 150;
 const atComputer = () =>
   ["active", "unknown"].includes(powerMonitor.getSystemIdleState(awaySeconds));
 
+// What a window saw that it knows when of. One of before it kept that
+// (`at` 0) is the window's own: which of two is later can't be told.
+const dated = (saw: SeenBots | null) =>
+  keptSeen(
+    Object.fromEntries(
+      Object.entries(saw ?? {}).filter(([, { at }]) => at > 0),
+    ),
+  );
+
 export const notifications: AppFeature = {
   name,
   start: (host) => {
@@ -48,28 +62,36 @@ export const notifications: AppFeature = {
     let bots: Bot[] = [];
     let kept: NotificationsKept = {};
     let shown: string | null = null;
+    // When a bot last used this computer's screen: its clicks and keys count
+    // as the user's, who may be nowhere near.
+    let used = -Infinity;
     // What each bot last said and how much of it waited, when last looked:
     // what came before the app first looked is no news.
     const known = new Map<string, { last?: string; waits: number }>();
     // The bots with news to tell: when one asked something, and when there was
-    // nothing more to wait for from it.
+    // nothing more to wait for from it. `again` is what it asks once more
+    // without a word, as of a draft that couldn't be sent: its message may be
+    // seen, so it is news until nothing waits.
     const news = new Map<
       string,
-      { asked: number | null; ready: number | null }
+      { again: boolean; asked: number | null; ready: number | null }
     >();
-    const posted = new Map<string, Notification>();
+    const posted = new Map<
+      string,
+      { again: boolean; notification: Notification }
+    >();
     // What the window saw, once it says, and whether the servers are being
     // told.
-    let saw: NotificationsKept | null = null;
+    let saw: SeenBots | null = null;
     let telling = false;
 
     const withdraw = (botId: string) => {
-      const notification = posted.get(botId);
+      const each = posted.get(botId);
       posted.delete(botId);
-      notification?.close();
+      each?.notification.close();
     };
 
-    const post = (bot: Bot) => {
+    const post = (bot: Bot, again: boolean) => {
       withdraw(bot.id);
       const asks = waits(bot).join(". ");
       const said = botPreview(bot).slice(0, 300);
@@ -80,18 +102,23 @@ export const notifications: AppFeature = {
         title: bot.name,
       });
       const forget = () => {
-        if (posted.get(bot.id) === notification) posted.delete(bot.id);
+        if (posted.get(bot.id)?.notification === notification)
+          posted.delete(bot.id);
       };
       notification.on("click", () => {
         forget();
         host.open(linkTo("prompt", { id: bot.id }));
       });
-      notification.on("close", forget);
+      // One Windows took off the screen is still in its notification center,
+      // to click or withdraw.
+      notification.on("close", ({ reason }) => {
+        if (reason !== "timedOut") forget();
+      });
       notification.on("failed", (_event, error) => {
         forget();
         host.error("A notification couldn't be shown.", { error });
       });
-      posted.set(bot.id, notification);
+      posted.set(bot.id, { again, notification });
       notification.show();
     };
 
@@ -103,14 +130,16 @@ export const notifications: AppFeature = {
     const tell = () => {
       if (timer) clearTimeout(timer);
       timer = null;
-      const here = atComputer();
+      const here = Date.now() - used > awaySeconds * 1_000 && atComputer();
       let again = Infinity;
-      const all = withLater(kept, saw ?? {});
-      if (all !== kept) {
+      if (withLater(kept, dated(saw)) !== kept) {
         if (here) void tellServers();
         else again = backMs;
       }
-      const seen = here ? all : kept;
+      const seen = here ? withLater(kept, keptSeen(saw ?? {})) : kept;
+      const over = (bot: Bot, asksAgain: boolean) =>
+        inFront(bot) ||
+        (asksAgain ? !waits(bot).length : !unread(bot, seen[bot.id]?.seen));
       const listed = new Set(bots.map(({ id }) => id));
       for (const botId of [...news.keys(), ...posted.keys()])
         if (!listed.has(botId)) {
@@ -118,16 +147,12 @@ export const notifications: AppFeature = {
           withdraw(botId);
         }
       for (const bot of bots) {
-        if (!unread(bot, seen[bot.id]?.seen)) withdraw(bot.id);
+        const told = posted.get(bot.id);
+        if (told && over(bot, told.again)) withdraw(bot.id);
         const fresh = news.get(bot.id);
         if (!fresh) continue;
         // In a voice chat, they hear it.
-        if (
-          bot.call ||
-          !unread(bot, seen[bot.id]?.seen) ||
-          !notifies(kept, bot.id) ||
-          inFront(bot)
-        ) {
+        if (bot.call || over(bot, fresh.again) || !notifies(kept, bot.id)) {
           news.delete(bot.id);
           continue;
         }
@@ -150,7 +175,7 @@ export const notifications: AppFeature = {
           continue;
         }
         news.delete(bot.id);
-        post(bot);
+        post(bot, fresh.again);
       }
       if (again < Infinity) timer = setTimeout(tell, again);
       // As the sidebar marks them, once the window says what it saw.
@@ -171,11 +196,11 @@ export const notifications: AppFeature = {
       try {
         await host.call({
           feature: name,
-          input: seenOf(told),
+          input: seenOf(dated(told)),
           name: "see",
           type: "feature",
         });
-        kept = withLater(kept, told);
+        kept = withLater(kept, dated(told));
       } catch {
         return;
       } finally {
@@ -204,7 +229,10 @@ export const notifications: AppFeature = {
         if (stale.bots) {
           stale.bots = false;
           bots = await host.call({ type: "bots.list" });
+          const self = host.hosts().find((each) => each.self)?.id;
           for (const bot of bots) {
+            if (bot.server === self && bot.working === usingScreen)
+              used = Date.now();
             const before = known.get(bot.id);
             const now = {
               last: bot.last?.id,
@@ -213,12 +241,19 @@ export const notifications: AppFeature = {
             known.set(bot.id, now);
             if (!before) continue;
             if (now.waits > before.waits)
-              news.set(bot.id, { asked: Date.now(), ready: null });
+              news.set(bot.id, {
+                again:
+                  now.last === before.last && news.get(bot.id)?.again !== false,
+                asked: Date.now(),
+                ready: null,
+              });
             else if (now.last !== before.last)
-              news.set(
-                bot.id,
-                news.get(bot.id) ?? { asked: null, ready: null },
-              );
+              news.set(bot.id, {
+                asked: null,
+                ready: null,
+                ...news.get(bot.id),
+                again: false,
+              });
           }
         }
         tell();
@@ -238,11 +273,12 @@ export const notifications: AppFeature = {
 
     return {
       saw: (seen) => {
-        saw = keptSeen(seen);
+        saw = seen;
         tell();
       },
       shows: (botId) => {
         shown = botId;
+        tell();
       },
     } satisfies NotificationsApp;
   },

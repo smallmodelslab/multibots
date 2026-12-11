@@ -63,9 +63,12 @@ const mentioned = features.flatMap(({ mentions }) => mentions ?? []);
 const withButton = withPane.filter(({ pane }) => pane!.Icon);
 const withCreate = withPane.filter(({ create }) => create);
 const always = features.filter(({ Always }) => Always);
-const links = new Map(
-  features.flatMap(({ links = {} }) => Object.entries(links)),
-);
+const links = new Map<string, NonNullable<WindowFeature["links"]>[string]>();
+for (const feature of features)
+  for (const [name, follow] of Object.entries(feature.links ?? {})) {
+    if (links.has(name)) throw new Error(`Two features have the link ${name}.`);
+    links.set(name, follow);
+  }
 
 // The runtime hears what this window can do, as it tells windows what it can:
 // one of before features has nowhere to hear it.
@@ -354,6 +357,14 @@ export const openLink = (
 ) => {
   const asked = readLink(link);
   const follow = asked && links.get(asked.name);
-  if (follow) follow(asked.params, app);
-  else toastError("Multibots can't open that link. It may take an update.");
+  if (!follow) {
+    toastError("Multibots can't open that link. It may take an update.");
+    return;
+  }
+  try {
+    follow(asked.params, app);
+  } catch (error) {
+    console.error(`The link ${asked.name} failed:`, error);
+    toastError("Multibots couldn't open that link.");
+  }
 };

@@ -175,7 +175,8 @@ export const Sidebar = ({
         ? { kind: "working" as const, text: bot.working }
         : null;
   };
-  const card = (bot: Bot) => {
+  // What a bot's row or pin has no room for; `shown` is the line its row has.
+  const card = (bot: Bot, shown?: string) => {
     const host = hosts.find((each) => each.id === bot.server);
     return (
       <HoverCardBody title={bot.name}>
@@ -183,10 +184,11 @@ export const Sidebar = ({
         {bot.instructions ? (
           <HoverCardLine kind="text">{bot.instructions}</HoverCardLine>
         ) : null}
-        {bot.working ? <HoverCardLine>{bot.working}</HoverCardLine> : null}
-        {waits(bot).map((line) => (
-          <HoverCardLine key={line}>{line}</HoverCardLine>
-        ))}
+        {[bot.working, ...waits(bot)].map((line) =>
+          line && line !== shown ? (
+            <HoverCardLine key={line}>{line}</HoverCardLine>
+          ) : null,
+        )}
         {host && !host.self ? (
           <HoverCardLine>On {host.name}</HoverCardLine>
         ) : null}
@@ -330,17 +332,14 @@ export const Sidebar = ({
                   <ChatRow
                     active={isActive(bot)}
                     avatar={
-                      <>
-                        <BotAvatar
-                          bot={bot}
-                          size={avatarSize}
-                          waiting={waits(bot).length > 0}
-                          working={Boolean(bot.working)}
-                        />
-                        <Waiting bot={bot} />
-                      </>
+                      <BotAvatar
+                        bot={bot}
+                        size={avatarSize}
+                        waiting={waits(bot).length > 0}
+                        working={Boolean(bot.working)}
+                      />
                     }
-                    card={card(bot)}
+                    card={card(bot, status(bot)?.text)}
                     cards={cards}
                     marks={<BotMarks bot={bot} />}
                     name={bot.name}
