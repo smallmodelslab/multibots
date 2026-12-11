@@ -138,11 +138,15 @@ export class Hook extends DurableObject<Env> {
         .toArray();
       if (!cloud || !held) return;
       const { at, body, headers, id } = sent(held);
-      const took = await this.env.CLOUDS.getByName(cloud.id).called(
-        cloud.routineId,
-        cloud.listen,
-        { at, body, headers, id },
-      );
+      const listener = cloud.team
+        ? this.env.TEAMS.getByName(cloud.id)
+        : this.env.CLOUDS.getByName(cloud.id);
+      const took = await listener.called(cloud.routineId, cloud.listen, {
+        at,
+        body,
+        headers,
+        id,
+      });
       if (took) this.requests().exec("DELETE FROM requests WHERE id = ?", id);
       else {
         await this.ctx.storage.delete("cloud");

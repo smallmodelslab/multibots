@@ -1,8 +1,8 @@
 import { isSender } from "@wrkrsh/webhooks";
 
 import { codeLength } from "../../src/shared/peer";
-import { cloudLimit } from "./cloud";
 import type { Env } from "./env";
+import { requestLimit } from "./hosted";
 import { json, readBody } from "./http";
 import { answerPage } from "./pages";
 import { teamRequest } from "./team";
@@ -124,7 +124,7 @@ export default {
       pathname,
     )?.[1];
     if (cloud) {
-      if (Number(request.headers.get("content-length") ?? 0) > cloudLimit)
+      if (Number(request.headers.get("content-length") ?? 0) > requestLimit)
         return answer(413);
       return env.CLOUDS.getByName(cloud).fetch(request);
     }

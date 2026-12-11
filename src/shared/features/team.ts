@@ -1,4 +1,4 @@
-import type { Accessories } from "@wrkrsh/multibots-runtime";
+import type { Accessories, Bot, Command } from "@wrkrsh/multibots-runtime";
 
 // Team bots (relay/src/team.ts): a bot shared with other people, hosted in an
 // object of its own at the relay. Each person in it, its owner or a member,
@@ -9,7 +9,7 @@ import type { Accessories } from "@wrkrsh/multibots-runtime";
 export type TeamBot = {
   name: string;
   hue: number;
-  accessories?: Accessories;
+  accessories: Accessories;
   instructions: string;
 };
 
@@ -27,13 +27,51 @@ export type TeamView = Omit<TeamBot, "instructions"> & {
   owner: string;
   instructions: string | null;
   members: TeamMember[] | null;
+  // Their own chat with it, which nobody else in it sees, as a window lists a
+  // bot: its id is `teamBotId`, and so is its server's.
+  chat: Bot;
 };
+
+// A team bot's id as a window has it, one of the feature's own
+// (`Feature.elsewhere`).
+const prefix = "team-";
+export const teamBotId = (team: string) => `${prefix}${team}`;
+export const teamOf = (botId: string) =>
+  botId.startsWith(prefix) ? botId.slice(prefix.length) : null;
+
+// What someone may ask of their own chat: what a window asks of a bot, but to
+// change or delete the bot, and what a hosted bot has none of, voice chats and
+// texts to send.
+export const chatAsks = [
+  "bot.get",
+  "bot.send",
+  "bot.stop",
+  "card.decide",
+  // Testing and deleting a routine.
+  "feature",
+  "file.read",
+  "message.delete",
+  "message.edit",
+  "message.react",
+  "routine.enable",
+  "routine.webhook",
+  "whiteboard.addFile",
+  "whiteboard.file",
+  "whiteboard.get",
+  "whiteboard.image",
+  "whiteboard.save",
+] as const satisfies Command["type"][];
+type Asked = Extract<Command, { type: (typeof chatAsks)[number] }>;
+type InChat<C> = C extends unknown ? Omit<C, "botId" | "from"> : never;
+export type ChatCommand = InChat<Asked>;
 
 // What someone in a team asks of it, by path. Only its owner asks what is
 // under "/owner".
 export type TeamAsks = {
   "/view": { input: null; result: TeamView };
-  // A member's chat goes with them.
+  // Answers as a server does for a bot.
+  "/chat": { input: ChatCommand; result: unknown };
+  // Their chat goes with them, as it does for a member its owner removes.
   "/leave": { input: null; result: null };
   "/owner/change": { input: Partial<TeamBot>; result: null };
   "/owner/invite": { input: { name: string }; result: TeamMember };
@@ -44,6 +82,14 @@ export type TeamAsks = {
   // The bot, and everyone's chats with it.
   "/owner/delete": { input: null; result: null };
 };
+
+// What a team bot tells someone in it over a WebSocket at their address: the
+// bot or their chat as it now is, that their chat's whiteboard changed, or
+// that it was deleted or they were removed from it.
+export type TeamEvent =
+  | { view: TeamView }
+  | { whiteboard: true }
+  | { gone: true };
 
 // What makes a team bot, at POST /team: an invite to Multibots Cloud and an
 // Anthropic API key, its owner's name, the code they will sign with and their
@@ -87,9 +133,9 @@ export const teamAddress = (host: string, team: string, person: string) =>
 // What a window asks of the team bots its user is in, through any of the
 // user's servers, which keep the codes they sign with.
 export type TeamCommands = {
-  // Every one, as each last said, or `gone` once it was deleted or they were
-  // removed from it.
-  list: { input: null; result: (TeamView & { gone: boolean })[] };
+  // Every one. Their server hears from each as it changes for ten minutes
+  // after this was last asked.
+  list: { input: null; result: Team[] };
   // Both answer with the bot's id.
   create: {
     input: Omit<NewTeam, "code" | "person" | "team">;
@@ -104,6 +150,11 @@ export type TeamCommands = {
   // Takes one that is gone off the list.
   forget: { input: { id: string }; result: null };
 };
+// A team bot the user is in: as it is now, or as it last was while it can't
+// be reached, or once it is `gone`: deleted, or they were removed from it.
+// `live` while their server hears of what changes; a window asks again by
+// itself otherwise.
+export type Team = TeamView & { gone: boolean; live: boolean };
 export type TeamAsk<P extends keyof TeamAsks> = {
   id: string;
   path: P;

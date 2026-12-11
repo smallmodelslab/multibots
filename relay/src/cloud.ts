@@ -31,7 +31,7 @@ import {
 } from "../../src/shared/peer";
 import { storedDisk } from "./disk";
 import type { Env } from "./env";
-import { home, hookListener, hosted, largest } from "./hosted";
+import { home, hookListener, hosted, largest, requestLimit } from "./hosted";
 import { json, messageOf, signed } from "./http";
 import worker from "./index";
 import { endSandbox, sandboxShell } from "./shell";
@@ -65,10 +65,6 @@ const canDo = [
 const quietMs = 75_000;
 
 const name = "Multibots Cloud";
-
-// A request carries at most a file of 10 MB, in base64, and what it is of, and
-// a message a few of them.
-export const cloudLimit = 32 * 1024 * 1024;
 
 type Link = { socket: WebSocket; info: HostInfo };
 type Attached = { hostId: string; since: number };
@@ -310,7 +306,7 @@ export class Cloud extends DurableObject<Env> {
       server.setup.code,
       server.place.address,
       path,
-      cloudLimit,
+      requestLimit,
     );
     if (!from) return new Response(null, { status: 401 });
     const { body, proof } = from;

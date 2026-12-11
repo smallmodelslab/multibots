@@ -164,9 +164,17 @@ detail:
   secret for a code the member's Multibots makes, which the owner never sees;
   each person asks at their own address, signing with their own code as one
   computer does to another, and what they may ask is a list
-  (`TeamAsks`, `src/shared/features/team.ts`), the owner's apart. The user's
-  servers keep which team bots they are in and the codes, sealed
-  (`src/runtime/features/team.ts`).
+  (`TeamAsks`, `src/shared/features/team.ts`), the owner's apart. Each person
+  has a chat of their own, hidden from everyone else, its owner included: to
+  the runtime's `Bots` each chat is a bot, with its own conversation, routines,
+  whiteboard and folder, and a request names none, as it is always answered
+  from the asker's. A chat's shell is a sandbox of that chat's alone, with its
+  folder and never a conversation; leaving or being removed deletes the chat
+  and its sandbox. It has Multibots Cloud's limits (`relay/src/hosted.ts`), and
+  only the features it names, so none shows a chat the others. The user's
+  servers keep which team bots they are in and the codes, sealed, pass on what
+  a window asks of one, as of any bot, and hear of its changes over a
+  WebSocket while a window shows them (`src/runtime/features/team.ts`).
 - **The agent** (`src/runtime/bots.ts`) runs in a server's runtime with the AI SDK
   on Codex's Responses endpoint (`src/runtime/codex.ts`), on GPT-6.1 Terra where
   the ChatGPT account offers it and else its best model (`src/runtime/chatgpt.ts`),
@@ -523,6 +531,11 @@ computers as they can on each other. The Worker seals the code, your
 Anthropic key, the bots' webhook secrets and your apps' sign-ins with a key of its own; bots'
 conversations and files rest only on Cloudflare's encryption. Whoever controls that Worker
 can read your bots and run commands on your computers.
+
+A team bot keeps everyone's chats with it at the relay, as Multibots Cloud
+keeps bots. Its owner can't open another person's chat, and neither can the
+bot while it talks to someone else, but whoever controls the Worker can read
+them all.
 
 Once you allow iMessage, every bot on that Mac can read all of your texts.
 What it reads goes to its model and stays in its context, which each of your

@@ -1830,7 +1830,7 @@ export class Bots {
   }
 
   // Every bot, oldest first.
-  private list() {
+  list() {
     return [...this.bots]
       .map(([id, bot]) => this.view(id, bot))
       .sort((a, b) => a.createdAt - b.createdAt);
