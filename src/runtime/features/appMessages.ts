@@ -1,10 +1,11 @@
 import type { ToolSet } from "ai";
 
-import type { FeatureHost, Outgoing, Run, Sender } from "../features";
+import type { FeatureHost, Outgoing, Run, Sender, Sent } from "../features";
 
 // The messages a bot sends through the user's apps, by Composio's tools:
 // which calls send one, what the user is shown of it, and the call it is
-// once they send it.
+// once they send it. The connectors' go the same way
+// (../connectors/messages.ts).
 
 type Args = Record<string, unknown>;
 
@@ -24,6 +25,8 @@ type Shape = {
   answers?: string;
   // Those the draft can't show.
   hidden?: string[];
+  // Of a tool whose arguments are only guessed at.
+  guessed?: true;
   // What it takes that names someone or something by an id, as the user
   // knows it; what isn't found is left as it is.
   look?: (args: Args, ask: Ask) => Promise<Partial<Outgoing>>;
@@ -228,12 +231,13 @@ for (const app of ["SLACK", "SLACKBOT"]) {
 // apps give them, and the rest shown as it is.
 const sends = /_(FORWARDS?|REPLIES|REPLY|SENDS?)(_|$)/;
 const makes =
-  /_(CREATE|CROSSPOST|POST|PUBLISH|SCHEDULE)S?_(\w+_)?(DM|EMAIL|MESSAGE|MESSAGE_REPLY|SMS)(_(IN|TO)_\w+)?$|_(RESEND|SCHEDULE)_(\w+_)?(CAMPAIGN|SEND)$/;
+  /_(CREATE|CROSSPOST|POST|PUBLISH|SCHEDULE)S?_(\w+_)?(DM|EMAIL|MESSAGE|MESSAGE_REPLY|SMS)(_(IN|TO)_\w+)?$|_(RESEND|SCHEDULE)_(\w+_)?(CAMPAIGN|SEND)$|_(ADD|COMPOSE|DELIVER|WRITE)_(DM|EMAIL|MAIL|MESSAGE|SMS)$|^APP_(DM|EMAIL|MAIL|MESSAGE|SMS)$/;
 // Unless it only reads or tidies, as its first word says, after its app's
 // name of a word or two; or it makes what is sent later, such as a draft.
 const reads =
-  /^[A-Z]+_((?!(CREATE|FORWARD|POST|REPLY|SCHEDULE|SEND)S?_)[A-Z]+_)?(CANCEL|DELETE|DUPLICATE|EDIT|EXPORT|FETCH|FIND|GET|HIDE|LIST|PATCH|REMOVE|RETRIEVE|SEARCH|SETTINGS|UNSCHEDULE|UPDATE|VERIFY|VIEW)S?_|^OUTLOOK_CREATE_|_CREATE_(\w+_)?(DRAFT|SEND|THREAD_FROM_MESSAGE)$|SEND_GRID_IP/;
+  /^[A-Z]+_((?!(CREATE|FORWARD|POST|REPLY|SCHEDULE|SEND)S?_)[A-Z]+_)?(CANCEL|CHECK|COUNT|DELETE|DUPLICATE|EDIT|EXPORT|FETCH|FIND|GET|HIDE|LIST|MARK|PATCH|READ|REMOVE|RETRIEVE|SEARCH|SETTINGS|SHOW|UNSCHEDULE|UPDATE|VERIFY|VIEW)S?_|^OUTLOOK_CREATE_|_CREATE_(\w+_)?(DRAFT|SEND|THREAD_FROM_MESSAGE)$|SEND_GRID_IP/;
 const guessed: Shape = {
+  guessed: true,
   bcc: ["bcc", "bcc_emails"],
   body: [
     "text",
@@ -244,6 +248,7 @@ const guessed: Shape = {
     "markdown_text",
     "caption",
     "html",
+    "payload",
   ],
   cc: ["cc", "cc_emails"],
   kind: "chat",
@@ -251,6 +256,7 @@ const guessed: Shape = {
   to: [
     "to",
     "to_number",
+    "to_email",
     "recipient_email",
     "recipients",
     "recipient_id",
@@ -259,13 +265,15 @@ const guessed: Shape = {
     "channel_id",
     "channel",
     "conversation_id",
+    "phone",
+    "phone_number",
   ],
 };
-const shapeOf = (tool: string): Shape | null =>
-  shapes[tool] ??
-  ((sends.test(tool) || makes.test(tool)) && !reads.test(tool)
+export const guessedShape = (tool: string): Shape | null =>
+  (sends.test(tool) || makes.test(tool)) && !reads.test(tool)
     ? { ...guessed, kind: /MAIL|RESEND|SENDGRID/.test(tool) ? "email" : "chat" }
-    : null);
+    : null;
+const shapeOf = (tool: string) => shapes[tool] ?? guessedShape(tool);
 
 // The apps of the tools, whose names begin with them.
 const apps: [prefix: string, app: string, name: string][] = [
@@ -330,7 +338,10 @@ const said = (
         timeZone,
       }),
     ];
-  const words = name.replaceAll("_", " ");
+  const words = name
+    .replace(/([a-z])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replaceAll("_", " ");
   return [
     words[0]!.toUpperCase() + words.slice(1),
     typeof value === "string" ? value : JSON.stringify(value, null, 2),
@@ -363,7 +374,7 @@ type With = Call & {
   parts: Partial<Record<Part, string>>;
   lists: Part[];
   rest?: string;
-  ids?: { [shown: string]: string };
+  ids?: { [shown: string]: unknown };
 };
 const parts: Part[] = ["bcc", "body", "cc", "files", "subject", "to"];
 
@@ -375,18 +386,26 @@ const within = <T>(ms: number, work: Promise<T>) =>
     }),
   ]);
 
+// A name without its capitals and separators: an app of one's own may take
+// `chatId` where Composio's take `chat_id`.
+const bare = (name: string) => name.toLowerCase().replaceAll("_", "");
+
+// Why a draft an app holds isn't sent.
+export const unshown =
+  "The user reviews what it says before it is sent: send it with the tool that sends a new message instead, and delete that draft.";
+
 // The message a call sends, as a draft has it, with whom it goes to by name
 // once it is `shown`; it fails for one a draft can't show, for the bot to
 // write another way.
-const messageOf = async (
+export const messageOf = async (
   { account, args: given, tool }: Call,
   shape: Shape,
   host: FeatureHost,
   shown: boolean,
-): Promise<Outgoing> => {
+): Promise<Outgoing & { with: With }> => {
   const { replaces_draft: replaces, ...args } = given;
   // Words that would go out beside those the user leaves.
-  if (shapes[tool]) {
+  if (!shape.guessed) {
     delete args.fallback_text;
     delete args.to_name;
   }
@@ -394,7 +413,7 @@ const messageOf = async (
     args.is_html === true ||
     args.content_type === "html" ||
     args.parse_mode === "HTML";
-  if (html && shapes[tool])
+  if (html && !shape.guessed)
     throw new Error(
       "The user reviews it before it is sent, so write it as plain text, not HTML.",
     );
@@ -415,12 +434,12 @@ const messageOf = async (
     if (!keys) continue;
     const names = Object.keys(args);
     const key = keys
-      .map((each) => names.find((name) => name.toLowerCase() === each))
+      .map((each) => names.find((name) => bare(name) === bare(each)))
       .find((name) => name && plain(args[name]));
     // One of another app's tool without it can't take it, for all we know.
-    if (!key && !shapes[tool]) continue;
+    if (!key && shape.guessed) continue;
     const odd = keys.find((each) => args[each] && !plain(args[each]));
-    if (shapes[tool] && odd)
+    if (!shape.guessed && odd)
       throw new Error(
         `Give its ${odd} as ${part === "files" ? "paths in your folder" : "text"}.`,
       );
@@ -428,9 +447,9 @@ const messageOf = async (
     if (key ? Array.isArray(args[key]) : part === "bcc" || part === "cc")
       lists.push(part);
     // A tool whose arguments are only guessed at keeps its others, shown.
-    for (const each of shapes[tool] ? keys : [key!]) delete rest[each];
+    for (const each of shape.guessed ? [key!] : keys) delete rest[each];
     // The same said twice goes out as the user leaves the one they see.
-    if (part === "body" && !shapes[tool]) delete rest.html;
+    if (part === "body" && shape.guessed) delete rest.html;
   }
   if (shape.rest) delete rest[shape.rest];
   const text = (part: "body" | "subject") => {
@@ -454,6 +473,10 @@ const messageOf = async (
         )
       : null) ?? {};
   const goesTo = looked.to ?? to;
+  // Ids that are numbers go back as numbers.
+  const numbers = (at.to ? [args[at.to]].flat() : []).filter(
+    (each) => typeof each === "number",
+  );
   const aboutMail = shape.kind === "email" && Boolean(shape.look);
   const chat = args.chat_id ?? args.channel_id;
   return {
@@ -500,32 +523,26 @@ const messageOf = async (
       args: rest,
       ...(looked.to && at.to && to.length === 1
         ? { ids: { [looked.to[0]!]: to[0]! } }
-        : {}),
+        : numbers.length
+          ? { ids: Object.fromEntries(numbers.map((each) => [each, each])) }
+          : {}),
       lists,
       parts: at,
       ...(shape.rest ? { rest: shape.rest } : {}),
       tool,
-    } satisfies With,
+    },
   };
 };
 
-// Sends one, by the call it is as the user left it. Its app is told of its
-// files first.
-export const sendByApp: Sender = async (message, { host }) => {
-  if (!host.plugins.ready())
-    throw new Error(`${host.name} has no Composio key.`);
-  const {
-    account,
-    args,
-    ids = {},
-    lists,
-    parts: at,
-    rest,
-    tool,
-  } = message.with as With;
-  const { app } = appOf(tool);
+// The call a message is, as the user left it, but for its files; `idOf` is
+// what its app knows someone by, of a name the user typed.
+export const callOf = (
+  message: Sent,
+  idOf: (name: string) => string = (name) => name,
+): Args => {
+  const { args, ids = {}, lists, parts: at, rest } = message.with as With;
   const call: Args = { ...args };
-  const put = (part: "bcc" | "cc" | "to", values: string[]) => {
+  const put = (part: "bcc" | "cc" | "to", values: unknown[]) => {
     const key = at[part];
     if (!key || !values.length) return;
     if (lists.includes(part)) call[key] = values;
@@ -535,18 +552,30 @@ export const sendByApp: Sender = async (message, { host }) => {
       if (others.length) call[rest] = others;
     } else if (values.length > 1 && message.kind === "chat")
       throw new Error(`${message.app} takes one recipient at a time.`);
-    else call[key] = values.join(", ");
+    else call[key] = values.length === 1 ? values[0] : values.join(", ");
   };
   put(
     "to",
     message.to.map((each) =>
-      Object.hasOwn(ids, each) ? ids[each]! : slackName(app, each),
+      Object.hasOwn(ids, each) ? ids[each] : idOf(each),
     ),
   );
   put("cc", message.cc ?? []);
   put("bcc", message.bcc ?? []);
   if (at.body && message.body) call[at.body] = message.body;
   if (at.subject && message.subject) call[at.subject] = message.subject;
+  return call;
+};
+
+// Sends one by Composio. Its app is told of its files first.
+export const sendByApp: Sender = async (message, { host }) => {
+  if (!host.plugins.ready())
+    throw new Error(`${host.name} has no Composio key.`);
+  const { account, parts: at, tool } = message.with as With;
+  const { app } = appOf(tool);
+  const call = callOf(message, (to) =>
+    app.startsWith("slack") ? to.replace(/^#/, "") : to,
+  );
   if (at.files && message.files.length) {
     const held = [];
     for (const file of message.files)
@@ -555,8 +584,6 @@ export const sendByApp: Sender = async (message, { host }) => {
   }
   return host.plugins.run(tool, call, account);
 };
-const slackName = (app: string, to: string) =>
-  app.startsWith("slack") ? to.replace(/^#/, "") : to;
 
 const runner = "COMPOSIO_MULTI_EXECUTE_TOOL";
 const about = `
@@ -621,10 +648,7 @@ export const draftingByApp = (
           try {
             if (!args || typeof args !== "object")
               throw new Error("Its arguments are not JSON.");
-            if (tool.endsWith("_SEND_DRAFT"))
-              throw new Error(
-                "The user reviews what it says before it is sent: send it with the tool that sends a new message instead, and delete that draft.",
-              );
+            if (tool.endsWith("_SEND_DRAFT")) throw new Error(unshown);
             const message = await messageOf(
               {
                 ...(typeof account === "string" && account ? { account } : {}),

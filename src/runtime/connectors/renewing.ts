@@ -122,7 +122,7 @@ export class Renewing {
   ): Promise<void> {
     if (!server || server.id === this.host.id) return this.here(id, turn);
     await atMost(
-      this.host.ask("renew", { id, turn }, { hostId: server.id }),
+      this.host.askServer(server.id, "renew", { id, turn }),
       patience.outOfSightMs + 60_000,
       `${server.name} didn't renew ${this.nameOf(id)}'s sign-in. Try again.`,
     );
@@ -174,7 +174,7 @@ export class Renewing {
     const turns = await Promise.all(
       others.map((server) =>
         atMost(
-          host.ask("turn", { id }, { hostId: server.id }) as Promise<number>,
+          host.askServer(server.id, "turn", { id }) as Promise<number>,
           answerMs,
           `${server.name} didn't answer. Try again.`,
         ),

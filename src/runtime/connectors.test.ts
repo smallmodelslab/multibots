@@ -5,13 +5,16 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import type { BotDetail, Card } from "@wrkrsh/multibots-runtime";
 import type {
   Connector,
   NewConnector,
   SignIn,
 } from "../shared/features/connectors";
+import type { DraftCard, DraftEdit } from "../shared/features/drafts";
 import { patience } from "./connectors/renewing";
 import { connectors } from "./features/connectors";
+import { draftsFeature } from "./features/drafts";
 import {
   bot,
   folder,
@@ -135,10 +138,22 @@ const app = async () => {
                     },
                     name: "mail_search_messages",
                   },
+                  {
+                    inputSchema: {
+                      properties: {
+                        body: { type: "string" },
+                        chatId: { type: "number" },
+                        to: { items: { type: "string" }, type: "array" },
+                      },
+                      type: "object",
+                    },
+                    name: "mail_send_message",
+                  },
                 ],
               };
             default:
               seen.calls.push(params.arguments);
+              if (at.hangs) return void request.socket.destroy();
               return {
                 content: [
                   {
@@ -151,7 +166,8 @@ const app = async () => {
               };
           }
         };
-        return answer({ id, jsonrpc: "2.0", result: result() });
+        const made = result();
+        return made && answer({ id, jsonrpc: "2.0", result: made });
       }
       default:
         return answer(undefined, 404);
@@ -162,6 +178,8 @@ const app = async () => {
     close: () => http.close(),
     // It gives no new keys.
     down: false,
+    // It does what it is asked, and goes before it answers.
+    hangs: false,
     // The app stops taking the key it gave last.
     expire: () => {
       access = "";
@@ -322,6 +340,84 @@ test("one server renews a sign-in for them all, and another takes over once it i
     assert.deepEqual([seen.refreshes, seen.revoked], [3, false]);
   } finally {
     patience.outOfSightMs = outOfSightMs;
+    close();
+    await one.bots.close();
+    await two.bots.close();
+    for (const dir of dirs) await rm(dir, { recursive: true });
+  }
+});
+
+test("a message a bot's code sends waits for the user, and goes out through the computer its app is on", async () => {
+  const dirs = [await folder(), await folder()];
+  const made = await app();
+  const { close, seen, url } = made;
+  const asked: string[] = [];
+  const features = [connectors, draftsFeature];
+  const one: Server = server({
+    dir: dirs[0]!,
+    features,
+    hostId: "one",
+    others: () => new Map([["two", two]]),
+  });
+  const two: Server = server({
+    asked,
+    dir: dirs[1]!,
+    features,
+    hostId: "two",
+    others: () => new Map([["one", one]]),
+    says: [
+      code(
+        `[(await mail.sendMessage({ body: "Lunch?", to: ["ada@example.com"] })).status,
+          (await mail.sendMessage({ body: "Yes", chatId: 7 })).draft.length]`,
+      ),
+    ],
+  });
+  await started(one);
+  await started(two);
+  try {
+    const { signIn } = (await ask(one, "add", mail(url))) as {
+      signIn: SignIn;
+    };
+    await fetch(signIn.url);
+    const { botId, last } = await told(two, asked, 3);
+    assert.match(last, /Not sent\./);
+    assert.deepEqual(seen.calls, []);
+
+    const waiting = async () =>
+      (
+        (await two.ask({ botId, type: "bot.get" })) as BotDetail
+      ).messages.flatMap(({ cards = [], id }) =>
+        (cards as Card<DraftCard>[]).map((card) => ({ card, id })),
+      );
+    const send = async (n: number, edit?: Partial<DraftEdit>) => {
+      const { card, id } = (await waiting())[n]!;
+      await two.ask({
+        botId,
+        cardId: card.id,
+        choice: "send",
+        input: edit,
+        messageId: id,
+        type: "card.decide",
+      });
+      return (await waiting())[n]!.card;
+    };
+    const { card: first } = (await waiting())[0]!;
+    assert.deepEqual(
+      [first.state, first.data.app, first.data.to, first.data.body],
+      ["waiting", "Mail", ["ada@example.com"], "Lunch?"],
+    );
+    const sent = await send(0, { body: "Dinner?", to: ["bo@example.com"] });
+    assert.deepEqual([sent.state, sent.data.outcome], ["done", "sent"]);
+    // The app goes before it says whether it sent the other.
+    made.hangs = true;
+    const maybe = await send(1);
+    assert.equal(maybe.state, "waiting");
+    assert.match(maybe.data.error!, /It may have been sent/);
+    assert.deepEqual(seen.calls, [
+      { body: "Dinner?", to: ["bo@example.com"] },
+      { body: "Yes", chatId: 7 },
+    ]);
+  } finally {
     close();
     await one.bots.close();
     await two.bots.close();

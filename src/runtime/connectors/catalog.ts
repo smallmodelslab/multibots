@@ -20,6 +20,13 @@ export type CatalogEntry = {
   use: string;
   // Tools of it no bot can use from outside it.
   hides?: (tool: Tool) => boolean;
+  // Whether a call sends someone a message, which waits as a draft
+  // (./messages.ts), where the tool's name doesn't tell, as of one to an
+  // agent; failing for one a draft can't show, with what to do instead.
+  messages?: (
+    tool: string,
+    input: Record<string, unknown>,
+  ) => boolean | undefined;
 };
 
 // T3 Code's preview, device and other tools act on the thread that calls
@@ -48,6 +55,17 @@ const apps: CatalogEntry[] = [
   {
     hides: needsThread,
     id: "multifactory",
+    messages: (tool, { send, test }) => {
+      // To the agents of a group.
+      if (tool === "send_message") return false;
+      // Without `send` it is left for the user to send there.
+      if (tool === "reply_email") return send === true;
+      if (tool !== "send_email") return undefined;
+      if (test === true) return false;
+      throw new Error(
+        "The user sends it themselves: it waits in To send in Multifactory. Tell them it is ready there.",
+      );
+    },
     name: "Multifactory",
     url:
       process.env.MULTIBOTS_MULTIFACTORY ??
@@ -62,6 +80,7 @@ const apps: CatalogEntry[] = [
   },
   {
     id: "notion",
+    messages: (tool) => (/session/.test(tool) ? false : undefined),
     name: "Notion",
     url: "https://mcp.notion.com/mcp",
     use: "the user's pages and databases.",
@@ -70,6 +89,7 @@ const apps: CatalogEntry[] = [
     hides: needsThread,
     id: "t3",
     local: true,
+    messages: (tool) => (/thread/.test(tool) ? false : undefined),
     name: "T3 Code",
     url: t3Url,
     use: "coding agents on the user's computer, each working in a thread of a project. projectList finds the project and threadLaunch starts a thread in it with a first message; threadWait waits until it rests, threadRead reads what it wrote and threadSend answers it.",

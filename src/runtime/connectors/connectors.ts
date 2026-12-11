@@ -6,11 +6,13 @@ import type {
   SignIn,
 } from "../../shared/features/connectors";
 import type { ReplPart, ReplResult } from "../computer";
-import type { FeatureHost } from "../features";
+import type { FeatureHost, Outgoing } from "../features";
 import { logError } from "../log";
 import { addressOf, beginSignIn, revoke, type Begun } from "../oauth";
+import { MaybeSent } from "../plugins";
 import { catalog, inCatalog } from "./catalog";
 import { appHelp, inputOf, methodHelp } from "./help";
+import { messageIn } from "./messages";
 import { idFor, methodNames, toolNamed } from "./names";
 import {
   Connection,
@@ -42,6 +44,16 @@ const longestElsewhere = 4 * 60_000;
 // What a run ran code in ends with it, or once unused this long, should the
 // run's server go away.
 const runMs = 2 * 60 * 60_000;
+
+// How long an app may take to send a message.
+const sendMs = 2 * 60_000;
+
+// What a call came to: what the app answered, or the message it would send.
+export type Called = { message: Outgoing } | { result: CallToolResult };
+// What came of a message sent through another server.
+export type Went =
+  | { error: string; maybe: boolean }
+  | { result: CallToolResult };
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -372,7 +384,7 @@ export class Connectors {
       on.id !== host.id &&
       host.servers().some((server) => server.id === on.id)
     )
-      return void (await host.ask("disconnect", { id }, { hostId: on.id }));
+      return void (await host.askServer(on.id, "disconnect", { id }));
     const { signIn } = await readSecret(host, id);
     await changeEntry(
       host,
@@ -462,22 +474,13 @@ export class Connectors {
     }
   }
 
-  // Calls a tool of one, by the name a bot's code has for it: everything a
-  // bot does in an app goes through here.
-  async call(
-    id: string,
+  // Does something with a tool of one here, by the name a bot's code has for
+  // it.
+  private async using<T>(
+    { entry, id, name }: { entry: Entry; id: string; name: string },
     method: string,
-    args: unknown[],
-    ms: number,
-    signal?: AbortSignal,
-  ): Promise<CallToolResult> {
-    const { entry, name, server } = await this.at(id);
-    if (server !== null)
-      return (await this.host.ask(
-        "call",
-        { args, id, method, ms: Math.min(ms, longestElsewhere) },
-        { hostId: server },
-      )) as CallToolResult;
+    act: (connection: Connection, tool: Tool) => Promise<T>,
+  ): Promise<T> {
     let connection: Connection | undefined;
     const once = async () => {
       connection = undefined;
@@ -493,7 +496,7 @@ export class Connectors {
         throw new Error(
           `${id} has no ${method}. help(${id}) lists what it has.`,
         );
-      return connection.call(tool.name, inputOf(tool, args), ms, signal);
+      return act(connection, tool);
     };
     try {
       return await once();
@@ -507,14 +510,69 @@ export class Connectors {
     }
   }
 
+  // Calls a tool of one, by the name a bot's code has for it: everything a
+  // bot does in an app goes through here. One that would send someone a
+  // message is not called: it answers the message, for the user to send.
+  async call(
+    id: string,
+    method: string,
+    args: unknown[],
+    ms: number,
+    signal?: AbortSignal,
+  ): Promise<Called> {
+    const { entry, name, server } = await this.at(id);
+    if (server !== null)
+      return (await this.host.askServer(server, "call", {
+        args,
+        id,
+        method,
+        ms: Math.min(ms, longestElsewhere),
+      })) as Called;
+    return this.using({ entry, id, name }, method, async (connection, tool) => {
+      const input = inputOf(tool, args);
+      const message = await messageIn(this.host, { id, name }, tool, input);
+      return message
+        ? { message }
+        : { result: await connection.call(tool.name, input, ms, signal) };
+    });
+  }
+
+  // Sends a message the user sent, by the call it is.
+  async send(
+    id: string,
+    tool: string,
+    input: Record<string, unknown>,
+  ): Promise<CallToolResult> {
+    const { entry, name, server } = await this.at(id);
+    if (server !== null) {
+      const went = (await this.host
+        .askServer(server, "send", { id, input, tool })
+        .catch((error: unknown) => {
+          throw new MaybeSent(messageOf(error));
+        })) as Went;
+      if ("result" in went) return went.result;
+      throw went.maybe ? new MaybeSent(went.error) : new Error(went.error);
+    }
+    return this.using({ entry, id, name }, tool, (connection, { name }) =>
+      connection.call(name, input, sendMs).catch((error: unknown) => {
+        // What the app itself refused, it didn't send.
+        const { code, status } = error as { code?: unknown; status?: number };
+        throw error instanceof SignInNeeded ||
+          typeof code === "number" ||
+          (status !== undefined && status < 500 && status !== 408)
+          ? error
+          : new MaybeSent(messageOf(error));
+      }),
+    );
+  }
+
   async help(id: string, method: string | null): Promise<string> {
     const { entry, name, server } = await this.at(id);
     if (server !== null)
-      return (await this.host.ask(
-        "help",
-        { id, method },
-        { hostId: server },
-      )) as string;
+      return (await this.host.askServer(server, "help", {
+        id,
+        method,
+      })) as string;
     const connection = await this.open(id, name, entry);
     const tools = methodsOf(id, connection.tools);
     if (method === null)
@@ -546,11 +604,12 @@ export class Connectors {
   ): Promise<ReplResult> {
     const { entry, name, server } = await this.at(id);
     if (server !== null)
-      return (await this.host.ask(
-        "code",
-        { code, id, ms: Math.min(ms, longestElsewhere), run },
-        { hostId: server },
-      )) as ReplResult;
+      return (await this.host.askServer(server, "code", {
+        code,
+        id,
+        ms: Math.min(ms, longestElsewhere),
+        run,
+      })) as ReplResult;
     const connection = await this.open(id, name, entry, run);
     const tool = connection.tools.find(isCode);
     if (!tool) throw new Error(`${name} runs no code.`);
@@ -585,7 +644,7 @@ export class Connectors {
     const on = (await readEntry(this.host, id))?.on;
     if (!on || on.id === this.host.id)
       return this.connections.close(`${id}/${run}`);
-    await this.host.ask("end", { id, run }, { hostId: on.id });
+    await this.host.askServer(on.id, "end", { id, run });
   }
 
   renew(id: string, turn: number) {
@@ -602,7 +661,7 @@ export class Connectors {
       try {
         const asked = await host.bot(botId).read<Asked>(askedFile, {});
         if (Object.values(asked).includes(id))
-          await host.ask("connected", { id }, { botId });
+          await host.ask("connected", { id }, botId);
       } catch (error) {
         logError("connectors", "A bot didn't hear that its app is connected.", {
           error,

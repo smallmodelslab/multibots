@@ -6,11 +6,19 @@ import type {
   ConnectorsCommands,
 } from "../../shared/features/connectors";
 import type { ReplResult } from "../computer";
-import { askedFile, Connectors, type Asked } from "../connectors/connectors";
-import { Repl } from "../connectors/repl";
+import {
+  askedFile,
+  Connectors,
+  type Asked,
+  type Called,
+  type Went,
+} from "../connectors/connectors";
+import { sentCall } from "../connectors/messages";
+import { Repl, valueOf } from "../connectors/repl";
 import { mergeSaved } from "../connectors/saved";
 import { defineCard, defineFeature, type FeatureHost } from "../features";
 import { logError } from "../log";
+import { MaybeSent } from "../plugins";
 
 // The connectors (../connectors): the apps the user's bots reach, each an
 // MCP server and how it signs in. A bot uses them all from one place, a
@@ -18,12 +26,12 @@ import { logError } from "../log";
 // asks the user for one that isn't (connect_app).
 
 // What the servers ask each other: a key renewed, how often one saw it
-// renewed, and what only one of them reaches; and the bot's own, that an app
-// it asked for is connected.
+// renewed, and what only one of them reaches, a message sent through it
+// included; and the bot's own, that an app it asked for is connected.
 type ServersCommands = {
   call: {
     input: { id: string; method: string; args: unknown[]; ms: number };
-    result: unknown;
+    result: Called;
   };
   code: {
     input: { id: string; run: string; code: string; ms: number };
@@ -33,6 +41,10 @@ type ServersCommands = {
   end: { input: { id: string; run: string }; result: null };
   help: { input: { id: string; method: string | null }; result: string };
   renew: { input: { id: string; turn: number }; result: null };
+  send: {
+    input: { id: string; input: Record<string, unknown>; tool: string };
+    result: Went;
+  };
   turn: { input: { id: string }; result: number };
 };
 
@@ -125,10 +137,25 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
       await Connectors.of(host).renew(id, turn);
       return null;
     },
+    send: async ({ id, input, tool }, { host }) => {
+      try {
+        return { result: await Connectors.of(host).send(id, tool, input) };
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : String(error),
+          maybe: error instanceof MaybeSent,
+        };
+      }
+    },
     turn: ({ id }, { host }) => Connectors.of(host).turn(id),
   },
   merge: mergeSaved,
   name: "connectors",
+  // What starts routines when it happens in an app, such as mail that came,
+  // goes here: a kind in `triggers` for each, and `host.fire` from a `start`
+  // that listens to the app or a `tick` that asks it, by `Connectors.call`.
+  // Until then a routine's watch asks an app now and then with run_code
+  // (./triggers/watch.ts).
   prompt: async ({ host }) => {
     const all = await Connectors.of(host).list();
     const connected = await Connectors.of(host).connected();
@@ -154,6 +181,13 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     ]
       .filter(Boolean)
       .join("\n\n");
+  },
+  // A message a bot's code sent, once the user sends it.
+  sends: {
+    connectors: async (message, { host }) => {
+      const { id, input, tool } = sentCall(message);
+      return valueOf(await Connectors.of(host).send(id, tool, input), () => {});
+    },
   },
   tools: async (run) => {
     const at = Connectors.of(run.host);
@@ -216,7 +250,18 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           calls += 1;
           run.working(`Using ${nameOf(id)}`);
           try {
-            return await at.call(id, method, args, longest, signal);
+            const called = await at.call(id, method, args, longest, signal);
+            if ("result" in called) return called.result;
+            signal.throwIfAborted();
+            const told = await run.send(called.message);
+            return {
+              content: [
+                {
+                  text: typeof told === "string" ? told : JSON.stringify(told),
+                  type: "text",
+                },
+              ],
+            };
           } finally {
             calls -= 1;
             if (!calls) run.working("Running code");
@@ -233,9 +278,10 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     return {
       ...tools,
       run_code: tool({
-        description: `Runs JavaScript that uses the apps the user connected. Each is an object, such as \`const pages = await notion.search("launch plan")\`: a method takes an object of its fields, or its main one alone, and answers data. \`await help(notion)\` lists an app's methods and \`await help(notion.search)\` says what one takes: ask before you use one for the first time. Top-level await; variables last until your run ends, so keep what is long in one and print the part you need. The last value is printed, and console.log adds to it. wait(ms) waits; run things at once with Promise.all. There is no fetch, no files and no import here.${programs.length ? " `in` names a program to run the code in instead, with the objects it has instead of these; most stop a cell after two minutes." : ""}`,
+        description: `Runs JavaScript that uses the apps the user connected. Each is an object, such as \`const pages = await notion.search("launch plan")\`: a method takes an object of its fields, or its main one alone, and answers data. \`await help(notion)\` lists an app's methods and \`await help(notion.search)\` says what one takes: ask before you use one for the first time. Top-level await; variables last until your run ends, so keep what is long in one and print the part you need. The last value is printed, and console.log adds to it. wait(ms) waits; run things at once with Promise.all. There is no fetch, no files and no import here. A method that sends someone a message, such as an email, does not send it: the user is shown it as a draft in this conversation to review, change and send, and it answers the draft's id. If they turned drafts off for you, it goes out at once, so then call it only when they asked you to send. To write a draft again in place of one still waiting, add \`replaces_draft\`, its id, to the method's fields.${programs.length ? " `in` names a program to run the code in instead, with the objects it has instead of these; most stop a cell after two minutes." : ""}`,
         execute: async (input, { abortSignal }) => {
-          const { code, timeoutSeconds } = input;
+          // A routine's watch asks with what the bot gave it, defaults left out.
+          const { code, timeoutSeconds = 120 } = input;
           const place = (input as { in?: string }).in;
           const ms = timeoutSeconds * 1000;
           if (place === undefined) {

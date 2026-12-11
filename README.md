@@ -344,7 +344,10 @@ detail:
   stays in a variable and the bot prints what it needs of it. A program that
   takes code as the wrkrsh products do (`m11 mcp`, `yeecell-cli mcp`) is
   another place `run_code` runs it. A bot that needs an app that isn't
-  connected shows a card to connect it, and is woken once it is.
+  connected shows a card to connect it, and is woken once it is. A call that
+  sends someone a message (`messages.ts`) waits as a draft, as Composio's do:
+  known by what its tool is called, or by the catalog where the name doesn't
+  tell.
 
   Signing in (`src/runtime/oauth.ts`, which the link to Multiwork uses too)
   is OAuth with PKCE in the browser, as the client described at
@@ -362,8 +365,8 @@ detail:
 - **Plugins** (`src/runtime/plugins.ts`) are the apps bots reach through
   [Composio](https://composio.dev), on the user's own Composio API key,
   kept on each server and sealed like the ChatGPT sign-in. The Plugins
-  page lists Composio's apps after the connectors, those connected first, and connects one with
-  Composio's sign-in in the browser. Bots take Composio's tools from one
+  page lists Composio's apps after the connectors, those connected first, and
+  connects one with Composio's sign-in in the browser. Bots take Composio's tools from one
   session, kept across launches: they search for the tools a task needs, run
   them, and hand the user a link to connect an app that is not connected
   yet. Every computer given the same key shares its connections, since its
