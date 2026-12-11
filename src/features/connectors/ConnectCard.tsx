@@ -68,7 +68,7 @@ export const ConnectCard = ({
         name={data.name}
         status={
           !waiting
-            ? { text: choice === "connected" ? "Connected" : "Not connected" }
+            ? { text: choice === "later" ? "Not connected" : "Connected" }
             : connector
               ? standing(connector, asking)
               : null

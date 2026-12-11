@@ -148,7 +148,7 @@ detail:
   the bot's folder brought up to date before each and taken back after
   (`relay/src/shell.ts`). Files over 10 MB stay on the server or in the
   sandbox that has them. It has no voice chats, Chrome, screen, iMessage,
-  plugins or Multiwork, and reaches the user's computers only as a server
+  Composio or Multiwork, and reaches the user's computers only as a server
   does, not their shells. Settings turns it on with an invite and a key, and
   every paired computer then keeps a WebSocket to it
   (`src/runtime/cloudLink.ts`), signed as between computers; those that
@@ -333,10 +333,34 @@ detail:
   else 128K tokens. A model
   that turns down a request for its images and takes it without them gets
   a note in each image's place from then on.
+- **Connectors** (`src/runtime/connectors`) are the apps bots reach directly,
+  each an MCP server and how it signs in: Notion, Linear, T3 Code and
+  Multifactory in Multibots' own catalog (`catalog.ts`), and any the user adds
+  on the Plugins page, by its address, with headers or a client ID if it
+  takes them, or as a command on the server computer. A bot uses them all
+  from one tool, `run_code`: a JavaScript REPL of its run, in QuickJS, where
+  each app is an object, as in
+  `const pages = await notion.search("launch plan")`, so what an app answers
+  stays in a variable and the bot prints what it needs of it. A program that
+  takes code as the wrkrsh products do (`m11 mcp`, `yeecell-cli mcp`) is
+  another place `run_code` runs it. A bot that needs an app that isn't
+  connected shows a card to connect it, and is woken once it is.
+
+  Signing in (`src/runtime/oauth.ts`, which the link to Multiwork uses too)
+  is OAuth with PKCE in the browser, as the client described at
+  [multibots.ca/oauth/client.json](site/public/oauth/client.json) where the
+  app reads such a document, else as one that registers itself, else with the
+  client ID the user gave. The keys are sealed on every server, so a bot has
+  its apps wherever it runs. One server renews each sign-in for the rest
+  (`renewing.ts`), since Notion and Linear take a refresh token once and
+  Notion ends the sign-in of whoever sends an old one; another takes over
+  only while that one is offline. An app only one computer reaches, such as
+  its T3 Code or a command, is asked for through it.
+
 - **Plugins** (`src/runtime/plugins.ts`) are the apps bots reach through
   [Composio](https://composio.dev), on the user's own Composio API key,
   kept on each server and sealed like the ChatGPT sign-in. The Plugins
-  page lists Composio's apps, those connected first, and connects one with
+  page lists Composio's apps after the connectors, those connected first, and connects one with
   Composio's sign-in in the browser. Bots take Composio's tools from one
   session, kept across launches: they search for the tools a task needs, run
   them, and hand the user a link to connect an app that is not connected
@@ -434,7 +458,9 @@ detail:
 A bot acts as you on its servers, and on the computers it reaches through
 Multidesktop. Its shell runs any command with your
 permissions, unsandboxed and without asking, and it reads web search results
-and the apps you connect through Composio. Anything it reads, such as a web
+and the apps you connect, where it can also change what you can. The code it
+writes for them runs apart, reaching only those apps, but a command you add
+as a connector runs as you. Anything it reads, such as a web
 page, an email, a webhook's request or a file, can try to steer it into running commands or
 sending your data elsewhere (prompt injection). Give a bot only the apps you
 would let it act in, and make servers only of computers you would let it
@@ -448,7 +474,7 @@ iMessage is not among them.
 Multibots Cloud, when you turn it on, keeps a copy of every bot, with its
 conversation and files, and your pairing code, which lets it run commands on your
 computers as they can on each other. The Worker seals the code, your
-Anthropic key and the bots' webhook secrets with a key of its own; bots'
+Anthropic key, the bots' webhook secrets and your apps' sign-ins with a key of its own; bots'
 conversations and files rest only on Cloudflare's encryption. Whoever controls that Worker
 can read your bots and run commands on your computers.
 
@@ -554,7 +580,8 @@ export const notesWindow: WindowFeature = {
   since the bot was last told, which goes in its conversation, and `told`,
   what the next run goes by for that. Keep both quick, and read nothing a run
   may not need: they run every run of every bot. `voice` says what ChatGPT's
-  voice knows of the feature in a voice chat.
+  voice knows of the feature in a voice chat. What a tool starts for the run,
+  such as a program, closes in `run.onEnd`.
 - **Commands** are asked by windows with one command of the protocol,
   `feature`. One about a bot goes to the server writing it and takes the
   bot's turn, so nothing else changes the bot meanwhile; one about none is
@@ -753,6 +780,10 @@ reached at is the one it is asked at, so run `wrangler dev` with
 
 `MULTIWORK_APP_URL` links to another Multiwork, such as a local one, in place
 of multiwork.app.
+
+`MULTIBOTS_MULTIFACTORY` points the Multifactory connector at another board's
+MCP server, and `T3CODE_HOME` T3 Code's at another T3's folder, as T3 itself
+reads it. `MULTIBOTS_OAUTH_CLIENT` is another document to sign in to apps as.
 
 `MULTIBOTS_MULTIDESKTOP` points at a Multidesktop build of one's own, such as
 a `cargo build` directory after `./bundle-macos.sh` on macOS, which Multibots
