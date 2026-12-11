@@ -14,16 +14,14 @@ import { Tabs } from "../ui/tabs";
 import { connectors, disconnect, openSignIn } from "./connectors";
 import "./connectors.css";
 
-// The server a command added here runs on: the one that takes what this
-// window asks of no bot (src/runtime/route.ts).
+// The computer a command added here runs on: the one that takes what this
+// window asks of no bot (src/runtime/route.ts). Multibots Cloud runs none.
 const runsOn = (hosts: Host[]) => {
   const servers = hosts.filter(
     (host) => host.server && host.online && can(host, "connectors"),
   );
   return (
-    servers.find(({ self }) => self) ??
-    servers.find(({ cloud }) => !cloud) ??
-    servers[0]
+    servers.find(({ self }) => self) ?? servers.find(({ cloud }) => !cloud)
   );
 };
 
@@ -76,9 +74,15 @@ const ConnectorForm = ({
         ? null
         : "a command",
   ].filter((each) => each !== null);
+  const blocked =
+    type === "command" && !server
+      ? "Turn on a computer that runs your bots: Multibots Cloud can't run commands"
+      : missing.length
+        ? `Enter ${missing.join(" and ")} first`
+        : null;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || missing.length) return;
+    if (busy || blocked) return;
     const checking = {};
     attempt.current = checking;
     setBusy(true);
@@ -287,13 +291,9 @@ const ConnectorForm = ({
             >
               Cancel
             </Button>
-            <Hint
-              label={
-                missing.length ? `Enter ${missing.join(" and ")} first` : null
-              }
-            >
+            <Hint label={blocked}>
               <Button
-                disabled={busy || missing.length > 0}
+                disabled={busy || blocked !== null}
                 focusableWhenDisabled
                 size="sm"
                 type="submit"

@@ -8,12 +8,11 @@ import type {
 import type { ReplPart, ReplResult } from "../computer";
 import type { FeatureHost } from "../features";
 import { logError } from "../log";
-import { beginSignIn, revoke, type Begun } from "../oauth";
+import { addressOf, beginSignIn, revoke, type Begun } from "../oauth";
 import { catalog, inCatalog } from "./catalog";
 import { appHelp, inputOf, methodHelp } from "./help";
 import { idFor, methodNames, toolNamed } from "./names";
 import {
-  addressOf,
   Connection,
   Connections,
   onlyHere,
@@ -28,6 +27,7 @@ import {
   readEntries,
   readEntry,
   readSecret,
+  type Address,
   type Entry,
   type Secret,
 } from "./saved";
@@ -39,6 +39,9 @@ import {
 // What another server asks of one is answered within the time a request
 // between them may take.
 const longestElsewhere = 4 * 60_000;
+// What a run ran code in ends with it, or once unused this long, should the
+// run's server go away.
+const runMs = 2 * 60 * 60_000;
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -87,12 +90,21 @@ export class Connectors {
 
   async list(): Promise<Connector[]> {
     const entries = await readEntries(this.host);
-    const view = (id: string, entry: Entry | undefined): Connector => {
+    const addressIn = async (id: string) => {
+      const { address } = await readSecret(this.host, id);
+      return !address
+        ? null
+        : "url" in address
+          ? address.url
+          : [address.command, ...address.args].join(" ");
+    };
+    const view = async (
+      id: string,
+      entry: Entry | undefined,
+    ): Promise<Connector> => {
       const { name, own } = known(id, entry);
       return {
-        address: own
-          ? null
-          : (entry?.url ?? [entry?.command, ...(entry?.args ?? [])].join(" ")),
+        address: own ? null : await addressIn(id),
         catalog: own !== undefined,
         computer: entry?.on?.name ?? null,
         id,
@@ -107,12 +119,14 @@ export class Connectors {
       Object.hasOwn(entries, id) && !entries[id]!.gone
         ? entries[id]
         : undefined;
-    return [
-      ...catalog.map(({ id }) => view(id, there(id))),
-      ...Object.keys(entries)
+    const added = await Promise.all(
+      Object.keys(entries)
         .filter((id) => !inCatalog(id) && there(id))
-        .map((id) => view(id, there(id)))
-        .toSorted((a, b) => a.name.localeCompare(b.name)),
+        .map((id) => view(id, there(id))),
+    );
+    return [
+      ...(await Promise.all(catalog.map(({ id }) => view(id, there(id))))),
+      ...added.toSorted((a, b) => a.name.localeCompare(b.name)),
     ];
   }
 
@@ -126,17 +140,31 @@ export class Connectors {
       throw new Error(
         `Connect ${name} in Multibots on ${entry.on.name}, which runs it.`,
       );
+    const secret = await readSecret(host, id);
     return this.start(id, name, {
-      ...entry,
-      ...(own
-        ? {
-            url:
-              typeof own.url === "string" ? own.url : await own.url(host.name),
-          }
-        : {}),
+      address: await this.where(id, name, secret),
       local: own?.local,
-      secret: (await readSecret(host, id)) ?? {},
+      secret,
     });
+  }
+
+  // Where one is reached from here.
+  private async where(
+    id: string,
+    name: string,
+    { address }: Secret,
+  ): Promise<Address> {
+    const own = inCatalog(id);
+    if (own)
+      return {
+        url:
+          typeof own.url === "string" ? own.url : await own.url(this.host.name),
+      };
+    if (!address)
+      throw new Error(
+        `Where ${name} is hasn't reached this computer. Try again.`,
+      );
+    return address;
   }
 
   async add(
@@ -156,8 +184,7 @@ export class Connectors {
       return {
         id,
         signIn: await this.start(id, name, {
-          args: connector.args,
-          command: connector.command,
+          address: { args: connector.args, command: connector.command },
           secret: {},
         }),
       };
@@ -165,6 +192,7 @@ export class Connectors {
     return {
       id,
       signIn: await this.start(id, name, {
+        address: { url: addressOf(connector.url).href },
         secret: {
           ...(headers.length
             ? { headers: headers.map((each) => [each.name, each.value]) }
@@ -178,7 +206,6 @@ export class Connectors {
               }
             : {}),
         },
-        url: addressOf(connector.url).href,
       }),
     };
   }
@@ -188,10 +215,7 @@ export class Connectors {
   private async start(
     id: string,
     name: string,
-    at: Pick<Entry, "args" | "command" | "url"> & {
-      local?: true;
-      secret: Secret;
-    },
+    at: { address: Address; local?: true; secret: Omit<Secret, "at"> },
   ): Promise<SignIn | null> {
     const { host } = this;
     this.cancel(id);
@@ -205,25 +229,27 @@ export class Connectors {
     this.signingIn.set(id, attempt);
     this.problems.delete(id);
     host.changed();
-    const { args, command, local, secret, url } = at;
+    const { address, local, secret } = at;
+    const { headers, registered } = secret;
     const wayWith = (key?: string): Way =>
-      command !== undefined
-        ? { args: args ?? [], command }
-        : { headers: secret.headers, key: async () => key, url: url! };
+      "url" in address
+        ? { headers, key: async () => key, url: address.url }
+        : address;
     const keep = async (
       connection: Connection | null,
       signIn?: Secret["signIn"],
     ) => {
-      const { signIn: before, ...rest } = secret;
-      await changeSecret(host, id, () => ({
-        ...rest,
-        ...(signIn ? { signIn } : connection ? {} : { signIn: before }),
+      await changeSecret(host, id, (before) => ({
+        ...(inCatalog(id) ? {} : { address }),
+        at: Math.max(Date.now(), before.at + 1),
+        headers,
+        registered,
+        signIn,
       }));
-      await changeEntry(host, id, (entry) => ({
+      await changeEntry(host, id, () => ({
         at: 0,
         name,
-        ...(inCatalog(id) ? {} : { args, command, url }),
-        ...(command !== undefined || local || onlyHere(url!)
+        ...(local || !("url" in address) || onlyHere(address.url)
           ? { on: { id: host.id, name: host.name } }
           : {}),
         ...(connection
@@ -232,12 +258,7 @@ export class Connectors {
               status: "connected",
               tools: methodsOf(id, connection.tools).map((tool) => tool.name),
             }
-          : {
-              status:
-                entry?.status === "needsReconnecting"
-                  ? "needsReconnecting"
-                  : "notConnected",
-            }),
+          : { status: "notConnected" }),
       }));
       if (!connection) return;
       // It has the first key alone: the next is opened with those renewed.
@@ -265,9 +286,8 @@ export class Connectors {
       needed = error;
     }
     try {
-      if (
-        secret.headers?.some(([name]) => name.toLowerCase() === "authorization")
-      )
+      if (!("url" in address)) throw needed;
+      if (headers?.some(([name]) => name.toLowerCase() === "authorization"))
         throw new Error(`${name} refused the key in its headers.`);
       const begun = await beginSignIn({
         client: "Multibots",
@@ -278,16 +298,16 @@ export class Connectors {
         },
         metadataUrl: needed.metadataUrl,
         name,
-        registered: secret.registered,
+        registered,
         scope: needed.scope,
         signal: attempt.stop.signal,
-        url: url!,
+        url: address.url,
       });
       attempt.begun = begun;
       if (!mine()) throw new Error("Stopped.");
       // One the user added is there while they sign in, and after if they
       // don't.
-      if (!inCatalog(id)) await keep(null);
+      if (!inCatalog(id) && !(await readEntry(host, id))) await keep(null);
       void begun.signedIn
         .then(async ({ answer, grant }) => {
           const keys = keysOf(answer);
@@ -302,7 +322,7 @@ export class Connectors {
             grant,
             id: crypto.randomUUID(),
             keeper: { id: host.id, name: host.name },
-            turn: 1,
+            turn: (secret.signIn?.turn ?? 0) + 1,
           });
           begun.end(true, "You can close this tab.");
           over();
@@ -345,7 +365,15 @@ export class Connectors {
     const { host } = this;
     this.cancel(id);
     this.problems.delete(id);
-    const signIn = (await readSecret(host, id))?.signIn;
+    // The computer it is on signs out, as only that one reaches it; while it
+    // is offline the app isn't told.
+    const on = (await readEntry(host, id))?.on ?? host;
+    if (
+      on.id !== host.id &&
+      host.servers().some((server) => server.id === on.id)
+    )
+      return void (await host.ask("disconnect", { id }, { hostId: on.id }));
+    const { signIn } = await readSecret(host, id);
     await changeEntry(
       host,
       id,
@@ -357,9 +385,11 @@ export class Connectors {
           status: "notConnected",
         },
     );
-    if (await readSecret(host, id)) await changeSecret(host, id, () => null);
+    await changeSecret(host, id, ({ at }) => ({
+      at: Math.max(Date.now(), at + 1),
+    }));
     this.connections.close(id);
-    if (signIn)
+    if (signIn && on.id === host.id)
       await revoke(signIn.grant, signIn.refresh ?? signIn.access).catch(
         () => {},
       );
@@ -399,25 +429,27 @@ export class Connectors {
     return { entry, name, server: on.id };
   }
 
-  // A connection to one here, kept open under a key of its own.
-  private async open(id: string, name: string, entry: Entry, key = id) {
-    const own = inCatalog(id);
+  // A connection to one here, a run's own when it is given.
+  private async open(id: string, name: string, entry: Entry, run?: string) {
     try {
-      return await this.connections.get(key, entry.at, async () =>
-        Connection.open(
-          name,
-          entry.command !== undefined
-            ? { args: entry.args ?? [], command: entry.command }
-            : {
-                headers: (await readSecret(this.host, id))?.headers,
-                key: (refused) => this.renewing.key(id, refused),
-                url: !own
-                  ? entry.url!
-                  : typeof own.url === "string"
-                    ? own.url
-                    : await own.url(this.host.name),
-              },
-        ),
+      return await this.connections.get(
+        run === undefined ? id : `${id}/${run}`,
+        entry.at,
+        async () => {
+          const secret = await readSecret(this.host, id);
+          const address = await this.where(id, name, secret);
+          return Connection.open(
+            name,
+            "url" in address
+              ? {
+                  headers: secret.headers,
+                  key: (refused) => this.renewing.key(id, refused),
+                  url: address.url,
+                }
+              : address,
+          );
+        },
+        run === undefined ? undefined : runMs,
       );
     } catch (error) {
       if (error instanceof SignInNeeded)
@@ -446,8 +478,10 @@ export class Connectors {
         { args, id, method, ms: Math.min(ms, longestElsewhere) },
         { hostId: server },
       )) as CallToolResult;
+    let connection: Connection | undefined;
     const once = async () => {
-      const connection = await this.open(id, name, entry);
+      connection = undefined;
+      connection = await this.open(id, name, entry);
       const tools = methodsOf(id, connection.tools);
       const named = toolNamed(
         id,
@@ -468,7 +502,7 @@ export class Connectors {
       // server had renewed long ago.
       const { status } = error as { status?: number };
       if (status !== 401 && status !== 404) throw error;
-      this.connections.close(id);
+      if (connection) this.connections.close(id, connection);
       return once();
     }
   }
@@ -517,15 +551,18 @@ export class Connectors {
         { code, id, ms: Math.min(ms, longestElsewhere), run },
         { hostId: server },
       )) as ReplResult;
-    const connection = await this.open(id, name, entry, `${id}/${run}`);
+    const connection = await this.open(id, name, entry, run);
     const tool = connection.tools.find(isCode);
     if (!tool) throw new Error(`${name} runs no code.`);
+    const { timeoutMs } = (tool.inputSchema.properties ?? {}) as {
+      timeoutMs?: { maximum?: number };
+    };
     const result = await connection.call(
       tool.name,
       {
         code,
-        ...(Object.hasOwn(tool.inputSchema.properties ?? {}, "timeoutMs")
-          ? { timeoutMs: ms }
+        ...(timeoutMs
+          ? { timeoutMs: Math.min(ms, timeoutMs.maximum ?? ms) }
           : {}),
       },
       ms + 5000,

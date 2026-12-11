@@ -10,6 +10,7 @@ import type {
   NewConnector,
   SignIn,
 } from "../shared/features/connectors";
+import { patience } from "./connectors/renewing";
 import { connectors } from "./features/connectors";
 import {
   bot,
@@ -88,6 +89,7 @@ const app = async () => {
           return codes.delete(asked.get("code")!)
             ? answer(grant())
             : answer({ error: "invalid_grant" }, 400);
+        if (at.down) return request.socket.destroy();
         seen.refreshes += 1;
         // Long enough that two at once would both come.
         await new Promise((wait) => setTimeout(wait, 50));
@@ -158,6 +160,8 @@ const app = async () => {
   await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
   const at = {
     close: () => http.close(),
+    // It gives no new keys.
+    down: false,
     // The app stops taking the key it gave last.
     expire: () => {
       access = "";
@@ -215,8 +219,11 @@ test("a bot's code uses an app the user signed in to, and what a cell leaves las
       dir,
       features: [connectors],
       says: [
-        code('const found = await mail.searchMessages("from:stripe")'),
-        code("found[0].subject.toUpperCase()"),
+        // As code without semicolons is written.
+        code(
+          'const found = await mail.searchMessages("from:stripe")\nif (!found.length) throw "none"\nconst [first] = found',
+        ),
+        code("first.subject.toUpperCase()"),
       ],
     }),
   );
@@ -247,7 +254,10 @@ test("a bot's code uses an app the user signed in to, and what a cell leaves las
 
 test("one server renews a sign-in for them all, and another takes over once it is gone", async () => {
   const dirs = [await folder(), await folder()];
-  const { close, expire, seen, url } = await app();
+  const made = await app();
+  const { close, expire, seen, url } = made;
+  const { outOfSightMs } = patience;
+  patience.outOfSightMs = 200;
   let online = true;
   const reach = (other: () => Server) => () =>
     new Map(
@@ -298,12 +308,20 @@ test("one server renews a sign-in for them all, and another takes over once it i
     expire();
     await call(two);
     assert.deepEqual([seen.refreshes, seen.revoked], [2, false]);
-    // Back, the first has an old key, and asks before it uses it.
+    // Away, the first begins to renew its old key too, and gets no answer.
+    made.down = true;
+    await assert.rejects(call(one));
+    made.down = false;
+    // Back, what it wrote later than the second's newer keys doesn't replace
+    // them, and its old one is never sent.
     online = true;
+    await one.replica.catchUp("two");
+    await two.replica.catchUp("one");
     expire();
     await Promise.all([call(one), call(two)]);
-    assert.equal(seen.revoked, false);
+    assert.deepEqual([seen.refreshes, seen.revoked], [3, false]);
   } finally {
+    patience.outOfSightMs = outOfSightMs;
     close();
     await one.bots.close();
     await two.bots.close();

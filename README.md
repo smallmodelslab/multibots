@@ -350,11 +350,13 @@ detail:
   is OAuth with PKCE in the browser, as the client described at
   [multibots.ca/oauth/client.json](site/public/oauth/client.json) where the
   app reads such a document, else as one that registers itself, else with the
-  client ID the user gave. The keys are sealed on every server, so a bot has
-  its apps wherever it runs. One server renews each sign-in for the rest
+  client ID the user gave. The keys, and the address or command of one the
+  user added, are sealed on every server, so a bot has its apps wherever it
+  runs. One server renews each sign-in for the rest
   (`renewing.ts`), since Notion and Linear take a refresh token once and
   Notion ends the sign-in of whoever sends an old one; another takes over
-  only while that one is offline. An app only one computer reaches, such as
+  only once that one has stayed out of sight, and of two copies of a sign-in
+  the one renewed more often stands. An app only one computer reaches, such as
   its T3 Code or a command, is asked for through it.
 
 - **Plugins** (`src/runtime/plugins.ts`) are the apps bots reach through

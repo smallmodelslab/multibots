@@ -6,6 +6,8 @@ import type {
 } from "@modelcontextprotocol/client";
 import { homedir } from "node:os";
 
+import { addressOf } from "../oauth";
+
 // Connections to the connectors' MCP servers, over HTTP or to a program this
 // computer runs. The SDK is loaded at the first one.
 
@@ -13,7 +15,7 @@ const version = "1.0.0";
 // How long an app has to answer that it is there, and a connection nobody
 // uses stays open.
 const openMs = 60_000;
-const idleMs = 5 * 60_000;
+const sharedMs = 5 * 60_000;
 
 // How one is reached, as it is the moment it is opened.
 export type Way =
@@ -40,21 +42,6 @@ export class SignInNeeded extends Error {
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-
-// Where keys may go: over HTTPS, or to what is on the user's own computers
-// and network, which Tailscale's is.
-const own =
-  /^(localhost|.*\.localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[::1\]$|\[f[cd]|[^.]+$|.*\.(local|internal|ts\.net)$)/;
-export const addressOf = (url: string) => {
-  const parsed = URL.parse(url);
-  if (parsed?.protocol === "https:") return parsed;
-  if (parsed?.protocol === "http:" && own.test(parsed.hostname)) return parsed;
-  throw new Error(
-    parsed?.protocol === "http:"
-      ? "Use an address that starts with https://: over http:// anyone on the way reads what is sent."
-      : `${url} isn't the address of a server.`,
-  );
-};
 
 // Whether only this computer reaches an address.
 export const onlyHere = (url: string) =>
@@ -160,6 +147,9 @@ const open = async (name: string, way: Way): Promise<Client> => {
 
 // An app that answered, with what it can do.
 export class Connection {
+  // The calls it has yet to answer.
+  calls = 0;
+
   private constructor(
     private readonly client: Client,
     readonly tools: Tool[],
@@ -182,16 +172,21 @@ export class Connection {
     }
   }
 
-  call(
+  async call(
     tool: string,
     input: Record<string, unknown>,
     ms: number,
     signal?: AbortSignal,
   ): Promise<CallToolResult> {
-    return this.client.callTool(
-      { arguments: input, name: tool },
-      { maxTotalTimeout: ms, signal, timeout: ms },
-    );
+    this.calls += 1;
+    try {
+      return await this.client.callTool(
+        { arguments: input, name: tool },
+        { maxTotalTimeout: ms, signal, timeout: ms },
+      );
+    } finally {
+      this.calls -= 1;
+    }
   }
 
   onClose(closed: () => void) {
@@ -206,6 +201,9 @@ export class Connection {
 type Opened = {
   at: number;
   connection: Promise<Connection>;
+  made?: Connection;
+  // How long nobody may use it before it closes.
+  idleMs: number;
   idle?: NodeJS.Timeout;
 };
 
@@ -215,7 +213,12 @@ export class Connections {
   private readonly open = new Map<string, Opened>();
 
   // The one open under a key since a connector last changed, or a new one.
-  async get(key: string, at: number, connect: () => Promise<Connection>) {
+  async get(
+    key: string,
+    at: number,
+    connect: () => Promise<Connection>,
+    idleMs = sharedMs,
+  ) {
     const has = this.open.get(key);
     if (has && has.at === at) {
       this.rest(key, has);
@@ -223,13 +226,14 @@ export class Connections {
     }
     this.close(key);
     const connection = connect();
-    const opened: Opened = { at, connection };
+    const opened: Opened = { at, connection, idleMs };
     this.open.set(key, opened);
     const gone = () => {
       if (this.open.get(key) === opened) this.close(key);
     };
     try {
-      (await connection).onClose(gone);
+      opened.made = await connection;
+      opened.made.onClose(gone);
     } catch (error) {
       gone();
       throw error;
@@ -241,13 +245,17 @@ export class Connections {
   // Closes once nobody used it for a while.
   private rest(key: string, opened: Opened) {
     clearTimeout(opened.idle);
-    opened.idle = setTimeout(() => this.close(key), idleMs);
+    opened.idle = setTimeout(
+      () => (opened.made?.calls ? this.rest(key, opened) : this.close(key)),
+      opened.idleMs,
+    );
     opened.idle.unref?.();
   }
 
-  close(key: string) {
+  // Closes the one under a key, or only that very one when it is given.
+  close(key: string, only?: Connection) {
     const has = this.open.get(key);
-    if (!has) return;
+    if (!has || (only && has.made !== only)) return;
     this.open.delete(key);
     clearTimeout(has.idle);
     void has.connection.then(

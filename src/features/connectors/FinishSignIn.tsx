@@ -24,10 +24,12 @@ export const FinishSignIn = ({ connector }: { connector: Connector }) => {
     if (busy || !address.trim()) return;
     setBusy(true);
     try {
-      await connectors.call("finish", {
-        address: address.trim(),
-        id: connector.id,
-      });
+      await connectors.call(
+        "finish",
+        { address: address.trim(), id: connector.id },
+        undefined,
+        server,
+      );
     } catch (error) {
       toastError(messageOf(error));
     }
@@ -46,9 +48,16 @@ export const FinishSignIn = ({ connector }: { connector: Connector }) => {
           value={address}
         />
       </Hint>
-      <Button disabled={busy || !address.trim()} size="sm" type="submit">
-        Finish
-      </Button>
+      <Hint label={address.trim() ? null : "Paste the address first"}>
+        <Button
+          disabled={busy || !address.trim()}
+          focusableWhenDisabled
+          size="sm"
+          type="submit"
+        >
+          Finish
+        </Button>
+      </Hint>
     </form>
   );
 };

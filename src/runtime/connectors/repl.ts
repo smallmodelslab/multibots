@@ -14,7 +14,6 @@ import type { ReplPart, ReplResult } from "../computer";
 // its own, so the code reaches the apps and nothing else: not this computer,
 // its files or the network.
 
-const memoryLimit = 256 * 1024 * 1024;
 const stackLimit = 256 * 1024;
 // Code runs on the runtime's own thread, so a stretch of it that waits for
 // nothing is stopped before anyone notices.
@@ -114,8 +113,9 @@ export const scriptOf = (code: string, apps: string[]) => {
         return statement === last
           ? `return (${text(statement.expression)});`
           : `${text(statement)};`;
+      // Ended as JavaScript would have where the code left that out.
       default:
-        return text(statement);
+        return `${text(statement)};`;
     }
   });
   return `${names.size ? `var ${[...names].join(", ")};` : ""}__cell(async () => {${hoisted.join("\n")}
@@ -202,10 +202,10 @@ const bootstrap = (ids: Apps["ids"]) => `(() => {
 })();`;
 
 const load = async () => {
-  const [{ newQuickJSWASMModuleFromVariant }, { default: variant }] =
+  const [{ newQuickJSWASMModuleFromVariant }, { default: variant, limits }] =
     await Promise.all([import("quickjs-emscripten-core"), import("#quickjs")]);
   // Each has a module of its own, which is let go of with all it holds.
-  return newQuickJSWASMModuleFromVariant(variant);
+  return { limits, module: await newQuickJSWASMModuleFromVariant(variant) };
 };
 
 // What an app answered, as its value in the code: what it says as data, else
@@ -256,9 +256,15 @@ export class Repl {
   private vm: { context: QuickJSContext; runtime: QuickJSRuntime } | null =
     null;
   private closed = false;
+  // When the code must have waited for something, and how often it was asked
+  // since it last did.
   private until = 0;
+  private asked = 0;
   private cell: Cell | null = null;
   private cells = 0;
+  // Why the cell was stopped, its time being up: what is left of it then
+  // reaches nothing more.
+  private stopped: string | null = null;
   private before: Promise<unknown> = Promise.resolve();
   // What the code waits for now.
   private readonly waits = new Set<AbortController>();
@@ -311,7 +317,8 @@ export class Repl {
           said(
             ok,
             !ok && text === "InternalError: interrupted"
-              ? `The code ran for ${burstMs / 1000} seconds without waiting for anything, so it was stopped. Do less at once.`
+              ? (this.stopped ??
+                  `The code ran for ${burstMs / 1000} seconds without waiting for anything, so it was stopped. Do less at once.`)
               : text,
           ),
         );
@@ -319,6 +326,7 @@ export class Repl {
       const at: Cell = Object.assign(cell, { done: end });
       this.cell = at;
       this.cells += 1;
+      this.stopped = null;
       const stop = () => {
         this.cell = null;
         for (const wait of this.waits) wait.abort(new Error("Stopped."));
@@ -330,6 +338,7 @@ export class Repl {
       // it is over either way, what it left so far kept.
       let late = setTimeout(() => {
         const why = `The code didn't finish in ${ms / 1000} seconds. What it did before that stands, and its variables are kept.`;
+        this.stopped = why;
         for (const wait of this.waits) wait.abort(new Error(why));
         late = setTimeout(() => end(false, why), 500);
       }, ms);
@@ -347,6 +356,7 @@ export class Repl {
     const { context, runtime } = this.vm;
     const guarded = (run: () => void) => {
       this.until = Date.now() + burstMs;
+      this.asked = 0;
       try {
         run();
       } catch (thrown) {
@@ -371,11 +381,13 @@ export class Repl {
   }
 
   private async begin() {
-    const module = await load();
+    const { limits, module } = await load();
     const runtime = module.newRuntime();
-    runtime.setMemoryLimit(memoryLimit);
+    runtime.setMemoryLimit(limits.memory);
     runtime.setMaxStackSize(stackLimit);
-    runtime.setInterruptHandler(() => Date.now() > this.until);
+    runtime.setInterruptHandler(
+      () => Date.now() > this.until || (this.asked += 1) > limits.asked,
+    );
     const context = runtime.newContext();
     const { apps } = this;
     const give = (
@@ -389,6 +401,10 @@ export class Repl {
     // takes back.
     const promise = (work: (signal: AbortSignal) => Promise<string>) => {
       const deferred: QuickJSDeferredPromise = context.newPromise();
+      if (this.stopped !== null) {
+        context.newError(this.stopped).consume((why) => deferred.reject(why));
+        return deferred.handle;
+      }
       const abort = new AbortController();
       this.waits.add(abort);
       const settle = (as: "reject" | "resolve", text: string) => {
@@ -456,6 +472,7 @@ export class Repl {
       this.cell?.done(context.dump(ok!) as boolean, context.getString(text!));
     });
     this.until = Date.now() + 10_000;
+    this.asked = 0;
     context.unwrapResult(context.evalCode(bootstrap(apps.ids))).dispose();
     return { context, runtime };
   }

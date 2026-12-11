@@ -8,7 +8,7 @@ import type {
 import type { ReplResult } from "../computer";
 import { askedFile, Connectors, type Asked } from "../connectors/connectors";
 import { Repl } from "../connectors/repl";
-import { mergeEntries, type Entries } from "../connectors/saved";
+import { mergeSaved } from "../connectors/saved";
 import { defineCard, defineFeature, type FeatureHost } from "../features";
 import { logError } from "../log";
 
@@ -127,10 +127,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     },
     turn: ({ id }, { host }) => Connectors.of(host).turn(id),
   },
-  merge: (file, older, newer) =>
-    file === "connectors.json"
-      ? mergeEntries(older as Entries, newer as Entries)
-      : undefined,
+  merge: mergeSaved,
   name: "connectors",
   prompt: async ({ host }) => {
     const all = await Connectors.of(host).list();
@@ -236,7 +233,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     return {
       ...tools,
       run_code: tool({
-        description: `Runs JavaScript that uses the apps the user connected. Each is an object, such as \`const pages = await notion.search("launch plan")\`: a method takes an object of its fields, or its main one alone, and answers data. \`await help(notion)\` lists an app's methods and \`await help(notion.search)\` says what one takes: ask before you use one for the first time. Top-level await; variables last until your run ends, so keep what is long in one and print the part you need. The last value is printed, and console.log adds to it. wait(ms) waits; run things at once with Promise.all. There is no fetch, no files and no import here.${programs.length ? " `in` names a program to run the code in instead, with the objects it has instead of these." : ""}`,
+        description: `Runs JavaScript that uses the apps the user connected. Each is an object, such as \`const pages = await notion.search("launch plan")\`: a method takes an object of its fields, or its main one alone, and answers data. \`await help(notion)\` lists an app's methods and \`await help(notion.search)\` says what one takes: ask before you use one for the first time. Top-level await; variables last until your run ends, so keep what is long in one and print the part you need. The last value is printed, and console.log adds to it. wait(ms) waits; run things at once with Promise.all. There is no fetch, no files and no import here.${programs.length ? " `in` names a program to run the code in instead, with the objects it has instead of these; most stop a cell after two minutes." : ""}`,
         execute: async (input, { abortSignal }) => {
           const { code, timeoutSeconds } = input;
           const place = (input as { in?: string }).in;

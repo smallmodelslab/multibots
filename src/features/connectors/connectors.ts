@@ -91,7 +91,12 @@ export const cancel = (id: string) =>
   ahead(
     id,
     (each) => [{ ...each, status: "notConnected" }],
-    connectors.call("cancel", { id }),
+    connectors.call(
+      "cancel",
+      { id },
+      undefined,
+      attempts[id]?.server ?? undefined,
+    ),
   );
 
 export const disconnect = (id: string) =>

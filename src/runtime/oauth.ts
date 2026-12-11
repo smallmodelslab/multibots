@@ -4,7 +4,7 @@ import type {
 } from "@modelcontextprotocol/client";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { isIPv4, type AddressInfo } from "node:net";
 
 // Signing in to another app's MCP server: OAuth with PKCE, as the user
 // allows it in their browser, which comes back to this computer. Multiwork
@@ -13,6 +13,28 @@ import type { AddressInfo } from "node:net";
 // How long the user has to allow it.
 const allowMs = 15 * 60_000;
 const answerMs = 30_000;
+
+// Where keys may go: over HTTPS, or to what is on the user's own computers
+// and network, which Tailscale's is.
+const ownIp =
+  /^(127|10|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./;
+const ownName =
+  /^(\[::1\]|\[f[cd][0-9a-f:]*\]|[^.[]+|.*\.(localhost|local|internal|ts\.net))$/;
+export const addressOf = (url: string) => {
+  const parsed = URL.parse(url);
+  if (parsed?.protocol === "https:") return parsed;
+  const { hostname } = parsed ?? { hostname: "" };
+  if (
+    parsed?.protocol === "http:" &&
+    (isIPv4(hostname) ? ownIp : ownName).test(hostname)
+  )
+    return parsed;
+  throw new Error(
+    parsed?.protocol === "http:"
+      ? `${parsed.origin} isn't secure: over http:// anyone on the way reads what is sent. It has to start with https://.`
+      : `${url} isn't the address of a server.`,
+  );
+};
 
 // What renewing and revoking a sign-in take.
 export type Grant = {
@@ -280,6 +302,13 @@ export const beginSignIn = async (asking: Asking): Promise<Begun> => {
     });
     const server = found.authorizationServerMetadata;
     if (!server) throw new Error(`${name} doesn't say how to sign in to it.`);
+    for (const to of [
+      server.authorization_endpoint,
+      server.token_endpoint,
+      server.registration_endpoint,
+      (server as { revocation_endpoint?: string }).revocation_endpoint,
+    ])
+      if (to) addressOf(to);
     const resource = found.resourceMetadata?.resource;
     // Tokens asked for another app's server would be handed to this one.
     if (

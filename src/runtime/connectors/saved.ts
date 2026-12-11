@@ -3,8 +3,8 @@ import type { Grant } from "../oauth";
 import { inCatalog, type CatalogEntry } from "./catalog";
 
 // What the connectors keep, in the folder the user's bots share
-// (../features.ts): which there are, in connectors.json, and what each signs
-// in with, in a sealed file of its own.
+// (../features.ts): which there are, in connectors.json, and how each is
+// reached and signed in to, in a sealed file of its own.
 
 // A connector, by its id. One signed out of or removed is marked gone, so a
 // server that was away takes it out too.
@@ -13,11 +13,6 @@ export type Entry = {
   at: number;
   gone?: true;
   name: string;
-  // Where one the user added is reached, or what runs it; the catalog says it
-  // of its own.
-  url?: string;
-  command?: string;
-  args?: string[];
   // The only computer that reaches it.
   on?: { id: string; name: string };
   status: "connected" | "notConnected" | "needsReconnecting";
@@ -28,7 +23,15 @@ export type Entry = {
 };
 export type Entries = { [id: string]: Entry };
 
+// Where one the user added is reached, or what runs it, which may have a key
+// in it; the catalog says it of its own.
+export type Address = { url: string } | { command: string; args: string[] };
+
 export type Secret = {
+  // When the user added it, signed in to it or out of it last: what came of
+  // anything before that is over.
+  at: number;
+  address?: Address;
   headers?: [name: string, value: string][];
   // The client the user registered with the app.
   registered?: { id: string; secret?: string };
@@ -81,15 +84,30 @@ export const changeEntry = async (
 };
 
 export const readSecret = (host: FeatureHost, id: string) =>
-  host.shared.read<Secret | null>(sealed(id), null);
+  host.shared.read<Secret>(sealed(id), { at: 0 });
 export const changeSecret = (
   host: FeatureHost,
   id: string,
-  change: (secret: Secret | null) => Secret | null,
-) => host.shared.update<Secret | null>(sealed(id), null, change);
+  change: (secret: Secret) => Secret,
+) => host.shared.update<Secret>(sealed(id), { at: 0 }, change);
+
+// What two servers' versions of a file make together.
+export const mergeSaved = (name: string, older: unknown, newer: unknown) =>
+  name === file
+    ? mergeEntries(older as Entries, newer as Entries)
+    : mergeSecrets(older as Secret, newer as Secret);
+
+// Of two servers' secrets, the one the user changed last, and of one
+// sign-in, the one renewed more often: a server that was away may have
+// written its old keys later than another renewed them.
+const mergeSecrets = (older: Secret, newer: Secret) =>
+  (older.at - newer.at ||
+    (older.signIn?.turn ?? 0) - (newer.signIn?.turn ?? 0)) > 0
+    ? older
+    : newer;
 
 // Of two servers' lists, each connector as it changed last.
-export const mergeEntries = (older: Entries, newer: Entries): Entries => {
+const mergeEntries = (older: Entries, newer: Entries): Entries => {
   const made = { ...newer };
   for (const [id, entry] of Object.entries(older))
     if (!Object.hasOwn(newer, id) || newer[id]!.at < entry.at) made[id] = entry;

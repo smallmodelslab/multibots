@@ -6,15 +6,29 @@ import { changeEntry, changeSecret, readSecret, type Secret } from "./saved";
 // Notion and Linear give a new refresh token with every key and take the
 // last one no more; Notion ends the whole sign-in when an old one comes
 // again. So the server that signed in, or last renewed it, keeps doing so
-// (`keeper`), the others asking it; another takes over only while it is
-// offline, and only when it left nothing undecided; and whoever renews first
-// asks the others whether they have a newer one.
+// (`keeper`), the others asking it. One that isn't in sight may only not be
+// found yet, as when this computer just woke, so another takes over only
+// once it stayed out of sight (`outOfSightMs`), and when it left nothing
+// undecided; a keeper that just woke waits as long, as another may have taken
+// over while it slept; and whoever renews first asks the others whether they
+// have a newer one.
 
 // A key is renewed this long before the app stops taking it.
 const early = 60_000;
 // How long the others have to say how often they saw it renewed, and what
 // another server renewed to arrive here.
 const answerMs = 10_000;
+// Servers look for each other every half a minute (../peers.ts).
+export const patience = { outOfSightMs: 45_000 };
+// A computer that didn't get to count for this long slept.
+const countMs = 5000;
+
+// What an app says when it takes a sign-in no more.
+const over = new Set([
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+]);
 
 type SignIn = NonNullable<Secret["signIn"]>;
 
@@ -31,6 +45,12 @@ const atMost = <T>(work: Promise<T>, ms: number, why: string) => {
 export class Renewing {
   // Those under way here, by their connector.
   private readonly going = new Map<string, Promise<void>>();
+  // When this computer last woke, or began to count, after which another
+  // server it met before may not be found yet.
+  private woke = 0;
+  private met = false;
+  private counted = 0;
+  private counting: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly host: FeatureHost,
@@ -38,7 +58,7 @@ export class Renewing {
   ) {}
 
   private async signIn(id: string) {
-    return (await readSecret(this.host, id))?.signIn;
+    return (await readSecret(this.host, id)).signIn;
   }
 
   // The key to send now, or none when it signs in without one; renewed first
@@ -46,6 +66,7 @@ export class Renewing {
   async key(id: string, refused?: string): Promise<string | undefined> {
     const has = await this.signIn(id);
     if (!has) return undefined;
+    if (has.refresh) this.count();
     const due = has.until !== undefined && has.until - Date.now() < early;
     if (has.access !== refused && !due) return has.access;
     await this.renew(id, has);
@@ -66,18 +87,44 @@ export class Renewing {
     }
   }
 
+  private count() {
+    const { host } = this;
+    const now = Date.now();
+    const servers = host.servers();
+    // Multibots Cloud doesn't sleep.
+    if (servers.some(({ cloud, id }) => cloud && id === host.id)) return;
+    this.met ||= servers.some(({ id }) => id !== host.id);
+    if (!this.counting || (this.met && now - this.counted > countMs * 3))
+      this.woke = now;
+    this.counted = now;
+    this.counting ??= setInterval(() => this.count(), countMs).unref();
+  }
+
+  // Has it renewed: by its keeper, or while that isn't in sight, by the same
+  // one whoever asks.
   private async renew(id: string, has: SignIn) {
     const { host } = this;
     const online = host.servers();
     const [first] = online.toSorted(
       (a, b) => Number(a.cloud) - Number(b.cloud) || a.id.localeCompare(b.id),
     );
-    const by = online.find((server) => server.id === has.keeper.id) ?? first;
-    if (!by || by.id === host.id) return this.here(id, has.turn);
+    await this.by(
+      id,
+      has.turn,
+      online.find((server) => server.id === has.keeper.id) ?? first,
+    );
+  }
+
+  private async by(
+    id: string,
+    turn: number,
+    server: { id: string; name: string } | undefined,
+  ): Promise<void> {
+    if (!server || server.id === this.host.id) return this.here(id, turn);
     await atMost(
-      host.ask("renew", { id, turn: has.turn }, { hostId: by.id }),
-      60_000,
-      `${by.name} didn't renew ${this.nameOf(id)}'s sign-in. Try again.`,
+      this.host.ask("renew", { id, turn }, { hostId: server.id }),
+      patience.outOfSightMs + 60_000,
+      `${server.name} didn't renew ${this.nameOf(id)}'s sign-in. Try again.`,
     );
   }
 
@@ -87,7 +134,7 @@ export class Renewing {
   }
 
   // Renews one on this server, once for all who ask meanwhile.
-  here(id: string, turn: number) {
+  here(id: string, turn: number): Promise<void> {
     const going = this.going.get(id);
     if (going) return going;
     const work = this.work(id, turn).finally(() => this.going.delete(id));
@@ -95,24 +142,35 @@ export class Renewing {
     return work;
   }
 
-  private async work(id: string, turn: number) {
+  private async work(id: string, turn: number): Promise<void> {
     const { host } = this;
     const name = this.nameOf(id);
-    const has = await this.signIn(id);
-    if (!has) throw new Error(`${name} was disconnected.`);
-    if (has.turn > turn) return;
-    if (!has.refresh) return this.lost(id, has);
-    const others = host.servers().filter((server) => server.id !== host.id);
-    if (has.keeper.id !== host.id) {
-      if (others.some((server) => server.id === has.keeper.id))
-        throw new Error(
-          `${has.keeper.name} renews ${name}'s sign-in. Try again.`,
-        );
-      if (has.renewing && has.renewing.id !== host.id)
-        throw new Error(
-          `${has.renewing.name} was renewing ${name}'s sign-in when it went offline. Turn it on again, or sign in to ${name} again on the Plugins page.`,
-        );
+    const began = Date.now();
+    const signIn = async () => {
+      const has = await this.signIn(id);
+      if (!has) throw new Error(`${name} was disconnected.`);
+      return has;
+    };
+    let has = await signIn();
+    const of = has.id;
+    const mine = has.keeper.id === host.id;
+    for (;;) {
+      if (has.id !== of || has.turn > turn) return;
+      if (!has.refresh) return this.lost(id, has);
+      const { keeper } = has;
+      const there = host.servers().find((server) => server.id === keeper.id);
+      if (there && !mine) return this.by(id, turn, there);
+      this.count();
+      const since = mine ? this.woke : Math.max(began, this.woke);
+      if (Date.now() - since >= patience.outOfSightMs) break;
+      await new Promise((wait) => setTimeout(wait, 250));
+      has = await signIn();
     }
+    if (!mine && has.renewing && has.renewing.id !== host.id)
+      throw new Error(
+        `${has.renewing.name} was renewing ${name}'s sign-in when it went offline. Turn it on again, or sign in to ${name} again on the Plugins page.`,
+      );
+    const others = host.servers().filter((server) => server.id !== host.id);
     const turns = await Promise.all(
       others.map((server) =>
         atMost(
@@ -131,14 +189,14 @@ export class Renewing {
     try {
       answer = await askTokens(name, has.grant, {
         grant_type: "refresh_token",
-        refresh_token: has.refresh,
+        refresh_token: has.refresh!,
       });
     } catch (error) {
       // Nothing is known of one that got no answer: only this server may try
       // it again.
       if (!(error instanceof Refused)) throw error;
       await this.change(id, has, (now) => ({ ...now, renewing: undefined }));
-      if (error.code === "invalid_grant") return this.lost(id, has);
+      if (over.has(error.code)) return this.lost(id, has);
       throw error;
     }
     await this.change(id, has, (now) => ({
@@ -157,7 +215,7 @@ export class Renewing {
     change: (signIn: SignIn) => SignIn,
   ) {
     await changeSecret(this.host, id, (secret) =>
-      secret?.signIn?.id === of.id
+      secret.signIn?.id === of.id
         ? { ...secret, signIn: change(secret.signIn) }
         : secret,
     );
