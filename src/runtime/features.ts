@@ -3,13 +3,16 @@ import { join } from "node:path";
 
 import {
   sharedId,
+  type Attachment,
   type Bot,
   type Card,
   type Commands,
   type FeatureCommands,
   type GrokRecipe,
   type Routine,
+  type Upload,
 } from "@wrkrsh/multibots-runtime";
+import type { Written } from "../shared/features/drafts";
 import type { Disk } from "./disk";
 import type { Plugins } from "./plugins";
 import type { Replica } from "./replica";
@@ -58,26 +61,13 @@ export type NewBot = Commands["bot.create"]["args"] &
   };
 // A message a bot writes to someone for the user, to go out through one of
 // their apps, such as an email or a chat message.
-export type Outgoing = {
+export type Outgoing = Written & {
   // What sends it, by its name in a feature's `sends`, and what that needs
   // beside what is here, as JSON, such as the thread it answers.
   by: string;
   with?: unknown;
-  // Where it goes out, as the user knows it, such as "Gmail".
-  app: string;
-  kind: "chat" | "email";
-  to: string[];
-  cc?: string[];
-  bcc?: string[];
-  subject?: string;
-  body: string;
   // The files that go with it, by their paths in the bot's folder.
   files?: string[];
-  // What else there is to know of it before it is sent, by its name, such as
-  // when it goes out.
-  more?: [name: string, value: string][];
-  // What of it can't be changed, as whom a reply goes to.
-  fixed?: ("bcc" | "body" | "cc" | "files" | "subject" | "to")[];
   // The draft it is written in place of, by its id, dropped if it still waits.
   replaces?: string;
 };
@@ -107,9 +97,13 @@ export type FeatureHost = {
   timeZone: () => string;
   // Where this server keeps files (./disk.ts), for what is no JSON.
   disk: Disk;
-  // The feature's files in a bot's folder, and the folder its shell starts
-  // in.
-  bot: (botId: string) => Kept & { folder: string };
+  // The feature's files in a bot's folder; the folder its shell starts in;
+  // and `keep`, for files the user gives it, kept there as those that come
+  // with a message are.
+  bot: (botId: string) => Kept & {
+    folder: string;
+    keep: (uploads: Upload[]) => Promise<Attachment[]>;
+  };
   // The feature's files in the folder all the bots share, and its folder of
   // any files there, such as a skill's, sent on to the other servers by
   // `scan` and once a minute.
@@ -295,6 +289,8 @@ type Base = Omit<
     command: string,
     input: unknown,
   ) => Promise<unknown>;
+  // Files the user gives a bot, kept in its folder.
+  keep: (botId: string, uploads: Upload[]) => Promise<Attachment[]>;
   // What failed in the background for a bot.
   failed: (botId: string, error: unknown) => void;
   dir: string;
@@ -410,6 +406,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         bot: (botId) => ({
           ...kept(base, botId, feature, turns),
           folder: join(base.dir, botId, "files"),
+          keep: (uploads) => base.keep(botId, uploads),
         }),
         bots: base.bots,
         cards: base.cards(feature),

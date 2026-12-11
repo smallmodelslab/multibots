@@ -614,6 +614,7 @@ export class Bots {
       dir: options.dir,
       disk: options.disk,
       id: options.hostId,
+      keep: (botId, uploads) => this.keep(botId, uploads),
       name: options.hostName,
       plugins: options.plugins,
       replica: options.replica,
