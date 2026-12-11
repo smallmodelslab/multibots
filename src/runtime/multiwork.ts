@@ -203,14 +203,14 @@ export const wakeText = (wake: Envelope) => {
         return [`The user marked done the task you gave: ${wake.task.title}`];
       case "agents":
         return [
-          "The coding agents you started in Multifactory have stopped. Each one's state says how: idle once it stopped working, failed when it never started (its error says why), removed when Multifactory lists it no longer, and anything else when it was still going a day after it started. Before you tell the user, read what each did in its T3 thread, whose id is the last part of its session (multiwork_multifactory_call with t3_thread_read), and name each thread by its title in what you write.",
+          "The coding agents you started in Multifactory have stopped. Each one's state says how: idle once it stopped working, failed when it never started (its error says why), removed when Multifactory lists it no longer, and anything else when it was still going a day after it started. Before you tell the user, read what each one that has a session did in its T3 thread (multiwork_multifactory_call with t3_thread_read: the session's last part is the threadId, its first part the computer), and name each thread by its title in what you write.",
           `The agents ${data(wake.agents)}`,
         ];
     }
   })();
   return [
     ...what,
-    `Your reply is the email Multiwork shows the user${wake.kind === "ask" || wake.kind === "mail_watch" ? ", in that email's conversation" : wake.kind === "agents" ? ", in the conversation you started them from" : ""}: write its body in Markdown. If nothing is worth telling the user, reply with nothing.`,
+    `Your reply is the email Multiwork shows the user${wake.kind === "ask" || wake.kind === "mail_watch" ? ", in that email's conversation" : wake.kind === "agents" ? ", in the conversation you started them from when that was an email's, else in one of its own, so say what the agents were for" : ""}: write its body in Markdown. If nothing is worth telling the user, reply with nothing.`,
   ]
     .filter(Boolean)
     .join("\n\n");
