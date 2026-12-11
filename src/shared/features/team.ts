@@ -17,8 +17,21 @@ export type TeamBot = {
 // invitation's while they have yet to join.
 export type TeamMember = { id: string; name: string; link: string | null };
 
-// A team bot as someone in it sees it. Its instructions and who it is shared
-// with are for its owner alone.
+// Something a team bot was taught for everyone in it, who taught it, by their
+// id and name, and when. One its owner didn't is `waiting` until they approve
+// it, and the bot knows it from then on, in place of the one it `replaces`.
+export type TeamLesson = {
+  id: string;
+  text: string;
+  person: string;
+  by: string;
+  at: number;
+  waiting: boolean;
+  replaces?: string;
+};
+
+// A team bot as someone in it sees it. Its instructions, who it is shared
+// with and what it learned are for its owner alone.
 export type TeamView = Omit<TeamBot, "instructions"> & {
   id: string;
   role: "owner" | "member";
@@ -27,6 +40,7 @@ export type TeamView = Omit<TeamBot, "instructions"> & {
   owner: string;
   instructions: string | null;
   members: TeamMember[] | null;
+  lessons: TeamLesson[] | null;
   // Their own chat with it, which nobody else in it sees, as a window lists a
   // bot: its id is `teamBotId`, and so is its server's.
   chat: Bot;
@@ -77,6 +91,9 @@ export type TeamAsks = {
   "/owner/invite": { input: { name: string }; result: TeamMember };
   // A member, or an invitation nobody joined with yet.
   "/owner/remove": { input: { id: string }; result: null };
+  // Approves what a member taught it, or lets go of it or of something it
+  // knows.
+  "/owner/review": { input: { id: string; keep: boolean }; result: null };
   // Another Anthropic API key for everyone's chats to run on.
   "/owner/key": { input: { key: string }; result: null };
   // The bot, and everyone's chats with it.

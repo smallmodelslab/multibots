@@ -171,9 +171,12 @@ detail:
   from the asker's. A chat's shell is a sandbox of that chat's alone, with its
   folder and never a conversation; leaving or being removed deletes the chat
   and its sandbox. It has Multibots Cloud's limits (`relay/src/hosted.ts`), and
-  only the features it names, so none shows a chat the others. The user's
-  servers keep which team bots they are in and the codes, sealed, pass on what
-  a window asks of one, as of any bot, and hear of its changes over a
+  only the features it names, so none shows a chat the others. It learns for
+  everyone with `teach_team` (`relay/src/lessons.ts`): what its owner tells it
+  every chat's instructions have at once, and what comes from a member, or
+  from a routine, waits, seen by the owner alone, until they approve it. The
+  user's servers keep which team bots they are in and the codes, sealed, pass
+  on what a window asks of one, as of any bot, and hear of its changes over a
   WebSocket while a window shows them (`src/runtime/features/team.ts`).
 - **The agent** (`src/runtime/bots.ts`) runs in a server's runtime with the AI SDK
   on Codex's Responses endpoint (`src/runtime/codex.ts`), on GPT-6.1 Terra where

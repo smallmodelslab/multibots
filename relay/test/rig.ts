@@ -32,7 +32,7 @@ type Request = { messages: { content: string | Block[] }[]; system: unknown };
 // What it was asked, whole.
 export const asked: string[] = [];
 
-// Told `call <tool> <input>` it calls that tool, and then says what that gave;
+// Told `call <tool> <input>`, on a line of its own, it calls that tool, and then says what that gave;
 // told anything else it says so.
 const answerTo = ({ messages }: Request) => {
   const content = messages.at(-1)!.content;
@@ -41,7 +41,7 @@ const answerTo = ({ messages }: Request) => {
   const result = blocks.find(({ type }) => type === "tool_result");
   if (result) return { text: `It gave: ${JSON.stringify(result.content)}` };
   const text = blocks.map((block) => block.text ?? "").join("");
-  const [, tool, input] = /^call (\w+) (.*)$/.exec(text) ?? [];
+  const [, tool, input] = /^call (\w+) (.*)$/m.exec(text) ?? [];
   return tool ? { input: input!, tool } : { text: `You said: ${text}` };
 };
 

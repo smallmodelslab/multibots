@@ -27,6 +27,7 @@ import {
   type TeamAsks,
   type TeamBot,
   type TeamEvent,
+  type TeamLesson,
   type TeamMember,
   type TeamView,
 } from "../../src/shared/features/team";
@@ -35,6 +36,7 @@ import { storedDisk } from "./disk";
 import type { Env } from "./env";
 import { home, hookListener, hosted, largest, requestLimit } from "./hosted";
 import { json, messageOf, readBody, signed } from "./http";
+import { approve, lessons } from "./lessons";
 import { endSandbox, ownSandboxes, sandboxShell } from "./shell";
 
 // A team bot: one bot its owner shares with other people, a Durable Object
@@ -76,6 +78,7 @@ type Kept = {
   timeZone: string;
   bot: TeamBot;
   people: Person[];
+  lessons: TeamLesson[];
 };
 
 const largestTeam = 50;
@@ -227,25 +230,22 @@ const chatCommand = z.discriminatedUnion("type", [
   }),
 ]) satisfies z.ZodType<ChatCommand>;
 
-// Only what is named here: a feature that shows a bot the user's others would
-// show one person's chat to another.
-const features: Feature[] = [
-  {
-    ...triggers,
-    // A chat's routines count and are limited by themselves.
-    tools: (run) =>
-      triggers.tools!({
-        ...run,
-        host: {
-          ...run.host,
-          routines: {
-            ...run.host.routines,
-            all: () => [[run.botId, run.host.routines.of(run.botId)]],
-          },
+// Routines as every bot has them, but that a chat's count and are limited by
+// themselves.
+const routines: Feature = {
+  ...triggers,
+  tools: (run) =>
+    triggers.tools!({
+      ...run,
+      host: {
+        ...run.host,
+        routines: {
+          ...run.host.routines,
+          all: () => [[run.botId, run.host.routines.of(run.botId)]],
         },
-      }),
-  },
-];
+      },
+    }),
+};
 
 const folderOf = (chat: string) => `${home}/${chat}/files`;
 
@@ -323,6 +323,17 @@ export class Team extends DurableObject<Env> {
     const failed = (what: string, error: unknown) =>
       console.error(what, messageOf(error));
     const none = () => Promise.reject(new Error("There is no other server."));
+    // Only what is named here: a feature that shows a bot the user's others
+    // would show one person's chat to another.
+    const features = [
+      lessons({
+        keep: (lessons) => this.learn(lessons),
+        known: () => this.kept!.lessons,
+        owner: () => this.kept!.people[0]!,
+        personOf: (chat) => this.personOf(chat),
+      }),
+      routines,
+    ];
     const replica: Replica = new Replica({
       dir: home,
       disk,
@@ -405,6 +416,15 @@ export class Team extends DurableObject<Env> {
       replica,
       route: (command: Command) => route(command),
     };
+  }
+
+  // Keeps what the bot was taught, and shows its owner.
+  private async learn(lessons: TeamLesson[]) {
+    const { kept } = this;
+    if (!kept) throw new Error(gone);
+    kept.lessons = lessons;
+    await this.save();
+    this.tellView(kept.people[0]!);
   }
 
   // Who the bot is told it is in a chat, and whose instructions it has.
@@ -526,20 +546,38 @@ export class Team extends DurableObject<Env> {
       },
       takes: z.strictObject({ id: z.string() }),
     },
+    "/owner/review": {
+      answer: async ({ id, keep }, _, { lessons }) => {
+        const lesson = lessons.find((each) => each.id === id);
+        // Let go of meanwhile, as from another window.
+        if (!lesson && keep) throw new Error("That is gone.");
+        if (lesson && !(keep && !lesson.waiting))
+          await this.learn(
+            keep
+              ? approve(lessons, lesson)
+              : lessons.filter((each) => each !== lesson),
+          );
+        return null;
+      },
+      takes: z.strictObject({ id: z.string(), keep: z.boolean() }),
+    },
     "/view": {
       answer: (_, from) => this.asSeen(from),
       takes: nothing,
     },
   };
 
-  // Takes someone out, with their chat and its machine, so nothing of theirs
-  // is left.
+  // Takes someone out, with their chat, its machine and what they taught that
+  // its owner hasn't approved, so nothing of theirs is left.
   private async remove(id: string) {
     const { people } = this.kept!;
     const at = people.findIndex((person) => person.id === id);
     if (at < 0) return;
     if (at === 0) throw new Error("It's yours: delete it instead.");
     const [person] = people.splice(at, 1);
+    this.kept!.lessons = this.kept!.lessons.filter(
+      (lesson) => !lesson.waiting || lesson.person !== id,
+    );
     await this.save();
     this.hangUp(id);
     this.tellView(people[0]!);
@@ -598,7 +636,15 @@ export class Team extends DurableObject<Env> {
   ) {
     if (this.kept) throw new Error("There is a team bot there already.");
     const first = { code, id: person, name: owner };
-    this.kept = { bot, host, id: team, key, people: [first], timeZone };
+    this.kept = {
+      bot,
+      host,
+      id: team,
+      key,
+      lessons: [],
+      people: [first],
+      timeZone,
+    };
     await this.save();
     await this.open();
     await this.startChat(first);
@@ -726,6 +772,7 @@ export class Team extends DurableObject<Env> {
       ),
       id: kept.id,
       instructions: its ? instructions : null,
+      lessons: its ? kept.lessons : null,
       members: its ? members.map((each) => asMember(kept, each)) : null,
       owner: owner!.name,
       role: its ? "owner" : "member",

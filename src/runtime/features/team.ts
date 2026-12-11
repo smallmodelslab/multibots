@@ -155,6 +155,7 @@ const shown = (view: TeamView): TeamView => ({
     working: null,
   },
   instructions: null,
+  lessons: null,
   members: null,
 });
 

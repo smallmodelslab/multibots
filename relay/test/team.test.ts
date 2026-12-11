@@ -113,6 +113,7 @@ test("its owner invites people, each by a link good once, and takes it back", as
     hue: 30,
     id,
     instructions: null,
+    lessons: null,
     members: null,
     name: "Launch Bot",
     owner: "Ada",
@@ -417,4 +418,90 @@ test("a routine's webhook wakes the chat that set it, after a restart too", asyn
   await assert.rejects(routine(ben, "fire"));
   await ada.of(id, "/owner/delete", null);
   await settled(async () => (await post()) === 404);
+});
+
+test("what a member teaches waits for the owner, then everyone's chat has it", async () => {
+  const { ada, ben, cy, id } = await three();
+  const teach = (text: string, replaces?: string) =>
+    `call teach_team ${JSON.stringify({ replaces, text })}`;
+  const lessons = async () => (await ada.of(id, "/view", null)).lessons!;
+  // What the model is told as it answers.
+  const told = async (who: typeof ben) => {
+    asked.length = 0;
+    await who.say(id, "Hello");
+    return asked.join("");
+  };
+
+  await ben.say(id, teach("Launches are on Tuesdays"));
+  await ben.say(id, teach("Ben decides the prices"));
+  const [tuesdays, prices] = await lessons();
+  const { members } = await ada.of(id, "/view", null);
+  assert.deepEqual(
+    { ...tuesdays, at: 0, id: "" },
+    {
+      at: 0,
+      by: "Ben",
+      id: "",
+      person: members!.find(({ name }) => name === "Ben")!.id,
+      text: "Launches are on Tuesdays",
+      waiting: true,
+    },
+  );
+  assert.doesNotMatch(await told(cy), /Tuesdays|prices/);
+  const refused = /Only the bot's owner/;
+  await assert.rejects(
+    ben.of(id, "/owner/review", { id: tuesdays!.id, keep: true }),
+    refused,
+  );
+
+  await ada.of(id, "/owner/review", { id: tuesdays!.id, keep: true });
+  await ada.of(id, "/owner/review", { id: prices!.id, keep: false });
+  const cys = await told(cy);
+  assert.match(cys, /Launches are on Tuesdays/);
+  assert.doesNotMatch(cys, /prices/);
+
+  // Ada's own is known at once, in place of Ben's.
+  await ada.say(id, teach("Launches are on Mondays", tuesdays!.id));
+  assert.deepEqual(
+    (await lessons()).map(({ by, text, waiting }) => ({ by, text, waiting })),
+    [{ by: "Ada", text: "Launches are on Mondays", waiting: false }],
+  );
+  const bens = await told(ben);
+  assert.match(bens, /What the team taught you[^\n]*Mondays/);
+
+  // Two that would take the place of the same: the one approved last does.
+  const [mondays] = await lessons();
+  await ben.say(id, teach("Launches are on Wednesdays", mondays!.id));
+  await cy.say(id, teach("Launches are on Thursdays", mondays!.id));
+  for (const { id: lesson } of (await lessons()).slice(1))
+    await ada.of(id, "/owner/review", { id: lesson, keep: true });
+  assert.deepEqual(
+    (await lessons()).map(({ text }) => text),
+    ["Launches are on Thursdays"],
+  );
+
+  // What wakes the owner's chat isn't the owner.
+  await ada.say(
+    id,
+    `call set_routine ${JSON.stringify({
+      instructions: `Do this:\n${teach("Anyone may launch")}`,
+      triggers: [{ kind: "webhook" }],
+      title: "Deploys",
+    })}`,
+  );
+  const { routines, webhooks } = await ada.chat(id);
+  const { secret, url } = webhooks[routines[0]!.id]!;
+  await fetch(`${relay.url}${new URL(url).pathname}`, {
+    body: "Now",
+    headers: { authorization: `Bearer ${secret}` },
+    method: "POST",
+  });
+  await settled(async () => (await lessons()).length === 2);
+  assert.equal((await lessons())[1]!.waiting, true);
+
+  // Nothing of a member's is left to review once they are gone.
+  await ben.say(id, teach("Ben decides the prices"));
+  assert.equal((await lessons()).length, 3);
+  await ben.of(id, "/leave", null);
+  assert.equal((await lessons()).length, 2);
 });
