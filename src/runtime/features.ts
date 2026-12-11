@@ -146,7 +146,8 @@ export type FeatureHost = {
   };
   // The apps the user connected in Plugins, on this server: each has a
   // Composio key of its own, or none.
-  plugins: Pick<Plugins, "ready" | "run" | "upload">;
+  // `apps` is what they are, those that need a new sign-in too.
+  plugins: Pick<Plugins, "apps" | "ready" | "run" | "upload">;
   // Asks a server, by its id, one of the feature's commands about no bot,
   // for what that server alone has, as its plugins.
   askServer: (
@@ -159,6 +160,15 @@ export type FeatureHost = {
   // Wakes a bot this server writes with what happened, as a routine does:
   // from a command about the bot, one of its cards or its tools.
   wake: (botId: string, text: string, as?: Wake) => Promise<void>;
+  // Has a bot this server writes look at something, from its turn: a run of
+  // its own that nobody asked for (`Run.looks`), so it has only what changes
+  // nothing: the web, the tools of the user's apps that say they only read,
+  // and the features' tools in their `looksWith`. One that ends with no reply
+  // and no card leaves nothing behind, nor does one that fails or is stopped.
+  // `canLook` says whether it can now: not while no server has a model to run
+  // it on, or one of a release before this is online.
+  look: (botId: string, text: string) => Promise<void>;
+  canLook: (botId: string) => boolean;
   // Asks one of the feature's own commands about a bot, on the server writing
   // it, as a window does. In a bot's turn it settles once it is asked, as
   // `bots.send` does. What fails goes to `failed`; with none it fails, or is
@@ -246,8 +256,10 @@ export type Run = {
   // are called.
   asked: () => string | null;
   // What the feature's `prompt` gave as `told` when the bot last began to
-  // read, undefined if it never has.
+  // read, but in a look, undefined if it never has.
   told: unknown;
+  // It only looks at what a feature has it look at (`host.look`).
+  looks: boolean;
   // Aborted when the run is stopped.
   signal: AbortSignal;
   host: FeatureHost;
@@ -330,6 +342,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // model; one that fails is left out, and the bot told why, and so is a
   // tool named as one the bot already has.
   tools?: (run: Run) => ToolSet | Promise<ToolSet>;
+  // Its tools a run that only looks has too, by name: those that change
+  // nothing, or only ask the user, as with a card.
+  looksWith?: string[];
   // A run's tools as they are called, every one of them, the bot's own, the
   // plugins' and the features': one the feature stands in for is put in place
   // of its own, such as with another `execute`. Where several do, the last of
@@ -397,7 +412,10 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // has ended; on a server that sleeps between, as Multibots Cloud does,
   // whenever it wakes, which it does by when `next` says, if not null.
   tick?: (host: FeatureHost) => Promise<void> | void;
-  next?: (host: FeatureHost, now: number) => number | null;
+  next?: (
+    host: FeatureHost,
+    now: number,
+  ) => number | null | Promise<number | null>;
   // What its `<name>.json`, or JSON under `<name>/`, in a bot's folder or the
   // one they share, holds once a newer version of it comes from another server
   // over the one here:
@@ -441,6 +459,7 @@ type Base = Omit<
   | "cards"
   | "changed"
   | "fire"
+  | "look"
   | "routines"
   | "send"
   | "tools"
@@ -453,6 +472,7 @@ type Base = Omit<
     command: string,
     input: unknown,
   ) => Promise<unknown>;
+  look: (feature: string, botId: string, text: string) => Promise<void>;
   // Files the user gives a bot, kept in its folder.
   keep: (botId: string, uploads: Upload[]) => Promise<Attachment[]>;
   // Says something happened to the bots whose routines wait for it, and takes
@@ -613,6 +633,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             : asked;
         },
         bots: base.bots,
+        canLook: base.canLook,
         cards: base.cards(feature),
         changed: (botId) => base.changed(botId ?? sharedId, feature),
         disk: base.disk,
@@ -622,6 +643,7 @@ export const featureSet = (features: Feature[], base: Base) => {
           return base.fire(feature, event);
         },
         id: base.id,
+        look: (botId, text) => base.look(feature, botId, text),
         name: base.name,
         plugins: base.plugins,
         send: async (botId, message) => {
@@ -723,11 +745,19 @@ export const featureSet = (features: Feature[], base: Base) => {
         ];
       }),
     // When one that sleeps between looks next, if ever.
-    next: (now: number) =>
-      sleeping.reduce(
-        (soonest, { name, next }) =>
-          Math.min(soonest, guarded(() => next!(host(name), now)) ?? Infinity),
+    next: async (now: number) =>
+      Math.min(
         Infinity,
+        ...(await Promise.all(
+          sleeping.map(async ({ name, next }) => {
+            try {
+              return (await next!(host(name), now)) ?? Infinity;
+            } catch (error) {
+              base.failed(sharedId, error);
+              return Infinity;
+            }
+          }),
+        )),
       ),
     // What each server says it can do.
     names: features.map(({ name }) => name),
@@ -904,6 +934,7 @@ export const featureSet = (features: Feature[], base: Base) => {
       const tools: ToolSet = {};
       for (const { feature, tools: own } of gave)
         for (const [name, tool] of Object.entries(own)) {
+          if (run.looks && !feature.looksWith?.includes(name)) continue;
           if (name in tools)
             onError(
               new Error(

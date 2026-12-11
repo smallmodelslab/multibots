@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import {
   featuresName,
   knowsRunsOn,
+  looksName,
   protocol,
   sharedId,
   type Bot,
@@ -192,7 +193,7 @@ type Client = {
 };
 
 // What this runtime can do beyond its protocol, by name.
-const canDo = [featuresName, ...features.map(({ name }) => name)];
+const canDo = [featuresName, looksName, ...features.map(({ name }) => name)];
 
 // Listens at the socket; null when another holds it, as a runtime of the
 // data folder does on Windows, where the pipe is the lock.

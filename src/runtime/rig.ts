@@ -3,7 +3,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { BotDetail } from "@wrkrsh/multibots-runtime";
+import { looksName, type BotDetail } from "@wrkrsh/multibots-runtime";
 import { Bots } from "./bots";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
@@ -28,9 +28,11 @@ const usage = {
 };
 
 // What the model is asked, each time, and what it answers: the next of
-// `says`, a tool's call or words, then "Done."; or, for bots that run at
-// once, what `says` makes of what it is asked.
-export type Said = string | { tool: string; input: unknown };
+// `says`, a tool's call or words, at once or as a function has it, which
+// hears the run being stopped, then "Done."; or, for bots that run at once,
+// what `says` makes of what it is asked.
+type Answer = string | { tool: string; input: unknown };
+export type Said = Answer | ((signal: AbortSignal) => Promise<Answer>);
 export type Says = Said[] | ((asked: string) => Said | Promise<Said>);
 const stubModel = (says: Says, asked: string[]) => () => ({
   about: "a stub",
@@ -39,9 +41,11 @@ const stubModel = (says: Says, asked: string[]) => () => ({
     doGenerate: async (options) => {
       const ask = JSON.stringify([options.prompt, options.tools]);
       asked.push(ask);
-      const next = Array.isArray(says)
+      const said = Array.isArray(says)
         ? (says.shift() ?? "Done.")
         : await says(ask);
+      const next =
+        typeof said === "function" ? await said(options.abortSignal!) : said;
       return typeof next === "string"
         ? {
             content: [{ text: next, type: "text" as const }],
@@ -81,6 +85,7 @@ const no = (what: string) => () => Promise.reject(new Error(what));
 
 // No app connected, for a test to add to.
 export const noPlugins: ConstructorParameters<typeof Bots>[0]["plugins"] = {
+  apps: async () => null,
   forBots: async () => ({ about: "", tools: {} }),
   ready: () => false,
   run: no("no plugins"),
@@ -199,7 +204,7 @@ export const server = ({
     replica,
     servers: () =>
       [hostId, ...others().keys()].map((id) => ({
-        can: (features ?? everyFeature).map(({ name }) => name),
+        can: [looksName, ...(features ?? everyFeature).map(({ name }) => name)],
         cloud: false,
         id,
         pins: true,

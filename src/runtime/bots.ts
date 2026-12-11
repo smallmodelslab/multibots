@@ -40,6 +40,7 @@ import { defaultVoice } from "../shared/voice";
 import {
   can,
   featuresName,
+  looksName,
   quickReactions,
   routineLimits,
   sharedId,
@@ -452,6 +453,10 @@ const multiworkWake = "multiwork-wake:";
 // A message of the user's own in this conversation, by its id in the inbox
 // with the message's after it.
 const ownMessage = "user:";
+// What a feature has a bot look at (`host.look`), by its id in the inbox with
+// the feature's name: a run of its own, which nobody asked for.
+const look = "look:";
+const looks = (id: string | undefined) => Boolean(id?.startsWith(look));
 // A feature's wake whose run answers the feature (`Wake`, ./features.ts), by
 // the feature, what it is about and its own name.
 const featureWake = "feature-wake:";
@@ -467,7 +472,8 @@ const wakeNameOf = (id: string) => id.split(":").slice(3).join(":");
 // What a run reads together: wakes of the same kind. Those that run alone are
 // each of their own.
 const kindOf = (id: string) => {
-  if (id.startsWith(importSetup) || id.startsWith(multiworkWake)) return id;
+  if (id.startsWith(importSetup) || id.startsWith(multiworkWake) || looks(id))
+    return id;
   const answers = answersOf(id);
   return answers ? `${answers.feature}:${answers.about}` : "";
 };
@@ -606,7 +612,7 @@ export class Bots {
         Imessage,
         "conversations" | "reads" | "recipient" | "state" | "texts"
       >;
-      plugins: Pick<Plugins, "forBots" | "ready" | "run" | "upload">;
+      plugins: Pick<Plugins, "apps" | "forBots" | "ready" | "run" | "upload">;
       // Listens to the webhooks of the bots this server writes.
       webhooks: Pick<
         Webhooks,
@@ -655,6 +661,7 @@ export class Bots {
         send: (from, to, text, files = []) =>
           this.sendTo(from, to, text, files),
       },
+      canLook: (botId) => this.canLook(botId),
       cards: (feature) => ({
         change: (botId, cardId, change) =>
           this.changeCard(botId, feature, cardId, change as never),
@@ -732,6 +739,12 @@ export class Bots {
       disk: options.disk,
       id: options.hostId,
       keep: (botId, uploads) => this.keep(botId, uploads),
+      look: async (feature, botId, text) => {
+        const bot = this.bot(botId);
+        if (!this.canLook(botId))
+          throw new Error("This bot can't look at anything now.");
+        await this.wake(botId, bot, text, `${look}${feature}:${randomUUID()}`);
+      },
       name: options.hostName,
       plugins: options.plugins,
       replica: options.replica,
@@ -741,6 +754,7 @@ export class Bots {
         "history",
         deleted,
         featuresName,
+        looksName,
       ],
       window: options.window ?? (() => false),
     });
@@ -921,8 +935,8 @@ export class Bots {
   // runs a bot or is to, in a minute while another does, which may go without
   // a word, and else once a routine or a feature is due; null with nothing to
   // look for.
-  next(now: number) {
-    let next = this.features.next(now);
+  async next(now: number) {
+    let next = await this.features.next(now);
     for (const [botId, bot] of this.bots) {
       const mine = this.mine(botId);
       if (
@@ -2790,6 +2804,19 @@ export class Bots {
     this.runs.add(checked);
   }
 
+  // Whether a bot can be had to look at something now: here, where it is
+  // written, while it has a server with a model to run on, and none that would
+  // give it every tool for what it is only to look at.
+  private canLook(botId: string) {
+    const servers = this.options.servers();
+    return (
+      this.writes(botId) &&
+      servers.some(({ ready }) => ready) &&
+      servers.every((server) => can(server, looksName)) &&
+      this.placement(botId, this.bot(botId)) !== "later"
+    );
+  }
+
   // Whether this server writes a bot now, as it runs them.
   private writes(botId: string) {
     return (
@@ -2884,7 +2911,7 @@ export class Bots {
   private async tools(feature: string, botId: string, signal: AbortSignal) {
     const bot = this.bot(botId);
     const [plugins, features] = await Promise.all([
-      this.options.plugins.forBots(signal),
+      this.options.plugins.forBots(signal, false),
       this.features.forRun(
         () => this.begun(botId, bot, signal, () => {}),
         bot.told,
@@ -2906,6 +2933,7 @@ export class Bots {
     bot: Record,
     signal: AbortSignal,
     working: (what: string) => void,
+    looks = false,
   ) {
     return {
       asked: (): string | null => null,
@@ -2914,6 +2942,7 @@ export class Bots {
       folder: this.folder(botId, "files"),
       importing: () =>
         Boolean(bot.reading?.some((id) => id.startsWith(importSetup))),
+      looks,
       reads: (): string[] => [],
       signal,
       working,
@@ -3381,6 +3410,8 @@ export class Bots {
       const abort = new AbortController();
       bot.abort = abort;
       setWorking("Thinking");
+      // Whether what it reads next is a look, which has only what reads.
+      const looking = looks(bot.reading?.[0] ?? bot.inbox[0]?.id);
       // It reads, once its model is had, as much of its inbox as fits that
       // model's window, the rest waiting its turn as what comes during the
       // run does; or after a restart, or on another server, what it was
@@ -3444,11 +3475,22 @@ export class Bots {
         );
       };
       this.preparing.set(bot, new Set(bot.inbox.map(({ id }) => id)));
-      // Where this run's steps go in its context, once it has what it reads.
-      let start = bot.context.length;
+      // Where this run's steps go in its context, after what it reads.
+      let start = 0;
+      let read = 0;
+      const begin = () => {
+        start = bot.context.length;
+        read = bot.reading?.length ?? 0;
+      };
+      begin();
       // The feature that takes its reply, if one does: what it reads first
       // stays first until it reads.
       const answers = this.answers(bot);
+      // A look shows something worth keeping once it shows a card.
+      let showed = false;
+      let ended = false;
+      // A look that came to nothing leaves nothing of itself in the context.
+      const forget = () => bot.context.splice(start - read);
       const { computer, imessage } = this.options;
       // Started by the computer tool, if the run uses it.
       let repls = null as Repls | null;
@@ -3484,10 +3526,10 @@ export class Bots {
             abort.signal,
             () => bot.reading?.length ?? 1,
           ),
-          this.options.plugins.forBots(abort.signal),
+          this.options.plugins.forBots(abort.signal, looking),
           this.features.forRun(
             () => ({
-              ...this.begun(botId, bot, abort.signal, setWorking),
+              ...this.begun(botId, bot, abort.signal, setWorking, looking),
               asked: () => {
                 const ids = bot.reading ?? [];
                 return ids.length &&
@@ -3499,8 +3541,17 @@ export class Bots {
             }),
             bot.told,
             answers,
-            (feature) => (kind, data) =>
-              this.showCard(botId, feature, kind, data, fenced),
+            (feature) => async (kind, data) => {
+              const card = await this.showCard(
+                botId,
+                feature,
+                kind,
+                data,
+                fenced,
+              );
+              showed = true;
+              return card;
+            },
             (error) => this.options.onError(botId, error),
           ),
         ]);
@@ -3508,6 +3559,7 @@ export class Bots {
         if (abort.signal.aborted) break;
         const begun = bot.reading !== null;
         take(contextWindow);
+        begin();
         if (!bot.reading) break;
         if (!begun) {
           // Before all it reads: of that, it has the first in any case.
@@ -3523,7 +3575,9 @@ export class Bots {
               ],
               role: "user",
             };
-          Object.assign(bot.told, features.told);
+          // What a look is told may be forgotten with it, so the next run is
+          // told it again.
+          if (!looking) Object.assign(bot.told, features.told);
         }
         const [first] = bot.reading;
         const wakeId =
@@ -3537,6 +3591,7 @@ export class Bots {
             ? { account: wake.account, id: wakeId }
             : null,
           abort.signal,
+          looking,
         );
         if (abort.signal.aborted) break;
         await this.archive(botId, bot);
@@ -3563,7 +3618,14 @@ export class Bots {
             botId,
             bot,
             about,
-            [plugins.about, multiwork.about, ...features.about]
+            [
+              looking
+                ? "The user didn't ask for this run: you only look, with tools that change nothing. Reply with nothing unless something is worth telling them."
+                : "",
+              plugins.about,
+              multiwork.about,
+              ...features.about,
+            ]
               .filter(Boolean)
               .join("\n\n"),
             wake ? "mail" : answers ? "feature" : "chat",
@@ -3571,7 +3633,9 @@ export class Bots {
           tools: withTools(
             features,
             {
-              ...botTools({
+              // A look has none of these: each can change something, or takes
+              // what the user is using.
+              ...(looking ? () => ({}) : botTools)({
                 browser: this.options.browser.state().connected
                   ? {
                       bot: botId,
@@ -3653,6 +3717,8 @@ export class Bots {
             // made them.
             await this.options.replica.scan(botId);
             if (fenced()) return abort.abort();
+            // A look cut short begins again: it changed nothing.
+            if (looking) return;
             bot.context.push(...keep(withScreens(step.response.messages, 0)));
             if (!(await this.save(botId, bot, fenced)).wrote) abort.abort();
           },
@@ -3666,6 +3732,7 @@ export class Bots {
           ...keep(withScreens(result.responseMessages, 0)),
         );
         const text = result.text.trim();
+        if (looking && !text && !showed) forget();
         await this.options.replica.scan(botId);
         // A wake's reply is the bot's mail in Multiwork, kept with the
         // wake, in the run's last write, until Multiwork has it.
@@ -3685,6 +3752,7 @@ export class Bots {
             : null,
           fenced,
         );
+        ended = true;
         this.sendMail();
         this.options.analytics.capture("bot replied", { succeeded: true });
       } catch (error) {
@@ -3694,7 +3762,9 @@ export class Bots {
         // again.
         if (!abort.signal.aborted && this.preparing.has(bot)) {
           take();
+          begin();
           await this.archive(botId, bot);
+          start = bot.context.length;
         }
         if (!abort.signal.aborted) {
           this.options.analytics.capture("bot replied", { succeeded: false });
@@ -3703,16 +3773,20 @@ export class Bots {
             "A reply failed.",
             error,
           );
+          // A look that failed says nothing: nobody asked for it.
+          if (looking && !fenced()) forget();
           await this.finish(
             botId,
             bot,
-            {
-              ...(answers && { answers }),
-              at: Date.now(),
-              id: randomUUID(),
-              role: "error",
-              text: errorText(error),
-            },
+            looking
+              ? null
+              : {
+                  ...(answers && { answers }),
+                  at: Date.now(),
+                  id: randomUUID(),
+                  role: "error",
+                  text: errorText(error),
+                },
             fenced,
           );
           this.sendMail();
@@ -3721,6 +3795,16 @@ export class Bots {
         this.preparing.delete(bot);
         bot.abort = null;
         repls?.close();
+        // So with one the user stopped, which let go of what it read.
+        if (
+          looking &&
+          abort.signal.aborted &&
+          !bot.reading &&
+          !ended &&
+          !fenced() &&
+          forget().length
+        )
+          await this.save(botId, bot, fenced);
       }
     }
   }

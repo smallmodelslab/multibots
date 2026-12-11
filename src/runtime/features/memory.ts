@@ -188,6 +188,7 @@ export const memory = defineFeature({
       )
       .join("\n\n");
   },
+  looksWith: ["search_memory"],
   tools: ({ botId, host, working }) => ({
     remember: tool({
       description:

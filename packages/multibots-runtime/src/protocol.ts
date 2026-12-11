@@ -17,8 +17,13 @@ export const protocol = 6;
 // a message from one bot to another, and the folder all the bots share.
 export const featuresName = "features";
 
+// What every server that rings features can do: a run the user didn't ask for,
+// which only looks. One before it would run that as any other.
+export const looksName = "looks";
+
 // Whether a computer's runtime can do something beyond its protocol, by
-// name: a feature's, or `featuresName`. One of a release before it can't.
+// name: a feature's, `featuresName` or `looksName`. One of a release before it
+// can't.
 export const can = (host: Pick<Host, "can"> | undefined, name: string) =>
   Boolean(host?.can?.includes(name));
 

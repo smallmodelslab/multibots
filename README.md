@@ -566,7 +566,8 @@ export const notesWindow: WindowFeature = {
   `wrap(tools, run)`, given every tool of the run and answering with those it
   has in their place: to ask the user first, or keep what was done.
 - **The user's apps** are reached with `host.plugins`: `run` runs a tool of
-  Composio's, once, and `upload` holds a file for one. Each computer has its
+  Composio's, once, `upload` holds a file for one, and `apps` lists those
+  connected, with the ones that need a new sign-in. Each computer has its
   own Composio key or none (`ready`), and Multibots Cloud has none.
 - **A message to someone**, such as an email or a chat message, goes out with
   `run.send(message)`, never by a tool of the feature's own: it waits in the
@@ -595,6 +596,15 @@ export const notesWindow: WindowFeature = {
   runs the bots, such as a connection, and answers what ends it; `tick` looks
   at what is due every 15 seconds. Multibots Cloud sleeps between, and wakes by
   when `next` says. What changes a bot does so only on the server writing it.
+- **Having a bot look at something** nobody asked it to, as when a time comes:
+  `host.look(botId, text)`, in the bot's turn, while `host.canLook(botId)`. It
+  is a run that can change nothing (`Run.looks`): it has web search, the tools
+  of the user's apps that say they only read, and the features' tools in their
+  `looksWith`, which read or ask the user, as with a card. One with no reply
+  and no card leaves nothing behind, and one that fails or is stopped says
+  nothing. None begins while a server of a release before looks is online, as
+  that would run it with every tool. A message it writes waits as a draft, as
+  any the user didn't ask for.
 - **What routines wait for**: `triggers` declares the kinds of thing that
   happen in what the feature brings, such as mail: what the bot says of one
   (`input`), and that in words for the user (`text`). `set_routine` then takes

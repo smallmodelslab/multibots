@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 
 import {
   featuresName,
+  looksName,
   protocol,
   type BotStatus,
   type Command,
@@ -61,7 +62,11 @@ type Setup = { code: string; key: string; timeZone: string };
 type Place = { id: string; address: string };
 
 // What it says it can do (`Host.can`).
-const canDo = [featuresName, ...features.map((feature) => feature.name)];
+const canDo = [
+  featuresName,
+  looksName,
+  ...features.map((feature) => feature.name),
+];
 const home = "/home/user/bots";
 // An object has 128 MB of memory, and a file crosses it several times over,
 // in base64.
@@ -247,6 +252,7 @@ export class Cloud extends DurableObject<Env> {
       },
       own: { voice: () => [] },
       plugins: {
+        apps: async () => null,
         forBots: async () => ({ about: "", tools: {} }),
         ready: () => false,
         run: () => Promise.reject(new Error("There are no plugins here.")),
@@ -731,7 +737,7 @@ export class Cloud extends DurableObject<Env> {
       await (unsettled
         ? storage.put("unsettled", true)
         : storage.delete("unsettled"));
-    const due = server.bots.next(now);
+    const due = await server.bots.next(now);
     const next = Math.min(
       due ?? Infinity,
       pending ? now + 15_000 : Infinity,

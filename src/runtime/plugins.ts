@@ -14,6 +14,22 @@ const userId = "openbots";
 // Bots have this computer's shell, so they need no Composio sandbox.
 const sessionConfig = { sandbox: { enable: false } };
 
+// What a run nobody asked for has of them (`looks`): the tools that say they
+// only read, and no signing in.
+// Composio refuses a call of any other.
+const readingConfig = {
+  ...sessionConfig,
+  manageConnections: false,
+  tags: {
+    disable: [
+      "createHint" as const,
+      "destructiveHint" as const,
+      "updateHint" as const,
+    ],
+    enable: ["readOnlyHint" as const],
+  },
+};
+
 const clientOf = (apiKey: string) =>
   new Composio({
     allowTracking: false,
@@ -77,6 +93,8 @@ const asked = async <T>(work: () => Promise<T>) => {
 export class Plugins {
   private saved: Saved | null = null;
   private session: Promise<Session> | null = null;
+  // The one whose tools only read, made once a run needs it.
+  private reading: Promise<Session> | null = null;
   // The sign-ins open in the browser, each its own, so every one that ends
   // changes what the window is told.
   private connecting = new Set<{ slug: string }>();
@@ -116,6 +134,7 @@ export class Plugins {
   private async save(saved: Saved | null) {
     if (saved?.key !== this.saved?.key) {
       this.session = null;
+      this.reading = null;
       this.connecting = new Set();
     }
     this.saved = saved;
@@ -146,6 +165,77 @@ export class Plugins {
       if (this.session === session) this.session = null;
     });
     return session;
+  }
+
+  private currentReading() {
+    const { composio } = this.composio();
+    const session = (this.reading ??= composio.sessions.create(
+      userId,
+      readingConfig,
+    ));
+    session.catch(() => {
+      if (this.reading === session) this.reading = null;
+    });
+    return session;
+  }
+
+  // The apps connected, and those that need a new sign-in, as the accounts the
+  // user has for them say; null without a key.
+  async apps(): Promise<Plugin[] | null> {
+    if (!this.saved) return null;
+    return Promise.race([
+      asked(async () => {
+        const statuses = new Map<string, Plugin["status"]>();
+        for (const { status, toolkit } of await this.accounts()) {
+          const now = statusOf(status);
+          if (
+            now === "connected" ||
+            (now !== "notConnected" && !statuses.has(toolkit.slug))
+          )
+            statuses.set(toolkit.slug, now);
+        }
+        if (!statuses.size) return [];
+        const session = await this.current();
+        const apps: Plugin[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await session.toolkits({
+            limit: 40,
+            toolkits: [...statuses.keys()],
+            ...(cursor && { cursor }),
+          });
+          for (const toolkit of page.items) {
+            const status = statuses.get(toolkit.slug);
+            if (status) apps.push({ ...pluginOf(toolkit), status });
+          }
+          cursor = page.cursor;
+        } while (cursor);
+        return apps;
+      }),
+      new Promise<never>((_, fail) =>
+        setTimeout(
+          () => fail(new Error("Composio didn't answer.")),
+          20_000,
+        ).unref(),
+      ),
+    ]);
+  }
+
+  // The accounts the user has, for one app or all of them.
+  private async accounts(slug?: string) {
+    const { composio } = this.composio();
+    const accounts = [];
+    let cursor: string | null | undefined;
+    do {
+      const page = await composio.connectedAccounts.list({
+        cursor,
+        userIds: [userId],
+        ...(slug && { toolkitSlugs: [slug] }),
+      });
+      accounts.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return accounts;
   }
 
   // Apps without a sign-in work for bots as they are, with nothing to
@@ -200,18 +290,10 @@ export class Plugins {
   disconnect(slug: string) {
     return asked(async () => {
       const { composio } = this.composio();
-      const ids: string[] = [];
-      let cursor: string | null | undefined;
-      do {
-        const page = await composio.connectedAccounts.list({
-          cursor,
-          toolkitSlugs: [slug],
-          userIds: [userId],
-        });
-        ids.push(...page.items.map((account) => account.id));
-        cursor = page.nextCursor;
-      } while (cursor);
-      await Promise.all(ids.map((id) => composio.connectedAccounts.delete(id)));
+      const accounts = await this.accounts(slug);
+      await Promise.all(
+        accounts.map(({ id }) => composio.connectedAccounts.delete(id)),
+      );
     });
   }
 
@@ -269,8 +351,10 @@ export class Plugins {
   // What a bot's run takes from its plugins: Composio's tools, which find
   // and run the tools of the apps connected, and what the bot is told. The
   // run waits for them a little while at most, and not once it is stopped.
+  // One that only looks has those that only read.
   async forBots(
     signal: AbortSignal,
+    looks: boolean,
   ): Promise<{ tools: ToolSet; about: string }> {
     if (!this.saved) return { about: "", tools: {} };
     const stop = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
@@ -278,17 +362,19 @@ export class Plugins {
       const tools = await new Promise<ToolSet>((done, fail) => {
         stop.throwIfAborted();
         stop.addEventListener("abort", () => fail(stop.reason), { once: true });
-        this.current()
+        (looks ? this.currentReading() : this.current())
           .then((session) => session.tools())
           .then((tools) => done(tools as ToolSet), fail);
       });
       return {
-        about:
-          "Plugins reach the user's apps, such as their email, calendar and chat, through Composio's tools: search them for what a task needs. When an app it needs is not connected, give the user Composio's link to connect it, or ask them to connect it in Plugins.",
+        about: looks
+          ? "Plugins reach the user's apps, such as their email, calendar and chat, through Composio's tools, which only read in this run: search them for what you want to see."
+          : "Plugins reach the user's apps, such as their email, calendar and chat, through Composio's tools: search them for what a task needs. When an app it needs is not connected, give the user Composio's link to connect it, or ask them to connect it in Plugins.",
         tools,
       };
     } catch (error) {
-      this.session = null;
+      if (looks) this.reading = null;
+      else this.session = null;
       return {
         about: `The user's plugins could not load: ${failure(error).message}`,
         tools: {},

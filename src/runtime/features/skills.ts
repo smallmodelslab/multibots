@@ -230,6 +230,7 @@ export const skills = defineFeature<SkillsCommands>({
       ? `Your skills, each how to do a task. Before you do what one is for, or when the user asks for one by name, read it with read_skill and follow it:\n${has.map(({ description, name }) => `- ${name}${description ? `: ${description.slice(0, 300)}` : ""}`).join("\n")}`
       : "";
   },
+  looksWith: ["read_skill"],
   tools: async ({ botId, host, working }): Promise<ToolSet> => {
     const save_skill = tool({
       description:

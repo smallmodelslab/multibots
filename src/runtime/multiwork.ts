@@ -246,6 +246,7 @@ type CatalogTool = {
   name: string;
   description?: string;
   inputSchema: JSONSchema7;
+  annotations?: { readOnlyHint?: boolean };
 };
 
 const base64url = (bytes: Buffer) => bytes.toString("base64url");
@@ -883,6 +884,8 @@ export class Multiwork {
     botId: string,
     wake: { account: string; id: string } | null,
     signal: AbortSignal,
+    // Only the tools that read, for a run nobody asked for.
+    looks: boolean,
   ): Promise<{ tools: ToolSet; about: string }> {
     const saved = this.saved;
     if (!saved || (wake && !this.answers(wake.account)))
@@ -906,6 +909,7 @@ export class Multiwork {
       for (const each of this.catalog.tools) {
         if (runtimeTools.has(each.name)) continue;
         if (wake && each.name === "send_mail_to_user") continue;
+        if (looks && !each.annotations?.readOnlyHint) continue;
         tools[`multiwork_${each.name}`] = tool({
           description: each.description ?? each.name,
           // Bound to the link the run began under: a run never reaches
@@ -928,8 +932,9 @@ export class Multiwork {
         });
       }
       return {
-        about:
-          "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for; multiwork_ask_user asks the user something, whose answer wakes you.",
+        about: looks
+          ? "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools read them."
+          : "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for; multiwork_ask_user asks the user something, whose answer wakes you.",
         tools,
       };
     } catch (error) {
