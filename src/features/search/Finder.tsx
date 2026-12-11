@@ -1,13 +1,15 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 
-import type { Bot, BotDetail } from "@wrkrsh/multibots-runtime";
-import { lineWith, wordsPattern } from "../../shared/features/search";
+import { cn } from "@/lib/utils";
+import type { Bot, BotDetail, Message } from "@wrkrsh/multibots-runtime";
+import { lineWith, matcher, wordsPattern } from "../../shared/features/search";
 import { composing } from "../bots/composing";
 import { messageElement } from "../messages/MessageActions";
 import { openMessage } from "../open";
 import { Hint } from "../shell/Hint";
 import { CloseIcon } from "../shell/icons";
+import { usePresence } from "../shell/usePresence";
 import { finding } from "./open";
 
 // Where some words are in the messages that are drawn, by the message's id:
@@ -52,41 +54,48 @@ const placesOf = (words: RegExp, messages: HTMLElement) => {
   return places;
 };
 
+// The messages with some words, the newest first.
+const look = (said: Message[] | undefined, words: string) => {
+  const each = matcher(words);
+  const word = each && wordsPattern(words.trim());
+  return {
+    ids: each
+      ? (said ?? [])
+          .flatMap((message) =>
+            word!.test(lineWith(message, each) ?? "") ? message.id : [],
+          )
+          .reverse()
+      : [],
+    word,
+  };
+};
+
 const Field = ({
   bot,
   detail,
+  leaving,
   messages,
 }: {
   bot: Bot;
+  leaving: boolean;
   detail: BotDetail | undefined;
   messages: RefObject<HTMLElement | null>;
 }) => {
   const [words, setWords] = useState("");
-  // Which of the messages with them is shown, counted from the newest.
-  const [shown, setShown] = useState(0);
+  // The message shown, by its id: the newest with the words, then those
+  // stepped to.
+  const [shown, setShown] = useState<string | null>(null);
   const said = detail?.messages;
-  const found = useMemo(() => {
-    const word = words.trim() ? wordsPattern(words.trim()) : null;
-    const looked = word && { in: (text: string) => word.test(text) };
-    return {
-      ids: looked
-        ? (said ?? [])
-            .flatMap((message) => (lineWith(message, looked) ? message.id : []))
-            .reverse()
-        : [],
-      word,
-    };
-  }, [said, words]);
-  const { ids } = found;
-  const nth = Math.min(shown, ids.length - 1);
+  const { ids, word } = useMemo(() => look(said, words), [said, words]);
+  const nth = Math.max(0, shown ? ids.indexOf(shown) : 0);
   const now = ids[nth];
 
   // Lights them where they are drawn, and again as others are.
   useEffect(() => {
     const element = messages.current!;
     const light = () => {
-      const places = found.word
-        ? placesOf(found.word, element)
+      const places = word
+        ? placesOf(word, element)
         : new Map<string, Range[]>();
       CSS.highlights.set(
         "finder",
@@ -105,38 +114,50 @@ const Field = ({
       CSS.highlights.delete("finder");
       CSS.highlights.delete("finder-now");
     };
-  }, [found, messages, now]);
-  useEffect(() => {
-    if (!now) return;
-    const element = messageElement(now);
+  }, [messages, now, said, word]);
+  // Goes to a message when it is asked for, and stays wherever the reader goes
+  // from there.
+  const show = (id: string | undefined, of: RegExp | null) => {
+    setShown(id ?? null);
+    if (!id) return;
+    const element = messageElement(id);
     // Of those not drawn, the conversation draws the ones about it.
-    if (!element) return openMessage(bot.id, now);
+    if (!element) return openMessage(bot.id, id);
     const scroller = messages.current!.parentElement!;
     const place =
-      (found.word &&
-        placesOf(found.word, element.parentElement!).get(now))?.[0] ?? element;
+      (of && placesOf(of, element.parentElement!).get(id)?.[0]) ?? element;
     const { bottom, top } = place.getBoundingClientRect();
     const seen = scroller.getBoundingClientRect();
     // Clear of what floats over the conversation's top, and its fades.
     if (top < seen.top + 110 || bottom > seen.bottom - 30)
       scroller.scrollTop += top - seen.top - seen.height / 2;
-  }, [found, messages, now]);
-
+  };
   const step = (by: number) =>
-    ids.length && setShown((nth + by + ids.length) % ids.length);
+    ids.length && show(ids[(nth + by + ids.length) % ids.length], word);
+  const hold = ids.length
+    ? null
+    : words.trim()
+      ? "No message here has that"
+      : "Write what to find first";
   const close = () => {
     finding.set(null);
     composing()?.focus();
   };
   return (
-    <div className="finder" role="search">
+    <div
+      className={cn("finder", leaving && "is-leaving")}
+      inert={leaving}
+      role="search"
+    >
       <input
         aria-label="Find in this chat"
         autoFocus
         className="finder-field"
         onChange={(event) => {
-          setWords(event.currentTarget.value);
-          setShown(0);
+          const next = event.currentTarget.value;
+          const found = look(said, next);
+          setWords(next);
+          show(found.ids[0], found.word);
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") close();
@@ -155,7 +176,11 @@ const Field = ({
             : "None"
           : null}
       </span>
-      <Hint label="Older" shortcut="↩" side="bottom">
+      <Hint
+        label={hold ?? "Older"}
+        shortcut={hold ? undefined : "↩"}
+        side="bottom"
+      >
         <button
           aria-disabled={!ids.length || undefined}
           aria-label="Older"
@@ -166,7 +191,11 @@ const Field = ({
           <ChevronUp aria-hidden size={16} strokeWidth={1.5} />
         </button>
       </Hint>
-      <Hint label="Newer" shortcut="⇧↩" side="bottom">
+      <Hint
+        label={hold ?? "Newer"}
+        shortcut={hold ? undefined : "⇧↩"}
+        side="bottom"
+      >
         <button
           aria-disabled={!ids.length || undefined}
           aria-label="Newer"
@@ -210,5 +239,8 @@ export const Finder = ({
     },
     [bot.id],
   );
-  return open ? <Field bot={bot} detail={detail} messages={messages} /> : null;
+  const { leaving, there } = usePresence(open);
+  return there ? (
+    <Field bot={bot} detail={detail} leaving={leaving} messages={messages} />
+  ) : null;
 };

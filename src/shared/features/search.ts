@@ -45,38 +45,40 @@ export type SearchCommands = {
   };
 };
 
-// Letters that a search takes for one another, with the accents and without.
-const accented: { [letter: string]: string } = {
-  a: "àáâãäåāăą",
-  c: "çćčĉ",
-  d: "ďđ",
-  e: "èéêëēėęě",
-  g: "ğĝġ",
-  i: "ìíîïīįı",
-  l: "łľĺ",
-  n: "ñńňņ",
-  o: "òóôõöøōő",
-  r: "řŕ",
-  s: "śšşșŝ",
-  t: "ťțţ",
-  u: "ùúûüūůűų",
-  y: "ýÿ",
-  z: "žźż",
-};
-const plain = (text: string) =>
-  text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+// The Latin letters a search takes for one another: each with no accent, then
+// every one that is it with some.
+const accented = new Map<string, string>(
+  Object.entries({ d: "đ", i: "ı", l: "ł", o: "ø" }),
+);
+for (const [first, last] of [
+  [0xdf, 0x24f],
+  [0x1e00, 0x1eff],
+] as const)
+  for (let code = first; code <= last; code += 1) {
+    const letter = String.fromCharCode(code);
+    const [base, accent] = letter.normalize("NFD");
+    if (accent && /[a-z]/.test(base!))
+      accented.set(base!, (accented.get(base!) ?? "") + letter);
+  }
+const bases = new Map(
+  [...accented].flatMap(([base, letters]) =>
+    [...letters].map((letter) => [letter, base] as const),
+  ),
+);
 
 // Finds some words as they are written, whatever their case and accents.
 export const wordsPattern = (words: string) =>
   new RegExp(
-    [...plain(words)]
-      .map((letter) =>
-        accented[letter]
-          ? `[${letter}${accented[letter]}]`
+    [...words.normalize("NFC").toLowerCase()]
+      .map((letter) => {
+        const base = bases.get(letter) ?? letter;
+        const others = accented.get(base);
+        return others
+          ? `[${base}${others}]`
           : /\s/.test(letter)
             ? "\\s+"
-            : letter.replace(/[\\^$.*+?()[\]{}|/-]/, "\\$&"),
-      )
+            : letter.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+      })
       .join(""),
     "i",
   );
@@ -101,12 +103,14 @@ export const matcher = (query: string): Matcher | null => {
 export const textOf = (message: Message) =>
   message.draft?.text || message.text || message.forwarded?.text || "";
 
-// A message as it reads, on one line, when it has what is looked for: what
-// only its markdown has, such as the address of a link, is no words of its.
-export const lineWith = (message: Message, found: Pick<Matcher, "in">) => {
+// A message as its chat shows it, on one line, when it has what is looked
+// for: what only a bot's markdown has, such as the address of a link, is no
+// words of its.
+export const lineWith = (message: Message, found: Matcher) => {
   const text = textOf(message);
   if (!text || !found.in(text)) return null;
-  const line = previewOf(text);
+  const typed = message.role === "user" && !message.from && message.text;
+  const line = typed ? text.replace(/\s+/g, " ").trim() : previewOf(text);
   return found.in(line) ? line : null;
 };
 

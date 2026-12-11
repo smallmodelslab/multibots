@@ -6,7 +6,14 @@ import {
   Search,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { Bot } from "@wrkrsh/multibots-runtime";
 import { cn } from "@/lib/utils";
@@ -142,6 +149,7 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
   const { answer, looking, older } = useAnswer(query);
   const result = answer?.result ?? null;
   const [chosen, setChosen] = useState(0);
+  const [entered, setEntered] = useState<string | null>(null);
   const [whole, setWhole] = useState<string[]>([]);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -325,6 +333,18 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
     if (!row.stays) searching.set(false);
     row.run();
   };
+  // What the chats have is still of the words before: Enter waits for what
+  // they have of these.
+  const stale = query !== "" && answer?.query !== query;
+  const isHere = (row: Row | undefined) =>
+    row?.group === "Bots" || row?.group === "Actions";
+  const enter = useEffectEvent(() => {
+    setEntered(null);
+    take(rows[0]);
+  });
+  useEffect(() => {
+    if (entered !== null && entered === query && !stale) enter();
+  }, [entered, query, stale]);
   return (
     <>
       <input
@@ -338,20 +358,25 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
         onChange={(event) => {
           setText(event.currentTarget.value);
           setChosen(0);
+          setEntered(null);
           setWhole([]);
           if (list.current) list.current.scrollTop = 0;
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
-          if (event.key === "ArrowDown") choose((current + 1) % rows.length);
-          else if (event.key === "ArrowUp")
-            choose((current - 1 + rows.length) % rows.length);
-          else if (event.key === "Enter") take(rows[current]);
-          else if (
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            if (rows.length)
+              choose((current + step + rows.length) % rows.length);
+          } else if (event.key === "Enter") {
+            if (stale && current <= 0 && !isHere(rows[0])) setEntered(query);
+            else take(rows[current]);
+          } else if (
             event.key.toLowerCase() === "k" &&
             (event.metaKey || event.ctrlKey)
           )
-            searching.set(false);
+            // It has the focus while it closes, too.
+            searching.set(!searching.get());
           else return;
           event.preventDefault();
         }}
@@ -405,18 +430,24 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
 
 // Search over everything: the bots, what the window can do, and across every
 // chat the messages, files, links and routines, each opened where it is.
-const Palette = ({ at }: { at: ActionAt }) => (
-  <Dialog.Root onOpenChange={searching.set} open={searching.use()}>
-    <Dialog.Portal>
-      <Dialog.Backdrop className="palette-backdrop" />
-      <Dialog.Viewport className="palette-viewport">
-        <Dialog.Popup className="palette" finalFocus={focusComposer}>
-          <Dialog.Title className="sr-only">Search</Dialog.Title>
-          <PaletteList at={at} />
-        </Dialog.Popup>
-      </Dialog.Viewport>
-    </Dialog.Portal>
-  </Dialog.Root>
-);
+const Palette = ({ at }: { at: ActionAt }) => {
+  const open = searching.use();
+  // Anew each time, even opened again before it was gone.
+  const [was, setWas] = useState({ open, times: 0 });
+  if (was.open !== open) setWas({ open, times: was.times + (open ? 1 : 0) });
+  return (
+    <Dialog.Root onOpenChange={searching.set} open={open}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="palette-backdrop" />
+        <Dialog.Viewport className="palette-viewport">
+          <Dialog.Popup className="palette" finalFocus={focusComposer}>
+            <Dialog.Title className="sr-only">Search</Dialog.Title>
+            <PaletteList at={at} key={was.times} />
+          </Dialog.Popup>
+        </Dialog.Viewport>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+};
 
 export default Palette;

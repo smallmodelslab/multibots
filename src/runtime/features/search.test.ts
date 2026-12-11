@@ -20,7 +20,7 @@ const ask = <K extends keyof SearchCommands>(
 const said = (id: string, at: number, text: string): Message => ({
   at,
   id,
-  role: "user",
+  role: "bot",
   text,
 });
 
@@ -48,6 +48,11 @@ test("a search finds what any bot's chat has, then the older on request", async 
       "link",
       late + 1,
       "See [the menu](https://example.com/cafe?day=fri) first.",
+    ),
+    said(
+      "code",
+      late + 2,
+      "Set `user_id` in C#, _then_ 안녕하세요 and мой ключ",
     ),
   ]);
   await mkdir(join(dir, bob, "files", "sent"), { recursive: true });
@@ -81,6 +86,15 @@ test("a search finds what any bot's chat has, then the older on request", async 
       [[bob, "sent/Cafe bill.pdf"]],
     );
 
+    for (const query of ["user_id then", "c#", "안녕", "мой"])
+      assert.deepEqual(
+        (await ask(one, "find", { query })).messages.map(
+          ({ messageId }) => messageId,
+        ),
+        ["code"],
+        query,
+      );
+
     // What is further back than the recent messages is found when asked for.
     const recent = await ask(one, "find", { query: "spare key" });
     assert.deepEqual(recent.messages, []);
@@ -94,6 +108,32 @@ test("a search finds what any bot's chat has, then the older on request", async 
       [[ada, "old"]],
     );
     assert.equal(older.reached.messages, null);
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a search ends where one computer's clock was ahead of the others'", async () => {
+  const dir = await folder();
+  const first = await started(server({ dir, features: [search] }));
+  const { id: ada } = await first.bots.handle(bot("Ada"));
+  await first.bots.close();
+  await writeFile(
+    join(dir, ada, "messages.json"),
+    JSON.stringify({
+      deleted: [],
+      messages: [said("ahead", 900, "Tea at four"), said("then", 100, "Tea?")],
+      recap: null,
+    }),
+  );
+  const one = await started(server({ dir, features: [search] }));
+  try {
+    const { messages } = await ask(one, "find", { query: "tea" });
+    assert.deepEqual(messages.map(({ messageId }) => messageId).toSorted(), [
+      "ahead",
+      "then",
+    ]);
   } finally {
     await one.bots.close();
     await rm(dir, { force: true, recursive: true });

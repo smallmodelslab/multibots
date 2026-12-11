@@ -50,8 +50,10 @@ const walk = async <T extends Found>(
     chats = chats.filter(({ messages, next }) => messages[next]);
     if (!chats.length) return { found, reached: null };
     const since = Math.max(
-      ...chats.map(
-        ({ messages, next }) => messages[Math.max(0, next - stretch)]!.at,
+      // The next itself at the most: a message another computer's clock put
+      // later than those after it ends no stretch before it begins.
+      ...chats.map(({ messages, next }) =>
+        Math.min(messages[next]!.at, messages[Math.max(0, next - stretch)]!.at),
       ),
     );
     const here: T[] = [];
@@ -62,7 +64,11 @@ const walk = async <T extends Found>(
         message = chat.messages[(chat.next -= 1)]
       ) {
         read += 1;
-        if (message.role !== "error") find(chat.botId, message, here);
+        if (
+          message.role !== "error" &&
+          (before === null || message.at < before)
+        )
+          find(chat.botId, message, here);
       }
       if (performance.now() - began > turnMs) {
         await pause();

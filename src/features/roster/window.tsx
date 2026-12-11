@@ -99,6 +99,7 @@ const SectionName = ({ id, name }: { id: string; name: string }) => {
       }}
       onChange={(event) => setDraft(event.currentTarget.value)}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === "Escape") cancelled.current = true;
         if (event.key === "Escape" || event.key === "Enter")
           event.currentTarget.blur();
