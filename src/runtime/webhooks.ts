@@ -30,8 +30,8 @@ export class Webhooks {
       // A request for a routine's webhook, named by the secret it is
       // listened with, so one for a webhook since replaced is told apart:
       // what it carried, when it came and its id at the relay, both newer
-      // for each new request, and a Standard Webhooks sender's signature
-      // headers, to check again. The relay holds it until this has kept it,
+      // for each new request, and its headers, a Standard Webhooks sender's
+      // signature among them, to check again. The relay holds it until this has kept it,
       // and sends it again otherwise.
       onRequest: (
         routineId: string,

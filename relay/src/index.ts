@@ -25,12 +25,12 @@ export { Hook } from "./hook";
 //               and, once it is known, X-Secret: the sender's secret. It
 //               registers the webhook, or changes its sender, then sends
 //               each request held as {"id", "at", "body", "headers"}, oldest
-//               first, with a Standard Webhooks sender's signature headers
-//               for the computer to check again (`headers` null otherwise),
-//               and
-//               each new one as it comes; each stays held until the computer
-//               answers {"ack": id}, for 7 days at most. "ping" is answered
-//               "pong". A new listener replaces the one before.
+//               first, with its headers but for how it came here and what
+//               proves who sent it, except a Standard Webhooks sender's
+//               signature, for the computer to check again, and each new one
+//               as it comes; each stays held until the computer answers
+//               {"ack": id}, for 7 days at most. "ping" is answered "pong".
+//               A new listener replaces the one before.
 // DELETE /<id>  Authorization: Bearer <secret>: 204, the webhook and what it
 //               held forgotten.
 //

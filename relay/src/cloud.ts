@@ -673,11 +673,23 @@ export class Cloud extends DurableObject<Env> {
   async called(
     routineId: string,
     listen: string,
-    request: { at: number; body: string; id: number },
+    request: {
+      at: number;
+      body: string;
+      id: number;
+      headers: { [name: string]: string } | null;
+    },
   ) {
     if (!this.server) return false;
-    const { at, body, id } = request;
-    await this.server.bots.webhookCalled(routineId, listen, body, at, id);
+    const { at, body, headers, id } = request;
+    await this.server.bots.webhookCalled(
+      routineId,
+      listen,
+      body,
+      at,
+      id,
+      headers,
+    );
     this.later();
     return true;
   }

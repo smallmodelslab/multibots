@@ -707,9 +707,9 @@ export const serve = async (again: string[]) => {
   // The webhooks of the bots this server writes.
   const webhooks = new Webhooks({
     onRegistered: (routineId, saved) => void bots?.registered(routineId, saved),
-    onRequest: async (routineId, listen, body, at, id) => {
+    onRequest: async (...request) => {
       if (!bots) throw new Error("Not a server.");
-      await bots.webhookCalled(routineId, listen, body, at, id);
+      await bots.webhookCalled(...request);
     },
   });
   const replica = new Replica({

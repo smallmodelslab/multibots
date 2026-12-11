@@ -23,15 +23,32 @@ const idleMs = 30 * 24 * 60 * 60_000;
 type Held = { id: number; at: number; body: string; headers: string | null };
 const sent = ({ headers, ...held }: Held) => ({
   ...held,
-  headers: headers === null ? null : (JSON.parse(headers) as object),
+  headers:
+    headers === null
+      ? null
+      : (JSON.parse(headers) as { [name: string]: string }),
 });
 
-// A Standard Webhooks sender's id, timestamp and signature, kept as JSON
-// under their standard names, for the computer to check the request again
-// (Svix names them svix-*); none for other senders.
-const signatureHeaders = (sender: Sender, headers: Headers) => {
-  if (sender !== "standard") return null;
-  const kept: Record<string, string> = {};
+// What of a request's headers says nothing of what happened: how it came
+// here, and what proves who sent it, which a bot never sees.
+const unkept =
+  /^(?:accept|cdn-|cf-|connection$|content-length$|host$|proxy-|svix-|true-client-ip$|via$|x-forwarded-|x-real-ip$)|api-?key|authorization|cookie|password|secret|signature|token/;
+const headerLimit = 1024;
+const headersLimit = 50;
+
+// A request's headers, kept as JSON for the routine it starts. Of a Standard
+// Webhooks sender, its id, timestamp and signature too, under their standard
+// names, for the computer to check the request again (Svix names them
+// svix-*).
+const keptHeaders = (sender: Sender, headers: Headers) => {
+  const kept: Record<string, string> = Object.fromEntries(
+    [...headers]
+      .filter(
+        ([name, value]) => !unkept.test(name) && value.length <= headerLimit,
+      )
+      .slice(0, headersLimit),
+  );
+  if (sender !== "standard") return JSON.stringify(kept);
   for (const name of ["id", "timestamp", "signature"]) {
     const value = headers.get(`webhook-${name}`) ?? headers.get(`svix-${name}`);
     if (value !== null) kept[`webhook-${name}`] = value;
@@ -115,11 +132,11 @@ export class Hook extends DurableObject<Env> {
         )
         .toArray();
       if (!cloud || !held) return;
-      const { at, body, id } = held;
+      const { at, body, headers, id } = sent(held);
       const took = await this.env.CLOUDS.getByName(cloud.id).called(
         cloud.routineId,
         cloud.listen,
-        { at, body, id },
+        { at, body, headers, id },
       );
       if (took) this.requests().exec("DELETE FROM requests WHERE id = ?", id);
       else {
@@ -171,7 +188,7 @@ export class Hook extends DurableObject<Env> {
     this.expire();
     const { bytes, held } = sql
       .exec<{ bytes: number; held: number }>(
-        "SELECT count(*) AS held, coalesce(sum(length(CAST(body AS BLOB))), 0) AS bytes FROM requests",
+        "SELECT count(*) AS held, coalesce(sum(length(CAST(body AS BLOB)) + coalesce(length(headers), 0)), 0) AS bytes FROM requests",
       )
       .one();
     if (
@@ -180,7 +197,7 @@ export class Hook extends DurableObject<Env> {
     )
       return { status: 429 };
     const at = Date.now();
-    const kept = signatureHeaders(registered.sender, new Headers(headers));
+    const kept = keptHeaders(registered.sender, new Headers(headers));
     const { id } = sql
       .exec<{ id: number }>(
         "INSERT INTO requests (at, body, headers) VALUES (?, ?, ?) RETURNING id",
