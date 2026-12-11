@@ -1,3 +1,4 @@
+import { connectorsWindow } from "./connectors/window";
 import { draftsWindow } from "./drafts/window";
 import type { WindowFeature } from "./feature";
 import { groupsWindow } from "./groups/window";
@@ -11,6 +12,7 @@ import { triggersWindow } from "./triggers/window";
 // The features the window has, by name in the order of the alphabet: one line
 // each, for a file of the feature's own (README, "Adding a feature").
 export const features: WindowFeature[] = [
+  connectorsWindow,
   draftsWindow,
   groupsWindow,
   handoffsWindow,

@@ -147,7 +147,7 @@ export const App = () => {
         {pane === "settings" ? (
           <Settings onSelect={select} state={state} />
         ) : pane === "plugins" ? (
-          <Plugins plugins={state.plugins} />
+          <Plugins state={state} />
         ) : onFeature ? (
           onFeature.page
         ) : bot ? (

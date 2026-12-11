@@ -21,8 +21,26 @@
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 }
 
-.plugin {
+/* What the grid says in place of apps, across it. */
+.plugins-note {
+  grid-column: 1 / -1;
+  margin: 8px 10px;
+}
+
+.plugins-end {
+  grid-column: 1 / -1;
+}
+
+.plugin-top {
   position: relative;
+}
+
+.plugin-line {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
 }
 
 .plugin-body {
@@ -33,7 +51,6 @@
   color: inherit;
   display: flex;
   font: inherit;
-  gap: 10px;
   /* Room for a status under the name, so one showing moves nothing. */
   min-height: 54px;
   padding: 8px 36px 8px 10px;
@@ -80,6 +97,13 @@ button.plugin-body:hover {
 .plugin-status {
   color: var(--text-muted);
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-status.is-problem {
+  color: var(--red);
 }
 
 .plugin-remove {

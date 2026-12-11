@@ -1,21 +1,25 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
-import type { Plugin, PluginsState } from "@wrkrsh/multibots-runtime";
+import type { Plugin } from "@wrkrsh/multibots-runtime";
+import type { AppState } from "../../shared/bridge";
+import { AddConnector } from "../connectors/AddConnector";
+import { connectors, useConnectors } from "../connectors/connectors";
+import { ConnectorTile } from "../connectors/ConnectorTile";
 import { bridge, messageOf } from "../data";
 import { SettingRow } from "../settings/SettingRow";
 import { SettingsSection } from "../settings/SettingsSection";
 import { Hint } from "../shell/Hint";
-import { CloseIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { PlaceholderBar } from "../ui/placeholder";
 import { Spinner } from "../ui/spinner";
+import { AppTile } from "./AppTile";
 import "./plugins.css";
 
-// The apps this computer's bots reach through Composio: once there is a
-// Composio key, those connected first, then every other app Composio
-// offers, which connect with a sign-in in the browser.
+// The apps the user's bots reach: the connectors (../connectors), then, once
+// there is a Composio key, the apps this computer's bots reach through it,
+// those connected first. Each connects with a sign-in in the browser.
 
 type Catalog = { query: string; plugins: Plugin[]; cursor: string | null };
 
@@ -23,7 +27,8 @@ type Catalog = { query: string; plugins: Plugin[]; cursor: string | null };
 // it asks Composio again.
 let shown: { connected: Plugin[]; catalog: Catalog } | null = null;
 
-const ComposioKey = () => {
+// The key is kept by the computer whose bots use it, a server.
+const ComposioKey = ({ server }: { server: boolean }) => {
   const id = useId();
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,8 +53,7 @@ const ComposioKey = () => {
           <div className="setting-detail">
             <Input
               autoComplete="off"
-              autoFocus
-              disabled={busy}
+              disabled={busy || !server}
               id={id}
               onChange={(event) => {
                 setKey(event.currentTarget.value);
@@ -60,10 +64,23 @@ const ComposioKey = () => {
             />
           </div>
           <div className="setting-action">
-            <Button disabled={busy || !key.trim()} size="sm" type="submit">
-              <Spinner spinning={busy} />
-              Save
-            </Button>
+            <Hint
+              label={
+                server
+                  ? null
+                  : "Turn on server mode in Settings to use Composio here"
+              }
+            >
+              <Button
+                disabled={busy || !key.trim()}
+                focusableWhenDisabled={!server}
+                size="sm"
+                type="submit"
+              >
+                <Spinner spinning={busy} />
+                Save
+              </Button>
+            </Hint>
           </div>
         </div>
         <p className="m-0 pb-2.5 text-muted-foreground">
@@ -90,95 +107,49 @@ const ComposioKey = () => {
   );
 };
 
-const PluginLogo = ({ plugin }: { plugin: Plugin }) => {
-  const [broken, setBroken] = useState(false);
-  return plugin.logo && !broken ? (
-    <img
-      alt=""
-      className="plugin-logo"
-      draggable={false}
-      onError={() => setBroken(true)}
-      src={plugin.logo}
-    />
-  ) : (
-    <span aria-hidden className="plugin-logo is-letter">
-      {plugin.name.slice(0, 1)}
-    </span>
-  );
-};
-
 const statusText = {
   connected: "Connected",
   needsReconnecting: "Sign in again",
   notConnected: null,
 };
 
-// An app: connected ones show where they stand and disconnect from the ×
-// on hover; any other connects on a click.
-const PluginTile = ({
-  onConnect,
-  onDisconnect,
-  pending,
-  plugin,
-}: {
-  onConnect: () => void;
-  onDisconnect: (() => void) | null;
-  pending: boolean;
-  plugin: Plugin;
-}) => {
-  const body = (
-    <>
-      <PluginLogo plugin={plugin} />
-      <span className="plugin-text">
-        <span className="plugin-name">{plugin.name}</span>
-        {pending || statusText[plugin.status] ? (
-          <span className="plugin-status">
-            {pending ? "Finish in your browser" : statusText[plugin.status]}
-          </span>
-        ) : null}
-      </span>
-    </>
-  );
-  return (
-    <div className="plugin hover-actions">
-      {plugin.status === "connected" ? (
-        <div className="plugin-body">{body}</div>
-      ) : (
-        <button className="plugin-body glow" onClick={onConnect} type="button">
-          {body}
-        </button>
-      )}
-      {onDisconnect ? (
-        <Hint label="Disconnect">
-          <button
-            aria-label={`Disconnect ${plugin.name}`}
-            className="icon-button hover-action plugin-remove"
-            onClick={onDisconnect}
-            type="button"
-          >
-            <CloseIcon />
-          </button>
-        </Hint>
-      ) : null}
-    </div>
-  );
-};
-
-const PlaceholderTiles = () => (
+const PlaceholderTiles = ({ count }: { count: number }) => (
   <>
-    {Array.from({ length: 12 }, (_, index) => (
+    {Array.from({ length: count }, (_, index) => (
       <div className="plugin" key={index}>
         <div className="plugin-body">
-          <PlaceholderBar height={28} round row={index} width={28} />
-          <PlaceholderBar height={12} row={index} width="60%" />
+          <span className="plugin-line">
+            <PlaceholderBar height={28} round row={index} width={28} />
+            <PlaceholderBar height={12} row={index} width="60%" />
+          </span>
         </div>
       </div>
     ))}
   </>
 );
 
-const Catalog = ({ connecting }: { connecting: string[] }) => {
-  const [search, setSearch] = useState("");
+const NoApps = () => (
+  <p className="plugins-note text-muted-foreground">No apps found</p>
+);
+
+// Whether an app is one the search names.
+const named = (query: string, ...names: string[]) =>
+  names.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+
+// Composio's apps, after the connectors in the same grid. One Multibots
+// connects itself (`own`) is left to it, unless Composio has it connected.
+const ComposioTiles = ({
+  alone,
+  connecting,
+  own,
+  search,
+}: {
+  // No connector is above them.
+  alone: boolean;
+  connecting: string[];
+  own: Set<string>;
+  search: string;
+}) => {
   const [query, setQuery] = useState("");
   const [connected, setConnected] = useState(shown?.connected ?? null);
   const [catalog, setCatalog] = useState(shown?.catalog ?? null);
@@ -272,67 +243,99 @@ const Catalog = ({ connecting }: { connecting: string[] }) => {
     });
   };
 
-  const matches = (plugin: Plugin) =>
-    !query ||
-    `${plugin.name} ${plugin.slug}`.toLowerCase().includes(query.toLowerCase());
   const ready = connected && catalog?.query === query;
   const error = connectedError ?? catalogError;
   const slugs = new Set(connected?.map((plugin) => plugin.slug));
   const listed = ready
     ? [
-        ...connected.filter(matches),
+        ...connected.filter(({ name, slug }) => named(query, name, slug)),
         ...catalog.plugins
-          .filter((plugin) => !slugs.has(plugin.slug))
+          .filter(({ slug }) => !slugs.has(slug) && !own.has(slug))
           .map((plugin) => ({ ...plugin, status: "notConnected" as const })),
       ]
     : [];
   return (
     <>
-      <input
-        aria-label="Search apps"
-        className="plugins-search"
-        onChange={(event) => setSearch(event.currentTarget.value)}
-        placeholder="Search apps"
-        value={search}
-      />
       {error && !ready ? (
-        <p className="m-0 text-destructive">{error}</p>
-      ) : ready && !listed.length ? (
-        <p className="m-0 text-muted-foreground">No apps found</p>
+        <p className="plugins-note text-destructive">{error}</p>
+      ) : !ready ? (
+        <PlaceholderTiles count={12} />
+      ) : !listed.length && alone ? (
+        <NoApps />
       ) : (
-        <div className="plugins-grid">
-          {ready ? (
-            listed.map((plugin) => (
-              <PluginTile
-                key={plugin.slug}
-                onConnect={() => connect(plugin)}
-                onDisconnect={
-                  slugs.has(plugin.slug) ? () => disconnect(plugin) : null
-                }
-                pending={
-                  connecting.includes(plugin.slug) &&
-                  plugin.status !== "connected"
-                }
-                plugin={plugin}
-              />
-            ))
-          ) : (
-            <PlaceholderTiles />
-          )}
-        </div>
+        listed.map((plugin) => {
+          const text =
+            connecting.includes(plugin.slug) && plugin.status !== "connected"
+              ? "Finish in your browser"
+              : statusText[plugin.status];
+          return (
+            <AppTile
+              key={plugin.slug}
+              logo={plugin.logo}
+              name={plugin.name}
+              onClick={
+                plugin.status === "connected" ? null : () => connect(plugin)
+              }
+              remove={
+                slugs.has(plugin.slug)
+                  ? { label: "Disconnect", onClick: () => disconnect(plugin) }
+                  : null
+              }
+              status={text ? { text } : null}
+            />
+          );
+        })
       )}
-      <div ref={end} />
+      <div className="plugins-end" ref={end} />
     </>
   );
 };
 
-export const Plugins = ({ plugins }: { plugins: PluginsState }) => (
-  <div className="pane settings-pane">
-    <div className="settings-scroll">
-      <div className="settings plugins">
-        {plugins.composio ? (
-          <>
-            <Catalog connecting={plugins.connecting} />
+export const Plugins = ({ state }: { state: AppState }) => {
+  const { hosts, plugins } = state;
+  const list = useConnectors();
+  const failure = connectors.useFailure("list", null);
+  const [search, setSearch] = useState("");
+  const scroller = useRef<HTMLDivElement>(null);
+  const found = list?.filter(({ id, name }) => named(search, name, id));
+  const server = Boolean(hosts.find(({ self }) => self)?.server);
+  return (
+    <div className="pane settings-pane">
+      <div className="settings-scroll" ref={scroller}>
+        <div className="settings plugins">
+          <input
+            aria-label="Search apps"
+            className="plugins-search"
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            placeholder="Search apps"
+            value={search}
+          />
+          <div className="plugins-grid">
+            {found ? (
+              found.map((connector) => (
+                <ConnectorTile connector={connector} key={connector.id} />
+              ))
+            ) : failure ? (
+              <p className="plugins-note text-destructive">{failure}</p>
+            ) : (
+              <PlaceholderTiles count={4} />
+            )}
+            {plugins.composio ? (
+              <ComposioTiles
+                alone={!found?.length}
+                connecting={plugins.connecting}
+                own={
+                  new Set(
+                    list?.filter(({ catalog }) => catalog).map(({ id }) => id),
+                  )
+                }
+                search={search}
+              />
+            ) : found && !found.length ? (
+              <NoApps />
+            ) : null}
+          </div>
+          {plugins.composio ? (
             <SettingsSection title="Composio">
               <SettingRow
                 action={
@@ -355,11 +358,18 @@ export const Plugins = ({ plugins }: { plugins: PluginsState }) => (
                 label="API key"
               />
             </SettingsSection>
-          </>
-        ) : (
-          <ComposioKey />
-        )}
+          ) : (
+            <ComposioKey server={server} />
+          )}
+          <AddConnector
+            onAdded={() => {
+              // Where the one added shows.
+              setSearch("");
+              scroller.current?.scrollTo({ behavior: "smooth", top: 0 });
+            }}
+          />
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};

@@ -1,0 +1,92 @@
+/* The address a sign-in ended on, under its app. */
+.finish-sign-in {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.plugin > .finish-sign-in {
+  padding: 2px 10px 8px;
+}
+
+.card .finish-sign-in {
+  margin-top: 8px;
+}
+
+/* Adding a connector: the last row of the page, over the apps as they scroll
+   under it, which fade where they meet it. */
+.connector-add {
+  background: linear-gradient(to bottom, transparent, var(--background-0) 20px);
+  bottom: 0;
+  margin: 12px 0 -40px;
+  padding: 20px 0 12px;
+  pointer-events: none;
+  position: sticky;
+}
+
+.connector-add > * {
+  pointer-events: auto;
+}
+
+.connector-form {
+  /* All of it in the window, within what is around it above. */
+  max-height: calc(100vh - var(--titlebar) - 44px);
+  overflow-y: auto;
+  padding-block: 4px 10px;
+}
+
+/* No row has an action, so the fields end where the buttons do. */
+@media (min-width: 768px) {
+  .connector-form .setting-row {
+    grid-template-columns: 128px minmax(0, 1fr);
+  }
+}
+
+.connector-form .connector-lines {
+  align-items: start;
+}
+
+.connector-lines > .setting-label {
+  min-height: 28px;
+}
+
+.connector-header {
+  align-items: center;
+  display: grid;
+  gap: 6px;
+  grid-template-columns: 2fr 3fr auto;
+  margin-bottom: 6px;
+}
+
+.connector-args {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  display: block;
+  field-sizing: content;
+  max-height: 160px;
+  outline: none;
+  padding: 5px 10px;
+  resize: none;
+  width: 100%;
+}
+
+.connector-args:focus-visible {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus) 50%, transparent);
+}
+
+.connector-foot {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  padding-top: 4px;
+}
+
+.connector-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  margin-left: auto;
+}

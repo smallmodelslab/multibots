@@ -140,13 +140,18 @@ export const useFeatureHold = (feature: string) => {
 // Every bot, oldest first; null until they are known.
 export const useBots = () => useEntry<Bot[]>(botsKey) ?? null;
 
-// Why the bots could not be read the last time.
-const watchBots = (listener: () => void) => store.watch(botsKey, listener);
-export const useBotsFailure = () =>
-  useSyncExternalStore(watchBots, () => {
-    const failure = store.failure(botsKey);
+// Why an entry could not be read the last time.
+const useFailure = (key: string) => {
+  const subscribe = useCallback(
+    (listener: () => void) => store.watch(key, listener),
+    [key],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const failure = store.failure(key);
     return failure ? messageOf(failure.error) : null;
   });
+};
+export const useBotsFailure = () => useFailure(botsKey);
 
 export const useBotDetail = (botId: string | null) =>
   useEntry<BotDetail | null>(botId ? botKey(botId) : null);
@@ -156,7 +161,8 @@ export const useWhiteboard = (botId: string) =>
 
 // A feature's commands, as its window asks them, about a bot or about none:
 // `call` asks one now, and `use` shows what one answers, asked again whenever
-// its server says that changed; undefined until it is known.
+// its server says that changed; undefined until it is known. `useFailure`
+// says why it could not be read the last time.
 export const featureClient = <C extends FeatureCommands>(feature: string) => ({
   call: <K extends keyof C & string>(
     name: K,
@@ -172,4 +178,9 @@ export const featureClient = <C extends FeatureCommands>(feature: string) => ({
     botId?: string,
   ) =>
     useEntry<C[K]["result"]>(featureKey(feature, name, botId ?? null, input)),
+  useFailure: <K extends keyof C & string>(
+    name: K,
+    input: C[K]["input"],
+    botId?: string,
+  ) => useFailure(featureKey(feature, name, botId ?? null, input)),
 });
