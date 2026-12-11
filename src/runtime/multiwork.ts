@@ -206,6 +206,10 @@ export const wakeText = (wake: Envelope) => {
           "The coding agents you started in Multifactory have stopped. Each one's state says how: idle once it stopped working, failed when it never started (its error says why), removed when Multifactory lists it no longer, and anything else when it was still going a day after it started. Before you tell the user, read what each one that has a session did in its T3 thread (multiwork_multifactory_call with t3_thread_read: the session's last part is the threadId, its first part the computer), and name each thread by its title in what you write.",
           `The agents ${data(wake.agents)}`,
         ];
+      default:
+        // A kind a newer Multiwork sends that this runtime has no words for: the bot reads the
+        // wake whole, where throwing here had Multiwork send it again for a week.
+        return [`Multiwork woke you. What happened ${data(wake)}`];
     }
   })();
   return [
