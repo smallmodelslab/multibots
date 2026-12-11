@@ -182,6 +182,17 @@ const untracked = new Set<Command["type"]>([
   "whiteboard.save",
 ]);
 
+// What analytics calls a command a GUI asked, and null for one it leaves out:
+// a feature's by its own name.
+const trackedAs = (command: Command) => {
+  if (command.type !== "feature")
+    return untracked.has(command.type) ? null : command.type;
+  const feature = features.find(({ name }) => name === command.feature);
+  return !feature || feature.quiet?.includes(command.name as never)
+    ? null
+    : `${command.feature}.${command.name}`;
+};
+
 // A GUI connected over the socket, by the name it gave, with what it says it
 // can do beyond its protocol, by name. One of a protocol this runtime doesn't
 // speak may only ask it to `update`.
@@ -1128,10 +1139,10 @@ export const serve = async (again: string[]) => {
   // What a GUI asks, the user's actions recorded by name and outcome.
   const all: Omit<Runtime, keyof typeof earlyMethods | "windowCan"> = {
     state: () => state(),
-    call: ((command: Command) =>
-      untracked.has(command.type)
-        ? route(command)
-        : tracked(command.type, () => route(command))) as never,
+    call: ((command: Command) => {
+      const action = trackedAs(command);
+      return action ? tracked(action, () => route(command)) : route(command);
+    }) as never,
     setServer: (on) => tracked("server", () => setServer(on)) as never,
     signIn: () => tracked("sign-in", () => chatgpt.signIn()) as never,
     signOut: () => tracked("sign-out", () => chatgpt.signOut()) as never,

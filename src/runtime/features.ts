@@ -386,6 +386,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
       at: { botId?: string; host: FeatureHost },
     ) => Promise<C[K]["result"]>;
   };
+  // Those of its commands no press of the user's asks, such as what only
+  // reads, which analytics leaves out.
+  quiet?: (keyof C & string)[];
   // The kinds of card it shows, by kind.
   cards?: { [kind: string]: CardKind<never> };
   // What it keeps of a bot brought over from Grok Bot, from its recipe, in

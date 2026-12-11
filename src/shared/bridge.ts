@@ -79,6 +79,12 @@ export type Bridge = Remote<RuntimeMethods> & {
   call: <K extends CommandName>(
     command: { type: K } & Commands[K]["args"],
   ) => Promise<ResultOf<K>>;
+  // Asks a feature's part in the app itself (src/main/feature.ts).
+  appFeature: (
+    feature: string,
+    name: string,
+    input: unknown,
+  ) => Promise<unknown>;
   runtime: () => Promise<RuntimeStatus>;
   // Tries again to get the runtime going after it failed.
   retryRuntime: () => Promise<void>;

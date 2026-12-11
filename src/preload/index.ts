@@ -28,6 +28,8 @@ const runtime = Object.fromEntries(
 
 const bridge: Bridge = {
   ...runtime,
+  appFeature: (feature, name, input) =>
+    ipcRenderer.invoke("multibots:app-feature", feature, name, input),
   call: (command) => ipcRenderer.invoke("multibots:call", command),
   checkForUpdate: () => ipcRenderer.invoke("multibots:update-check"),
   installUpdate: () => ipcRenderer.invoke("multibots:update-install"),

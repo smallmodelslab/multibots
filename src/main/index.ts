@@ -29,7 +29,12 @@ import {
   serializeError,
   type ClientLogFields,
 } from "@wrkrsh/client-log";
-import type { Command, RuntimeState } from "@wrkrsh/multibots-runtime";
+import {
+  featuresHold,
+  type Change,
+  type Command,
+  type RuntimeState,
+} from "@wrkrsh/multibots-runtime";
 import { Connection, dataFolder } from "@wrkrsh/multibots-runtime/connect";
 import { ensureRuntime } from "@wrkrsh/multibots-runtime/install";
 import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
@@ -39,6 +44,8 @@ import {
   type AppState,
   type RuntimeStatus,
 } from "../shared/bridge";
+import type { AppCommands, AppHost } from "./feature";
+import { features } from "./features/index";
 import { linkIn, links, takeLinks } from "./links";
 import appIconPath from "../../build/icon.png?asset";
 
@@ -175,6 +182,40 @@ const pushState = () => {
   if (runtimeState) broadcast("multibots:state", state());
 };
 
+// What the features do in the app (./feature.ts): each hears the bots change,
+// and answers its own part of the window.
+const changeListeners = new Set<(change: Change) => void>();
+const tellFeatures = (change: Change) => {
+  for (const listener of changeListeners) listener(change);
+};
+const featureCommands = new Map<string, AppCommands>();
+const startFeatures = () => {
+  for (const { name, start } of features) {
+    const host: AppHost = {
+      call: async (command) => {
+        const connection = await connected();
+        const hold =
+          command.type === "feature"
+            ? featuresHold(runtimeState?.hosts ?? [])
+            : null;
+        if (hold) throw new Error(hold);
+        return connection.call("call", command) as never;
+      },
+      error: (msg, fields) => logError(name, msg, fields),
+      hosts: () => runtimeState?.hosts ?? [],
+      onChange: (listener) => void changeListeners.add(listener),
+      open: opened.open,
+      window: () => [...windows][0] ?? null,
+    };
+    // One that fails is left out, and the rest of the app stays.
+    try {
+      featureCommands.set(name, start(host) ?? {});
+    } catch (error) {
+      logError(name, "A feature couldn't start in the app.", { error });
+    }
+  }
+};
+
 // Credentials the app sealed before the runtime, with safeStorage, which
 // only this app's identity opens: opened once and handed to the runtime,
 // which seals them its own way. One that doesn't open is handed as such:
@@ -248,9 +289,10 @@ const reach = () =>
           runtimeState = next;
           pushState();
         });
-        connection.on("change", (change) =>
-          broadcast("multibots:change", change),
-        );
+        connection.on("change", (change) => {
+          broadcast("multibots:change", change);
+          tellFeatures(change);
+        });
         connection.on("open", (url) => {
           if (/^https?:\/\//.test(url)) void shell.openExternal(url);
         });
@@ -264,6 +306,7 @@ const reach = () =>
         runtime = connection;
         setStatus({ step: "connected" });
         pushState();
+        tellFeatures({ botId: null });
         return;
       } catch (error) {
         logError("runtime", "Multibots' runtime could not be reached.", {
@@ -417,6 +460,16 @@ const start = () => {
       );
     },
   );
+  // What a feature's window asks of its part in the app.
+  ipcMain.handle(
+    "multibots:app-feature",
+    (_event, feature: string, name: string, input: unknown) => {
+      const commands = featureCommands.get(feature);
+      if (!commands || !Object.hasOwn(commands, name))
+        throw new Error(`The app has no ${feature} ${name}.`);
+      return commands[name]!(input as never);
+    },
+  );
   // The window has drawn the app, also after a reload: the release works.
   ipcMain.on("multibots:ready", (event) => {
     updates().ready();
@@ -487,6 +540,7 @@ const start = () => {
   });
 
   setMenu();
+  startFeatures();
   if (!windows.size) createWindow();
   void reach();
   void takeLinks().catch((error: unknown) =>
