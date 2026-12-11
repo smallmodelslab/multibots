@@ -338,6 +338,9 @@ export type CallableModel = {
   contextWindow: number;
   model: ReturnType<typeof wrapLanguageModel>;
   providerOptions: ProviderOptions;
+  // Its options for a question on the side that takes little thought; those
+  // of a run without them.
+  quick?: ProviderOptions;
   tools: ToolSet;
   // What of its messages is kept between runs, for whatever model reads them
   // next; all of it without one.
@@ -370,6 +373,14 @@ export const chatgptModel = (
       promptCacheKey: cacheKey,
       reasoningEffort: model.effort,
       reasoningSummary: "auto",
+      store: false,
+      textVerbosity: "low",
+    },
+  },
+  quick: {
+    openai: {
+      promptCacheKey: `${cacheKey} quick`,
+      reasoningEffort: "low",
       store: false,
       textVerbosity: "low",
     },

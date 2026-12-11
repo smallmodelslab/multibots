@@ -837,7 +837,10 @@ export const notesWindow: WindowFeature = {
   ended, with what was said in it.
 - **A tool the bot already has**, its own or an app's, is stood in for by
   `wrap(tools, run)`, given every tool of the run and answering with those it
-  has in their place: to ask the user first, or keep what was done.
+  has in their place: to ask the user first, or keep what was done. What it
+  calls of the tool it stands in for is reviewed as below, and may wait for
+  the user, who then has the whole called anew: so call that before anything
+  else is done.
 - **The user's apps** are reached with `host.plugins`: `run` runs a tool of
   Composio's, once, `upload` holds a file for one, and `apps` lists those
   connected, with the ones that need a new sign-in. Each computer has its
@@ -852,6 +855,21 @@ export const notesWindow: WindowFeature = {
   fails with why it wasn't, which the draft then says and waits; or with
   `MaybeSent` when it can't tell. `with` carries what only it needs, such as
   the thread a message answers.
+- **What a bot does is reviewed** before it is done: a feature with `review`
+  is asked about each call of a run's tools, every feature's and the bot's
+  own, and lets it run, refuses it with why, or asks the user with a card of
+  a kind that has `goes`. The run ends there, kept with the bot
+  (`src/runtime/review.ts`), so the bot answers and runs meanwhile, and goes
+  on from the same call once the user answers, after a restart too, on the
+  server that asked while it is online. A call cut off as it was done is never
+  done again by itself. `harmless` names the feature's tools, or what they are
+  given, that only read what is the bot's or only show the user a card, so no
+  review is spent on them; any other tool needs nothing and is reviewed.
+  What a feature does itself, in a tool's place or otherwise, isn't: ask
+  `run.allows(tool, input)` first, which answers whether the reviews let it
+  go ahead without the user, as a message sent with no draft does. Outside a
+  run, as in a routine's check, no one can be asked: there `host.shell` runs
+  nothing on a computer a feature's `unattended` says why not of.
 - **What it keeps** is JSON named for it: `<name>.json`, `<name>.sealed`,
   sealed with each server's own key, or `<name>.<key>.sealed` where each of
   several secrets changes on its own, and files under `<name>/`, which `list`

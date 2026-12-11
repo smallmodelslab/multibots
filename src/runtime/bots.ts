@@ -2,6 +2,7 @@ import {
   generateText,
   stepCountIs,
   type ModelMessage,
+  type ToolResultPart,
   type ToolSet,
   type UserContent,
 } from "ai";
@@ -88,10 +89,12 @@ import {
   featureSet,
   fireCommand,
   type BotCommand,
+  type Action,
   type Feature,
   type FeatureHost,
   type Features,
   type NewBot,
+  type Reviewed,
   type RoutineEvent,
 } from "./features";
 import { features as everyFeature } from "./features/index";
@@ -101,6 +104,15 @@ import type { MailDraft, Multiwork, RosterBot } from "./multiwork";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { deleted, type Replica } from "./replica";
+import {
+  closing,
+  doable,
+  pausedStep,
+  results,
+  reviewed,
+  type Ask,
+  type Paused,
+} from "./review";
 import { tooMuch } from "./route";
 import {
   askedText,
@@ -156,7 +168,8 @@ type Saved = Pick<
 // given it, its term, which every server's copy of it goes by
 // (src/runtime/replica.ts). Multiwork's wakes taken, by id, are kept in the
 // same write as the inbox they reach, with the account each came from and
-// the bot's answer until Multiwork has it as mail.
+// the bot's answer until Multiwork has it as mail. Its runs that wait for the
+// user to answer their cards are kept apart from its context (./review.ts).
 type RunState = {
   context: ModelMessage[];
   inbox: { id: string; content: UserContent }[];
@@ -169,6 +182,7 @@ type RunState = {
   wakes: { [wakeId: string]: Wake };
   // What the features last told it, by feature (`Run.told`).
   told: { [feature: string]: unknown };
+  paused: Paused[];
   held: string | null;
   term: number;
 };
@@ -309,18 +323,18 @@ const withDraft = (message: Message, draft: Draft): Message => ({
 });
 
 // A run's tools with those its features give, but one named as a tool it
-// has, which is told; as the features wrap them.
+// has, which is told.
 const withTools = (
-  features: Pick<Awaited<ReturnType<Features["forRun"]>>, "tools" | "wrap">,
+  given: ToolSet,
   tools: ToolSet,
   onError: (error: unknown) => void,
 ): ToolSet => {
-  for (const name in features.tools)
+  for (const name in given)
     if (name in tools)
       onError(
         new Error(`A feature gives a tool named ${name}, which bots have.`),
       );
-  return features.wrap({ ...features.tools, ...tools });
+  return { ...given, ...tools };
 };
 
 // Whether one copy of a card says more than another: the one that changed
@@ -504,11 +518,19 @@ const answersOf = (id: string | undefined): Answers | null => {
 };
 // The feature's own name for such a wake.
 const wakeNameOf = (id: string) => id.split(":").slice(3).join(":");
+// Whether what a run read is the user's own messages alone.
+const byUser = (reading: string[]) =>
+  reading.length > 0 && reading.every((id) => id.startsWith(ownMessage));
+// The user answered the cards a run waits for, by that run's id: read alone,
+// it goes on.
+const answered = "answered:";
+const answeredText =
+  "The user answered a card of yours that asked before doing something: what came of it is among your cards.";
+const alone = [answered, importSetup, multiworkWake];
 // What a run reads together: wakes of the same kind. Those that run alone are
 // each of their own.
 const kindOf = (id: string) => {
-  if (id.startsWith(importSetup) || id.startsWith(multiworkWake) || looks(id))
-    return id;
+  if (alone.some((each) => id.startsWith(each)) || looks(id)) return id;
   const answers = answersOf(id);
   return answers ? `${answers.feature}:${answers.about}` : "";
 };
@@ -517,6 +539,19 @@ const keepWakesMs = 30 * 24 * 3_600_000;
 // The answer of a bot that wrote texts for the user to send and whose run
 // ended with no reply.
 const wroteTexts = "Here’s what I wrote for you to send.";
+// How long a question on the side may take.
+const quickMs = 60_000;
+// How much of what a run began with is kept of it, in characters.
+const maxWoken = 4000;
+
+// What the user wrote, or a wake said, without its images.
+const wordsOf = ({ content }: ModelMessage) =>
+  typeof content === "string"
+    ? content
+    : content
+        .flatMap((part) => (part.type === "text" ? [part.text] : []))
+        .join("\n\n");
+
 // How long what Multiwork didn't take waits to be sent again.
 const mailRetryMs = 60_000;
 
@@ -574,6 +609,8 @@ export class Bots {
   private readonly mailRetry = new Map<string, number>();
   // The drafts whose Macs are being asked to send them, by their ids.
   private readonly sending = new Set<string>();
+  // The cards shown for calls of a step that has yet to end.
+  private readonly asking = new Set<string>();
   // What the bots other servers write are doing, as those servers say.
   // By bot, by the server saying it, as a server that held a bot before
   // may still say so after the one holding it now.
@@ -971,6 +1008,7 @@ export class Bots {
       events: [],
       held: null,
       inbox: [],
+      paused: [],
       reading: null,
       reply: null,
       runs: {},
@@ -1046,7 +1084,10 @@ export class Bots {
     this.sendMail();
     this.sendDrafts();
     if (!this.started || this.closed) return;
-    for (const [botId, bot] of this.bots) this.checkEvents(botId, bot);
+    for (const [botId, bot] of this.bots) {
+      this.checkEvents(botId, bot);
+      if (bot.paused.length) this.later(botId, () => this.goOn(botId, bot));
+    }
     for (const look of this.features.tick()) {
       this.runs.add(look);
       void look.finally(() => this.runs.delete(look));
@@ -1072,6 +1113,10 @@ export class Bots {
       )
         next = Math.min(next, now + tickMs);
       else if (bot.held) next = Math.min(next, now + 60_000);
+      if (mine)
+        for (const { closed, until } of bot.paused)
+          if (until !== null && !closed)
+            next = Math.min(next, Math.max(until, now + tickMs));
       for (const { enabled, nextRunAt } of bot.routines)
         if (enabled && nextRunAt !== null)
           // One due that another server runs is looked at again in a while,
@@ -1211,9 +1256,11 @@ export class Bots {
         // Its run ended with no reply, which the text goes to the user in.
         bot.wakes[wake]?.mail === null &&
         due(wake, account) &&
-        ![...(bot.reading ?? []), ...bot.inbox.map(({ id }) => id)].includes(
-          `${multiworkWake}${wake}`,
-        )
+        ![
+          ...(bot.reading ?? []),
+          ...bot.inbox.map(({ id }) => id),
+          ...bot.paused.flatMap(({ reading }) => reading),
+        ].includes(`${multiworkWake}${wake}`)
       )
         answers.set(wake, wroteTexts);
     }
@@ -1462,6 +1509,8 @@ export class Bots {
     kind: string,
     data: D,
     fenced?: () => boolean,
+    // Told its id before the user can answer it.
+    made?: (cardId: string) => void,
   ): Promise<Card<D>> {
     const bot = this.bot(botId);
     const found = this.features.kinds.get(kind);
@@ -1478,6 +1527,7 @@ export class Bots {
       state: found.kind.decide ? "waiting" : "done",
       text: "",
     };
+    made?.(card.id);
     card.text = found.kind.text(card);
     const message = withCards(
       {
@@ -1523,6 +1573,93 @@ export class Bots {
       },
     );
     if (!kept) throw new Error("That bot is gone.");
+  }
+
+  // What a card that asks for a run says of its call, once it is done.
+  private goes(bot: Record, cardId: string): true | string {
+    const card = this.card(bot, cardId);
+    return card?.state === "done"
+      ? (this.features.kinds.get(card.kind)?.kind.goes?.(card) ??
+          "It can't be told what the user answered.")
+      : "The card that asked the user is gone.";
+  }
+
+  private card(bot: Record, cardId: string) {
+    for (const { cards } of bot.messages) {
+      const card = cards?.find(({ id }) => id === cardId);
+      if (card) return card;
+    }
+  }
+
+  // Closes cards that asked for a run and weren't answered.
+  private async closeCards(
+    botId: string,
+    bot: Record,
+    which: (card: Card) => boolean,
+  ) {
+    for (const { cards, id } of bot.messages)
+      for (const card of cards ?? [])
+        if (
+          card.state === "waiting" &&
+          this.features.kinds.get(card.kind)?.kind.goes &&
+          which(card)
+        )
+          await this.putCard(botId, bot, id, card.id, (now) =>
+            now.state === "waiting"
+              ? { ...now, choice: "expired", state: "done" }
+              : now,
+          );
+  }
+
+  // Has the bot go on with each run that waits whose cards are all answered,
+  // or closed as their time is up, by the server writing it.
+  private async goOn(botId: string, bot: Record) {
+    if (!this.mine(botId) || this.bots.get(botId) !== bot) return;
+    const now = Date.now();
+    for (const { calls, closed, id, until } of [...bot.paused]) {
+      const key = `${answered}${id}`;
+      if (
+        closed ||
+        bot.reading?.includes(key) ||
+        bot.inbox.some((each) => each.id === key)
+      )
+        continue;
+      if (until !== null && until <= now)
+        await this.closeCards(botId, bot, (card) =>
+          calls.some(({ cardId }) => cardId === card.id),
+        );
+      if (
+        calls.every(({ cardId }) => this.card(bot, cardId)?.state !== "waiting")
+      )
+        await this.wake(botId, bot, answeredText, key);
+    }
+  }
+
+  // Runs that wait, those `which` says, no longer do.
+  private letGo(bot: Record, which: (key: string) => boolean) {
+    for (const paused of bot.paused)
+      if (which(`${answered}${paused.id}`)) paused.closed = true;
+  }
+
+  // The run that waited which what the bot reads takes on again.
+  private takenOn(bot: Record) {
+    const [first] = bot.reading ?? [];
+    return bot.paused.find(({ id }) => first === `${answered}${id}`);
+  }
+
+  // What its run reads, or read before it waited for the user.
+  private reads(bot: Record) {
+    return this.behind(bot, bot.reading ?? []);
+  }
+
+  // Ids of its inbox, what a run that waits read in place of its own.
+  private behind(bot: Record, ids: string[]) {
+    return ids.flatMap(
+      (key) =>
+        bot.paused.find(({ id }) => key === `${answered}${id}`)?.reading ?? [
+          key,
+        ],
+    );
   }
 
   // Keeps a card as `change` makes it, saying so in plain words, later than
@@ -1819,6 +1956,7 @@ export class Bots {
             },
           ]
         : [],
+      paused: [],
       reading: null,
       reply: null,
       runs: {},
@@ -1931,7 +2069,8 @@ export class Bots {
   // The feature whose wake the bot answers now, or will next: null for its
   // conversation.
   private nextAnswers(bot: Record) {
-    return answersOf(bot.reading?.[0] ?? bot.inbox[0]?.id);
+    const [first] = bot.reading ?? bot.inbox.slice(0, 1).map(({ id }) => id);
+    return answersOf(first && this.behind(bot, [first])[0]);
   }
 
   // The same, when this server has that feature.
@@ -2029,7 +2168,11 @@ export class Bots {
         if (!bot) return null;
         const runs = shown(
           bot.runs,
-          new Set([...(bot.reading ?? []), ...bot.inbox.map(({ id }) => id)]),
+          new Set([
+            ...this.reads(bot),
+            ...bot.inbox.map(({ id }) => id),
+            ...bot.paused.flatMap(({ reading }) => reading),
+          ]),
         );
         return {
           bot: this.view(command.botId, bot),
@@ -2143,10 +2286,19 @@ export class Bots {
             : [];
         if (letGo.length)
           bot.inbox = bot.inbox.filter((each) => !letGo.includes(each));
+        this.letGo(
+          bot,
+          (key) =>
+            letGo.some(({ id }) => id === key) ||
+            Boolean(bot.reading?.includes(key)),
+        );
         if (bot.reading || letGo.length) {
           ended(
             bot.runs,
-            [...(bot.reading ?? []), ...letGo.map(({ id }) => id)],
+            this.behind(bot, [
+              ...(bot.reading ?? []),
+              ...letGo.map(({ id }) => id),
+            ]),
             Date.now(),
             "Stopped.",
           );
@@ -2191,6 +2343,7 @@ export class Bots {
           command.botId,
           bot,
           `The user edited a message. It said: "${excerpt(before)}". It now says: "${text}"`,
+          `${ownMessage}${message.id}`,
         );
         return null;
       }
@@ -2269,6 +2422,17 @@ export class Bots {
           state,
         }));
         if (decided?.wake) await this.wake(botId, bot, decided.wake);
+        if (found.kind.goes && state === "done")
+          if (
+            bot.paused.some(({ calls }) =>
+              calls.some((call) => call.cardId === cardId),
+            )
+          )
+            await this.goOn(botId, bot);
+          // The run it asked for ended before it could wait, as when the
+          // runtime died.
+          else if (!this.asking.has(cardId))
+            await this.wake(botId, bot, answeredText);
         return null;
       }
       case "feature": {
@@ -2517,6 +2681,30 @@ export class Bots {
         ? undefined
         : this.message(bot, command.replyTo);
     const attachments = await attach();
+    // What the bot asked as it answered the user is answered by this: it
+    // goes on from here instead, once it did what they allowed beside it.
+    // What it asked on its own, as in a routine, still waits for them.
+    if (!sender) {
+      const own = bot.reading && !byUser(this.reads(bot));
+      const others = new Set([
+        ...(own ? this.asking : []),
+        ...bot.paused
+          .filter(({ reading }) => !byUser(reading))
+          .flatMap(({ calls }) => calls.map(({ cardId }) => cardId)),
+      ]);
+      const open = bot.paused.filter(
+        ({ calls, reading }) =>
+          byUser(reading) &&
+          calls.some(
+            ({ cardId }) => this.card(bot, cardId)?.state === "waiting",
+          ),
+      );
+      await this.closeCards(command.botId, bot, ({ id }) => !others.has(id));
+      for (const paused of open)
+        if (!doable(paused, (cardId) => this.goes(bot, cardId)))
+          paused.closed = true;
+      await this.goOn(command.botId, bot);
+    }
     const replyTo = replied && {
       messageId: replied.id,
       role: replied.role,
@@ -3157,8 +3345,10 @@ export class Bots {
         feature,
       ),
     ]);
-    return withTools(features, plugins.tools, (error) =>
-      this.options.onError(botId, error),
+    return features.wrap(
+      withTools(features.tools, plugins.tools, (error) =>
+        this.options.onError(botId, error),
+      ),
     );
   }
 
@@ -3172,12 +3362,12 @@ export class Bots {
     looks = false,
   ) {
     return {
+      allows: async (_tool: string, _input: unknown) => false,
       asked: (): string | null => null,
       bot: this.view(botId, bot),
       botId,
       folder: this.folder(botId, "files"),
-      importing: () =>
-        Boolean(bot.reading?.some((id) => id.startsWith(importSetup))),
+      importing: () => this.reads(bot).some((id) => id.startsWith(importSetup)),
       looks,
       reads: (): string[] => [],
       onEnd: (close: () => void) => {
@@ -3299,13 +3489,15 @@ export class Bots {
       if (fenced?.()) return undefined;
       const { context, held, inbox, reading, reply, taken, term, told, wakes } =
         bot;
-      const { events, runs } = bot;
+      const { events, paused, runs } = bot;
       return {
         data: {
           context,
           events,
           held,
           inbox,
+          // Left out with none, as released versions know nothing of it.
+          ...(paused.length && { paused }),
           reading,
           reply,
           runs,
@@ -3313,7 +3505,7 @@ export class Bots {
           term,
           told,
           wakes,
-        } satisfies RunState,
+        } satisfies Partial<RunState>,
         term,
       };
     });
@@ -3330,10 +3522,12 @@ export class Bots {
     if (fenced?.()) return;
     const routines = ended(
       bot.runs,
-      bot.reading ?? [],
+      this.reads(bot),
       Date.now(),
       reply?.role === "error" ? reply.text : undefined,
     );
+    // One that failed before it went on doesn't try again.
+    this.letGo(bot, (key) => Boolean(bot.reading?.includes(key)));
     bot.reading = null;
     bot.reply = reply;
     if (!(await this.save(botId, bot, fenced)).wrote) return;
@@ -3439,6 +3633,7 @@ export class Bots {
     );
     const pin = bot.saved.runsOn?.id;
     const ready = servers.filter((server) => server.ready);
+    const asked = this.askedOn(bot);
     const [least] = (
       pin
         ? servers.filter(({ id }) => id === pin)
@@ -3447,6 +3642,7 @@ export class Bots {
           : servers
     ).sort(
       (a, b) =>
+        Number(b.id === asked) - Number(a.id === asked) ||
         Number(a.cloud) - Number(b.cloud) ||
         a.running - b.running ||
         Number(b.id === this.options.hostId) -
@@ -3475,6 +3671,12 @@ export class Bots {
     return answers
       ? servers.filter((server) => can(server, answers.feature))
       : servers;
+  }
+
+  // The server whose run that waited the bot goes on with next.
+  private askedOn(bot: Record) {
+    const key = bot.reading?.[0] ?? bot.inbox[0]?.id;
+    return bot.paused.find(({ id }) => key === `${answered}${id}`)?.host.id;
   }
 
   // A server is given the bot, in a new term, so nothing the server that
@@ -3581,6 +3783,10 @@ export class Bots {
     const ready = servers.filter(
       ({ id, ready }) => ready && id !== this.options.hostId,
     );
+    // A run that waited goes on where it was, for what its calls name there.
+    const asked = this.askedOn(bot);
+    if (!bot.call && ready.some(({ id }) => id === asked))
+      return this.options.replica.behindOn(asked!, botId) ? "later" : "there";
     if (
       bot.call ||
       servers.find(({ id }) => id === this.options.hostId)?.ready ||
@@ -3723,6 +3929,15 @@ export class Bots {
           ),
         );
         bot.reading = read.map(({ id }) => id);
+        // A run that waited goes on from its own step, once it has its tools.
+        if (this.takenOn(bot)) return;
+        // What closed unanswered is told before anything else is read.
+        for (const each of bot.paused.filter(({ closed }) => closed))
+          bot.context.push(
+            ...each.messages,
+            closing(each, (cardId) => this.goes(bot, cardId)),
+          );
+        bot.paused = bot.paused.filter(({ closed }) => !closed);
         bot.context.push(
           ...read.map(({ content }): ModelMessage => ({
             content,
@@ -3754,6 +3969,15 @@ export class Bots {
       const ends: (() => void)[] = [];
       // Its tabs in Chrome are on the screen too.
       let chromeTurn = null as ReturnType<Computer["turn"]> | null;
+      // The calls of its last step that wait for the user, and that step.
+      const asks: Ask[] = [];
+      let waiting: ModelMessage[] = [];
+      // What the features' reviews make of a call, once the run reads.
+      let check = null as
+        | ((
+            call: Pick<Action, "input" | "messages" | "tool">,
+          ) => Promise<Reviewed>)
+        | null;
       try {
         // What it would answer may be over by now, as a group it has left.
         const kind = kindOf(bot.inbox[0]?.id ?? "");
@@ -3763,6 +3987,7 @@ export class Bots {
           !(await this.features.wanted(answers, botId))
         ) {
           bot.inbox = bot.inbox.filter(({ id }) => kindOf(id) !== kind);
+          this.letGo(bot, (key) => key === kind);
           if (!(await this.save(botId, bot, fenced)).wrote) break;
           continue;
         }
@@ -3775,6 +4000,7 @@ export class Bots {
             about,
             contextWindow,
             keep = (all: ModelMessage[]) => all,
+            quick,
             tools: hosted,
             ...model
           },
@@ -3790,14 +4016,17 @@ export class Bots {
           this.features.forRun(
             () => ({
               ...this.begun(botId, bot, abort.signal, setWorking, looking),
+              allows: async (tool, input) =>
+                !(await check?.({ input, messages: [], tool })),
               asked: () => {
-                const ids = bot.reading ?? [];
-                return ids.length &&
-                  ids.every((id) => id.startsWith(ownMessage))
-                  ? ids.map((id) => id.slice(ownMessage.length)).join(" ")
+                const ids = this.reads(bot);
+                return byUser(ids)
+                  ? [...new Set(ids)]
+                      .map((id) => id.slice(ownMessage.length))
+                      .join(" ")
                   : null;
               },
-              reads: () => bot.reading?.map(wakeNameOf) ?? [],
+              reads: () => this.reads(bot).map(wakeNameOf),
               onEnd: (close) => ends.push(close),
               show: (files, text) => this.showFiles(botId, files, text, fenced),
             }),
@@ -3823,7 +4052,17 @@ export class Bots {
         take(contextWindow);
         begin();
         if (!bot.reading) break;
-        if (!begun) {
+        // A run that waited for the user goes on from where it was.
+        const waited = this.takenOn(bot);
+        const woken =
+          waited?.woken ??
+          bot.context
+            .filter(({ role }) => role === "user")
+            .slice(-bot.reading.length)
+            .map(wordsOf)
+            .join("\n\n")
+            .slice(0, maxWoken);
+        if (!begun && !waited) {
           // Before all it reads: of that, it has the first in any case.
           const at = bot.context.length - bot.reading.length;
           const content = bot.context[at]!.content as UserContent;
@@ -3841,9 +4080,10 @@ export class Bots {
           // told it again.
           if (!looking) Object.assign(bot.told, features.told);
         }
-        const [first] = bot.reading;
+        const reads = this.reads(bot);
+        const [first] = reads;
         const wakeId =
-          bot.reading.length === 1 && first?.startsWith(multiworkWake)
+          reads.length === 1 && first?.startsWith(multiworkWake)
             ? first.slice(multiworkWake.length)
             : null;
         const wake = wakeId === null ? null : (bot.wakes[wakeId] ?? null);
@@ -3857,13 +4097,145 @@ export class Bots {
         );
         if (abort.signal.aborted) break;
         await this.archive(botId, bot);
-        start = bot.context.length;
         if (!(await this.save(botId, bot, fenced)).wrote) break;
+        const all = withTools(
+          features.tools,
+          {
+            // A look has none of these: each can change something, or takes
+            // what the user is using.
+            ...(looking ? () => ({}) : botTools)({
+              browser: this.options.browser.state().connected
+                ? {
+                    bot: botId,
+                    name: bot.saved.name,
+                    onUse: () => setWorking("Using Chrome"),
+                    send: (command, timeoutMs) => {
+                      chromeTurn ??= computer.turn((waiting) =>
+                        setWorking(waiting ? waitingForScreen : "Using Chrome"),
+                      );
+                      return chromeTurn(
+                        (signal) =>
+                          this.options.browser.send(command, timeoutMs, signal),
+                        (text) => {
+                          throw new Error(text);
+                        },
+                        {
+                          looks: !actsOnPage.has(command.action),
+                          signal: abort.signal,
+                        },
+                      );
+                    },
+                  }
+                : null,
+              folder: this.folder(botId, "files"),
+              here: this.options.hostName,
+              messages: imessage.reads()
+                ? {
+                    draft:
+                      imessage.state() === "ready"
+                        ? (to, text) =>
+                            this.draft(botId, bot, to, text, wakeId, fenced)
+                        : null,
+                    read: imessage,
+                  }
+                : null,
+              others: computer.others(),
+              shell: this.options.shell,
+              repls: () => {
+                setWorking(usingScreen);
+                return (repls ??= computer.repls((waiting) =>
+                  setWorking(waiting ? waitingForScreen : usingScreen),
+                ));
+              },
+              screen: computer.screen() === "ready",
+              regions: computer.regions(),
+              reads: computer.reads(),
+              edits: computer.edits(),
+              onCommand: (command) => runs(bot, command, setWorking),
+              onRecap: async (recap) => {
+                await this.saveConversation(botId, bot, () => ({ recap }));
+              },
+              whiteboard: {
+                view: (signal) => this.viewBoard(botId, signal),
+                edit: async (edit) => {
+                  const made = applyEdit(bot.whiteboard, edit);
+                  await this.draw(botId, made.changed);
+                  return {
+                    added: made.added,
+                    text: describeBoard(bot.whiteboard),
+                  };
+                },
+              },
+            }),
+            ...plugins.tools,
+            ...multiwork.tools,
+            ...hosted,
+          },
+          (error) => this.options.onError(botId, error),
+        );
+        const { review, wrap } = features;
+        // A look has only what changes nothing, so there is nothing to ask.
+        if (review && !looking)
+          check = (call) =>
+            review({
+              ...call,
+              conversation: () => bot.messages,
+              quick: async (system, prompt) => {
+                const { text } = await generateText({
+                  abortSignal: AbortSignal.any([
+                    abort.signal,
+                    AbortSignal.timeout(quickMs),
+                  ]),
+                  maxRetries: 1,
+                  model: model.model,
+                  prompt,
+                  providerOptions: quick ?? model.providerOptions,
+                  system,
+                });
+                return text;
+              },
+              woken,
+            });
+        // It does what the user allowed, and goes on from that as from any
+        // step.
+        let seen: ModelMessage | null = null;
+        if (waited) {
+          const { host } = waited;
+          seen = await results(waited, (cardId) => this.goes(bot, cardId), {
+            // What a call names may be on the server it was asked on.
+            ...(host.id !== this.options.hostId && {
+              instead: `The user allowed this on ${host.name}, but this run is on ${this.options.hostName} now, so it wasn't done. If it can be done here, call it again.`,
+            }),
+            keep: async (done) => {
+              waited.begun = {
+                done: [
+                  ...(waited.begun?.done ?? []),
+                  ...withScreens([{ content: done, role: "tool" }], 0).flatMap(
+                    ({ content }) => content as ToolResultPart[],
+                  ),
+                ],
+              };
+              return (await this.save(botId, bot, fenced)).wrote;
+            },
+            signal: abort.signal,
+            tools: all,
+            wrap,
+          });
+          if (!seen) break;
+          await this.options.replica.scan(botId);
+          if (abort.signal.aborted || fenced()) break;
+          bot.context.push(...waited.messages, ...withScreens([seen], 0));
+          bot.paused = bot.paused.filter((each) => each !== waited);
+          bot.reading = waited.reading;
+          if (!(await this.save(botId, bot, fenced)).wrote) break;
+        }
+        start = bot.context.length;
+        const read = seen ? [...bot.context.slice(0, -1), seen] : bot.context;
         const result = await generateText({
           ...model,
           abortSignal: abort.signal,
           messages: await withImages(
-            fits(bot.context, contextWindow, bot.reading?.length),
+            fits(read, contextWindow, bot.reading?.length),
             this.folder(botId, "files"),
             this.options.disk,
           ),
@@ -3875,7 +4247,7 @@ export class Bots {
               shownScreens,
             ),
           }),
-          stopWhen: stepCountIs(100),
+          stopWhen: [stepCountIs(100), () => asks.length > 0],
           system: this.instructions(
             botId,
             bot,
@@ -3892,86 +4264,39 @@ export class Bots {
               .join("\n\n"),
             wake ? "mail" : answers ? "feature" : "chat",
           ),
-          tools: withTools(
-            features,
-            {
-              // A look has none of these: each can change something, or takes
-              // what the user is using.
-              ...(looking ? () => ({}) : botTools)({
-                browser: this.options.browser.state().connected
-                  ? {
-                      bot: botId,
-                      name: bot.saved.name,
-                      onUse: () => setWorking("Using Chrome"),
-                      send: (command, timeoutMs) => {
-                        chromeTurn ??= computer.turn((waiting) =>
-                          setWorking(
-                            waiting ? waitingForScreen : "Using Chrome",
-                          ),
-                        );
-                        return chromeTurn(
-                          (signal) =>
-                            this.options.browser.send(
-                              command,
-                              timeoutMs,
-                              signal,
-                            ),
-                          (text) => {
-                            throw new Error(text);
-                          },
-                          {
-                            looks: !actsOnPage.has(command.action),
-                            signal: abort.signal,
-                          },
-                        );
-                      },
-                    }
-                  : null,
-                folder: this.folder(botId, "files"),
-                here: this.options.hostName,
-                messages: imessage.reads()
-                  ? {
-                      draft:
-                        imessage.state() === "ready"
-                          ? (to, text) =>
-                              this.draft(botId, bot, to, text, wakeId, fenced)
-                          : null,
-                      read: imessage,
-                    }
-                  : null,
-                others: computer.others(),
-                shell: this.options.shell,
-                repls: () => {
-                  setWorking(usingScreen);
-                  return (repls ??= computer.repls((waiting) =>
-                    setWorking(waiting ? waitingForScreen : usingScreen),
-                  ));
-                },
-                screen: computer.screen() === "ready",
-                regions: computer.regions(),
-                reads: computer.reads(),
-                edits: computer.edits(),
-                onCommand: (command) => runs(bot, command, setWorking),
-                onRecap: async (recap) => {
-                  await this.saveConversation(botId, bot, () => ({ recap }));
-                },
-                whiteboard: {
-                  view: (signal) => this.viewBoard(botId, signal),
-                  edit: async (edit) => {
-                    const made = applyEdit(bot.whiteboard, edit);
-                    await this.draw(botId, made.changed);
-                    return {
-                      added: made.added,
-                      text: describeBoard(bot.whiteboard),
+          // Reviewed as they are called: what a feature does in place of
+          // one, it does outside that.
+          tools: wrap(
+            check
+              ? reviewed(
+                  all,
+                  check,
+                  async (call, { data, feature, kind, until }) => {
+                    if (asks.some(({ callId }) => callId === call.callId))
+                      throw new Error(
+                        "Another part of this call waits for the user. Call it again for this once they answer.",
+                      );
+                    // Taken before its card is there, so no other part is.
+                    const asked: Ask = {
+                      ...call,
+                      cardId: "",
+                      until: until ?? null,
                     };
+                    asks.push(asked);
+                    await this.showCard(
+                      botId,
+                      feature,
+                      kind,
+                      data,
+                      fenced,
+                      (id) => {
+                        asked.cardId = id;
+                        this.asking.add(id);
+                      },
+                    );
                   },
-                },
-              }),
-              ...plugins.tools,
-              ...multiwork.tools,
-              ...hosted,
-            },
-            (error) => this.options.onError(botId, error),
+                )
+              : all,
           ),
           // A step whose every tool call here ran (to a result or an error),
           // which another step follows short of the step limit, is kept
@@ -4001,6 +4326,14 @@ export class Bots {
             if (fenced()) return abort.abort();
             // A look cut short begins again: it changed nothing.
             if (looking) return;
+            // One with calls that wait for the user is kept apart, below.
+            if (asks.length) {
+              waiting = pausedStep(
+                keep(withScreens(step.response.messages, 0)),
+                asks,
+              );
+              return;
+            }
             bot.context.push(...keep(withScreens(step.response.messages, 0)));
             if (!(await this.save(botId, bot, fenced)).wrote) abort.abort();
           },
@@ -4008,6 +4341,34 @@ export class Bots {
         // A run stopped at its last step returns what it had: kept only by
         // a server that still holds the bot.
         if (fenced()) break;
+        if (asks.length) {
+          if (abort.signal.aborted) break;
+          const untils = asks.flatMap(({ until }) => until ?? []);
+          bot.paused = [
+            ...bot.paused,
+            {
+              calls: asks.map(({ callId, cardId, input, tool }) => ({
+                callId,
+                cardId,
+                input,
+                tool,
+              })),
+              host: { id: this.options.hostId, name: this.options.hostName },
+              id: randomUUID(),
+              messages: waiting,
+              reading: bot.reading ?? [],
+              until: untils.length ? Math.min(...untils) : null,
+              woken,
+            },
+          ];
+          bot.reading = null;
+          const { wrote } = await this.save(botId, bot, fenced);
+          if (wrote)
+            for (const { cardId } of asks.splice(0)) this.asking.delete(cardId);
+          // Answered while the step's other calls ran, it goes on at once.
+          this.later(botId, () => this.goOn(botId, bot));
+          continue;
+        }
         bot.context.splice(
           start,
           Infinity,
@@ -4088,6 +4449,13 @@ export class Bots {
           forget().length
         )
           await this.save(botId, bot, fenced);
+        // Stopped before it could wait, it asks nothing.
+        if (asks.length) {
+          await this.closeCards(botId, bot, ({ id }) =>
+            asks.some(({ cardId }) => cardId === id),
+          ).catch((error: unknown) => this.options.onError(botId, error));
+          for (const { cardId } of asks) this.asking.delete(cardId);
+        }
       }
     }
   }

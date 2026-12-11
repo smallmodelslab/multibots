@@ -1,4 +1,4 @@
-import type { ToolSet } from "ai";
+import type { ModelMessage, ToolSet } from "ai";
 import { join } from "node:path";
 import type { z } from "zod";
 
@@ -354,6 +354,10 @@ export type Run = {
   told: unknown;
   // It only looks at what a feature has it look at (`host.look`).
   looks: boolean;
+  // Whether what a feature is to do by itself in the run, said as a tool's
+  // call, goes ahead as the features review it: false for what they would ask
+  // the user about. Once its tools are called.
+  allows: (tool: string, input: unknown) => Promise<boolean>;
   // Aborted when the run is stopped.
   signal: AbortSignal;
   host: FeatureHost;
@@ -386,6 +390,32 @@ export type Run = {
   show: (files: Attachment[], text: string) => Promise<void>;
 };
 
+// A call of one of a run's tools, before it runs.
+export type Action = {
+  tool: string;
+  input: unknown;
+  // The feature whose tool it is says it is harmless (`Feature.harmless`).
+  harmless: boolean;
+  // What the model read before it, the run's own steps included, newest last.
+  messages: ModelMessage[];
+  // What the run began with, as the model read it.
+  woken: string;
+  // The bot's conversation as it is now.
+  conversation: () => Message[];
+  // Asks the run's model something on the side, which thinks little and
+  // answers in words; nothing of it is kept.
+  quick: (system: string, prompt: string) => Promise<string>;
+};
+
+// What a review makes of a call: nothing, and it runs; why it doesn't, which
+// the bot is told; or the card that asks the user first, one of the
+// feature's with `goes`, which closes unanswered at `until`. The run ends
+// there and goes on once every card of its step is answered.
+export type Verdict =
+  | { refuse: string }
+  | { ask: { kind: string; data: unknown; until?: number } }
+  | undefined;
+
 // A kind of card: what it says in plain words, in its state, which the bot's
 // next run is told and a window that doesn't know the kind shows; and what
 // the user deciding it does, left out by a kind that only shows something,
@@ -393,7 +423,10 @@ export type Run = {
 // `done` unless it says the card still waits, and what to wake the bot with,
 // if anything; failing, it leaves the card as it was. It may be asked again
 // for a card whose change could not be kept: what it does goes by the card's
-// id.
+// id. A card a review asks with says by `goes`, once done, whether the call
+// it is about runs, or why not, as the bot is told; closed unanswered, as at
+// its time or when the user sends something else instead, its choice is
+// "expired". Such a card wakes no one: the run that waits goes on.
 export type CardKind<D = unknown> = {
   text: (card: Pick<Card<D>, "choice" | "data" | "state">) => string;
   // The user knows what it shows, as they did it: it marks no bot as unread.
@@ -403,6 +436,7 @@ export type CardKind<D = unknown> = {
     decision: { choice: string; input: unknown },
     at: { botId: string; host: FeatureHost },
   ) => Promise<{ data?: D; state?: Card["state"]; wake?: string } | void>;
+  goes?: (card: Pick<Card<D>, "choice" | "data">) => true | string;
 };
 
 // Something that happened, of a feature's kind of trigger (`on`): what there
@@ -464,6 +498,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // plugins' and the features': one the feature stands in for is put in place
   // of its own, such as with another `execute`. Where several do, the last of
   // them in the list is called first. Failing, it fails the run.
+  // A call it makes of what it stands in for may wait for the user to allow
+  // it, as one by the bot does: so it makes that one first, before it does
+  // anything else, as the whole is called anew once they do.
   wrap?: (tools: ToolSet, run: Run) => ToolSet;
   // What it tells the bot.
   prompt?: (run: Run) => Said | Promise<Said>;
@@ -486,6 +523,19 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
     botId: string;
     host: FeatureHost;
   }) => Promise<boolean>;
+  // Those of its tools whose calls are plainly harmless, all of them or by
+  // what they are given, and run without a review: one that only reads what
+  // is the bot's, or only shows the user a card. Any other is reviewed as
+  // whatever else the bot does.
+  harmless?: { [tool: string]: true | ((input: never) => boolean) };
+  // Reviews each call of a run's tools, every feature's and the bot's own,
+  // before it runs, those of a step at once. One that fails stops the call.
+  // Tools the model's provider runs, such as web search, never come here, nor
+  // does what a feature does in a tool's place (`wrap`).
+  review?: (action: Action, run: Run) => Verdict | Promise<Verdict>;
+  // Why no command may run on this server outside a run, as in a routine's
+  // check, where no one can be asked; nothing when one may.
+  unattended?: (host: FeatureHost) => Promise<string | void>;
   // What windows ask of it (`feature`), by name: about a bot, on the server
   // writing it, in the bot's turn; or about none, on any server.
   commands?: {
@@ -722,12 +772,27 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
   };
 };
 
-const nothing = {
-  about: [] as string[],
-  news: [] as string[],
-  told: {} as { [feature: string]: unknown },
-  tools: {} as ToolSet,
-  wrap: (tools: ToolSet): ToolSet => tools,
+type Given = {
+  about: string[];
+  news: string[];
+  told: { [feature: string]: unknown };
+  tools: ToolSet;
+  // What the features make of a call; null when none reviews any.
+  review: ((action: Omit<Action, "harmless">) => Promise<Reviewed>) | null;
+  wrap: (tools: ToolSet) => ToolSet;
+};
+// A verdict, with the feature whose card asks.
+export type Reviewed =
+  | { refuse: string }
+  | { ask: { feature: string; kind: string; data: unknown; until?: number } }
+  | undefined;
+const nothing: Given = {
+  about: [],
+  news: [],
+  review: null,
+  told: {},
+  tools: {},
+  wrap: (tools) => tools,
 };
 
 // The features of a server: what each is handed, and what they add together.
@@ -783,6 +848,7 @@ export const featureSet = (features: Feature[], base: Base) => {
   const tooled = features.filter(({ tools }) => tools);
   const prompted = features.filter(({ prompt }) => prompt);
   const wrapping = features.filter(({ wrap }) => wrap);
+  const reviewers = features.filter(({ review }) => review);
   const hosts = new Map<string, FeatureHost>();
   const host = (feature: string): FeatureHost => {
     let made = hosts.get(feature);
@@ -845,7 +911,13 @@ export const featureSet = (features: Feature[], base: Base) => {
             .filter((server) => can(server, feature))
             .map(({ cloud, id, name }) => ({ cloud, id, name })),
         routines: { ...base.routines, kinds: triggers },
-        shell: base.shell,
+        shell: async (...command) => {
+          for (const { name, unattended } of features) {
+            const why = await unattended?.(host(name));
+            if (why) throw new Error(why);
+          }
+          return base.shell(...command);
+        },
         asUser: base.asUser,
         sleeps: base.sleeps,
         timeZone: base.timeZone,
@@ -1116,8 +1188,8 @@ export const featureSet = (features: Feature[], base: Base) => {
       // One whose tools are left out, and what any tells the bot, as outside
       // a run.
       without?: string,
-    ): Promise<typeof nothing> => {
-      if (!tooled.length && !prompted.length && !wrapping.length)
+    ): Promise<Given> => {
+      if (![tooled, prompted, wrapping, reviewers].some(({ length }) => length))
         return nothing;
       const run = begun();
       const of = (feature: Feature): Run => ({
@@ -1167,6 +1239,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         ),
       ]);
       const tools: ToolSet = {};
+      const harmless = new Map<string, true | ((input: never) => boolean)>();
       for (const { feature, tools: own } of gave)
         for (const [name, tool] of Object.entries(own)) {
           if (run.looks && !feature.looksWith?.includes(name)) continue;
@@ -1176,13 +1249,34 @@ export const featureSet = (features: Feature[], base: Base) => {
                 `${feature.name} gives a tool named ${name}, which another has.`,
               ),
             );
-          else tools[name] = tool;
+          else {
+            tools[name] = tool;
+            const plain = feature.harmless?.[name];
+            if (plain) harmless.set(name, plain);
+          }
         }
       return {
         about: [
           ...said.map(({ about }) => about),
           ...gave.flatMap(({ failure }) => (failure ? [failure] : [])),
         ].filter(Boolean),
+        review: reviewers.length
+          ? async (call) => {
+              const plain = harmless.get(call.tool);
+              const action = {
+                ...call,
+                harmless:
+                  plain === true || Boolean(plain?.(call.input as never)),
+              };
+              for (const feature of reviewers) {
+                const verdict = await feature.review!(action, of(feature));
+                if (verdict)
+                  return "ask" in verdict
+                    ? { ask: { ...verdict.ask, feature: feature.name } }
+                    : verdict;
+              }
+            }
+          : null,
         news: said.flatMap(({ news }) => (news ? [news] : [])),
         told: Object.fromEntries(
           said.flatMap(({ feature: { name }, told }) =>

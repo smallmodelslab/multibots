@@ -200,6 +200,14 @@ export const claudeModel = (
         toolStreaming: false,
       } satisfies AnthropicLanguageModelOptions,
     },
+    quick: {
+      anthropic: {
+        cacheControl: { type: "ephemeral" },
+        effort: "low",
+        fallbacks: "default",
+        thinking: { type: "adaptive" },
+      } satisfies AnthropicLanguageModelOptions,
+    },
     tools: {
       // Later versions filter what they find with code of their own, whose
       // results come a step late beside calls answered here, which the AI SDK

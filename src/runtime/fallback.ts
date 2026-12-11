@@ -125,6 +125,12 @@ export const unsent = (context: { role: string }[], batch = 1) =>
     ? newest(context, contextBudget, batch)
     : 0;
 
+// What a question on the side is asked with, so that whichever model answers
+// takes its own options for one (`CallableModel.quick`).
+const quick = { multibots: { quick: true } };
+const isQuick = (options: Options["providerOptions"]) =>
+  Boolean(options?.multibots?.quick);
+
 // The bots' models in the user's order, as one: each call goes to the first
 // that answers, with its own options and as much of the conversation as fits
 // it, the newest `batch()` messages of the user's whole. The first that can
@@ -186,7 +192,9 @@ export const fallback = async (
                   ),
                 ]
               : options.prompt,
-          providerOptions: model.providerOptions,
+          providerOptions: isQuick(options.providerOptions)
+            ? (model.quick ?? model.providerOptions)
+            : model.providerOptions,
         });
       },
       () => Boolean(options.abortSignal?.aborted),
@@ -204,5 +212,6 @@ export const fallback = async (
       supportedUrls: {},
     },
     providerOptions: {},
+    quick,
   };
 };
