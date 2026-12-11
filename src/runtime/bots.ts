@@ -2909,7 +2909,9 @@ export class Bots {
         const wake = wakeId === null ? null : (bot.wakes[wakeId] ?? null);
         const multiwork = await this.options.multiwork.forBot(
           botId,
-          wake,
+          wake && wakeId !== null
+            ? { account: wake.account, id: wakeId }
+            : null,
           abort.signal,
         );
         if (abort.signal.aborted) break;

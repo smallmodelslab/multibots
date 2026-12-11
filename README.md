@@ -195,12 +195,15 @@ detail:
   Standard Webhooks secret, kept with the bot so every server that writes it
   publishes the same, and withdraws them when unlinked. Multiwork wakes a bot
   with a signed request to its hook, about an email it is asked about, mail
-  it watches, a pipeline's step or a question answered; the runtime checks
+  it watches, a pipeline's step, a question answered or the coding agents it
+  started in Multifactory having stopped; the runtime checks
   the signature again and that the wake is from the linked account, and
   takes it in the same write as the bot's inbox, once, to run alone. The bot
-  reaches Multiwork's tools as itself, and what it answers is kept with the
-  wake and sent as mail into that conversation, again until Multiwork has
-  it, by a server linked to that account, not to its chat here. A text the
+  reaches Multiwork's tools as itself, each call naming the wake its run
+  answers, so that Multiwork wakes it again in the same conversation for what
+  the run asked the user or started in Multifactory. What it answers is kept
+  with the wake and sent as mail into that conversation, again until
+  Multiwork has it, by a server linked to that account, not to its chat here. A text the
   bot writes for the user to send while it answers one keeps that account and
   that mail: the runtime shows it there, who it is to and what it says, and
   tells what became of it, in a call Multiwork's catalog leaves out so no bot

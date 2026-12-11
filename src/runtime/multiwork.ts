@@ -146,6 +146,17 @@ export type Envelope = {
       answer: string | null;
     }
   | { kind: "task_done"; task: { id: string; title: string } }
+  | {
+      kind: "agents";
+      agents: {
+        id: string;
+        title: string;
+        computer: string | null;
+        state: string;
+        session: string | null;
+        error: string | null;
+      }[];
+    }
 );
 
 // What the bot reads of a wake: what woke it, then what came with it as
@@ -190,11 +201,16 @@ export const wakeText = (wake: Envelope) => {
         ];
       case "task_done":
         return [`The user marked done the task you gave: ${wake.task.title}`];
+      case "agents":
+        return [
+          "The coding agents you started in Multifactory have stopped. Each one's state says how: idle once it stopped working, failed when it never started (its error says why), removed when Multifactory lists it no longer, and anything else when it was still going a day after it started. Before you tell the user, read what each did in its T3 thread, whose id is the last part of its session (multiwork_multifactory_call with t3_thread_read), and name each thread by its title in what you write.",
+          `The agents ${data(wake.agents)}`,
+        ];
     }
   })();
   return [
     ...what,
-    `Your reply is the email Multiwork shows the user${wake.kind === "ask" || wake.kind === "mail_watch" ? ", in that email's conversation" : ""}: write its body in Markdown. If nothing is worth telling the user, reply with nothing.`,
+    `Your reply is the email Multiwork shows the user${wake.kind === "ask" || wake.kind === "mail_watch" ? ", in that email's conversation" : wake.kind === "agents" ? ", in the conversation you started them from" : ""}: write its body in Markdown. If nothing is worth telling the user, reply with nothing.`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -675,6 +691,7 @@ export class Multiwork {
     params: unknown,
     botId: string | null,
     signal?: AbortSignal,
+    wake?: string,
   ) {
     const response = await fetch(`${saved.url}/mcp`, {
       body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
@@ -683,6 +700,7 @@ export class Multiwork {
         authorization: `Bearer ${saved.key}`,
         "content-type": "application/json",
         ...(botId ? { "multiwork-bot": botId } : {}),
+        ...(wake ? { "multiwork-wake": wake } : {}),
       },
       method: "POST",
       signal: signal ?? AbortSignal.timeout(60_000),
@@ -715,6 +733,9 @@ export class Multiwork {
     args: unknown,
     botId: string | null,
     signal?: AbortSignal,
+    // The wake the bot's run answers: what it asks the user and the agents
+    // it starts in Multifactory then wake it in the same conversation.
+    wake?: string,
   ) {
     const result = (await this.rpc(
       saved,
@@ -722,6 +743,7 @@ export class Multiwork {
       { arguments: args, name },
       botId,
       signal,
+      wake,
     )) as { content?: { type: string; text?: string }[]; isError?: boolean };
     const text = (result.content ?? [])
       .map((part) => part.text ?? "")
@@ -853,7 +875,7 @@ export class Multiwork {
   // wake has no send_mail_to_user: its reply is the mail (`answer`).
   async forBot(
     botId: string,
-    wake: { account: string } | null,
+    wake: { account: string; id: string } | null,
     signal: AbortSignal,
   ): Promise<{ tools: ToolSet; about: string }> {
     const saved = this.saved;
@@ -887,7 +909,14 @@ export class Multiwork {
               throw new Error(
                 "This computer's link to Multiwork changed during this run.",
               );
-            return this.tool(saved, each.name, args, botId, abortSignal);
+            return this.tool(
+              saved,
+              each.name,
+              args,
+              botId,
+              abortSignal,
+              wake?.id,
+            );
           },
           inputSchema: jsonSchema(each.inputSchema),
         });
