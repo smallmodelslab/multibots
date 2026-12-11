@@ -512,6 +512,16 @@ export const notesWindow: WindowFeature = {
   note above is kept under it. `text` says the card in plain words, in its
   state: a window, phone or app that doesn't know the kind shows that, and
   for one that waits, that it takes an update to answer.
+- **A message to someone**, such as an email or a chat message, goes out with
+  `run.send(message)`, never by a tool of the feature's own: it waits in the
+  conversation as a draft the user can change and send, or goes out at once
+  for a bot whose drafts they turned off. The feature says how it is sent
+  under a name in its `sends`, which is given the message as the user left it,
+  the bytes of its files as they reviewed them, and an id that is the same
+  however often that message is sent. It settles once the message is sent, and
+  fails with why it wasn't, which the draft then says and waits; or with
+  `MaybeSent` when it can't tell. `with` carries what only it needs, such as
+  the thread a message answers.
 - **What it keeps** is JSON named for it: `<name>.json`, `<name>.sealed`,
   sealed with each server's own key, and files under `<name>/`.
   `host.bot(botId)` keeps them in the bot's folder, which the server writing

@@ -55,6 +55,47 @@ export type NewBot = Commands["bot.create"]["args"] &
     // starts on.
     hello?: { from: string; text: string };
   };
+// A message a bot writes to someone for the user, to go out through one of
+// their apps, such as an email or a chat message.
+export type Outgoing = {
+  // What sends it, by its name in a feature's `sends`, and what that needs
+  // beside what is here, as JSON, such as the thread it answers.
+  by: string;
+  with?: unknown;
+  // Where it goes out, as the user knows it, such as "Gmail".
+  app: string;
+  kind: "chat" | "email";
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject?: string;
+  body: string;
+  // The files that go with it, by their paths in the bot's folder.
+  files?: string[];
+  // What else there is to know of it before it is sent, by its name, such as
+  // when it goes out.
+  more?: [name: string, value: string][];
+  // What of it can't be changed, as whom a reply goes to.
+  fixed?: ("bcc" | "body" | "cc" | "files" | "subject" | "to")[];
+  // The draft it is written in place of, by its id, dropped if it still waits.
+  replaces?: string;
+};
+
+// One as it is sent: as the user left it, with its files as they reviewed
+// them, and an id that stays the same however often this one is sent.
+export type Sent = Omit<Outgoing, "files" | "replaces"> & {
+  id: string;
+  files: { data: Buffer; name: string; type: string }[];
+};
+
+// Sends one, and settles once it is sent, with what the bot is told of it
+// when nobody reviewed it. Failing, it was not sent, for the reason the user
+// is shown; unless it fails with `MaybeSent`, when it can't tell.
+export type Sender = (
+  message: Sent,
+  at: { botId: string; host: FeatureHost },
+) => Promise<unknown>;
+export class MaybeSent extends Error {}
 
 // What a feature has of the server it is on.
 export type FeatureHost = {
@@ -65,8 +106,9 @@ export type FeatureHost = {
   timeZone: () => string;
   // Where this server keeps files (./disk.ts), for what is no JSON.
   disk: Disk;
-  // The feature's files in a bot's folder.
-  bot: (botId: string) => Kept;
+  // The feature's files in a bot's folder, and the folder its shell starts
+  // in.
+  bot: (botId: string) => Kept & { folder: string };
   // The feature's files in the folder all the bots share, and its folder of
   // any files there, such as a skill's, sent on to the other servers by
   // `scan` and once a minute.
@@ -103,6 +145,8 @@ export type FeatureHost = {
       change: (card: Card<D>) => Partial<Pick<Card<D>, "data" | "state">>,
     ) => Promise<void>;
   };
+  // Sends a message by its sender, whichever feature has it.
+  send: (botId: string, message: Sent) => Promise<unknown>;
   // Wakes a bot this server writes with what happened, as a routine does:
   // from a command about the bot, one of its cards or its tools.
   wake: (botId: string, text: string) => Promise<void>;
@@ -134,6 +178,11 @@ export type Run = {
   working: (what: string) => void;
   // Shows a card in the bot's conversation, unless the run is over.
   card: <D>(kind: string, data: D) => Promise<Card<D>>;
+  // Has the user send a message: it waits in the bot's conversation as a
+  // draft they can change, with Send and Discard, or goes out at once when
+  // they asked for it and turned drafts off for the bot. Settles with what to
+  // tell the bot.
+  send: (message: Outgoing) => Promise<unknown>;
 };
 
 // A kind of card: what it says in plain words, in its state, which the bot's
@@ -187,6 +236,12 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // Its JSON files in a bot's folder that a copy of the bot starts with: what
   // the user set, not what came of the bot's conversation.
   copied?: string[];
+  // What sends the messages its bots write, by name, which no other feature
+  // has (`Outgoing.by`).
+  sends?: { [name: string]: Sender };
+  // Takes what every feature's `run.send` sends, as one feature does
+  // (./features/drafts.ts).
+  drafts?: (message: Outgoing, run: Run) => Promise<unknown>;
   // What its `<name>.json`, in a bot's folder or the one they share, holds
   // once a newer version of it comes from another server over the one here:
   // the newer, with what it lacks of the older, or nothing when the newer has
@@ -213,7 +268,10 @@ export const featureOf = (path: string) =>
   /^(?:files\/)?([a-z][a-z0-9]*)(?:[./]|$)/.exec(path)?.[1];
 
 // What the features need of the server's bots (./bots.ts).
-type Base = Omit<FeatureHost, "bot" | "shared" | "cards" | "changed"> & {
+type Base = Omit<
+  FeatureHost,
+  "bot" | "shared" | "cards" | "changed" | "send"
+> & {
   // What failed in the background for a bot.
   failed: (botId: string, error: unknown) => void;
   dir: string;
@@ -287,6 +345,7 @@ const nothing = { about: [] as string[], tools: {} as ToolSet };
 export const featureSet = (features: Feature[], base: Base) => {
   const byName = new Map<string, Feature>();
   const kinds = new Map<string, { feature: string; kind: CardKind }>();
+  const senders = new Map<string, { feature: string; send: Sender }>();
   for (const feature of features) {
     if (
       !named.test(feature.name) ||
@@ -303,22 +362,39 @@ export const featureSet = (features: Feature[], base: Base) => {
         kind: kind as unknown as CardKind,
       });
     }
+    for (const [name, send] of Object.entries(feature.sends ?? {})) {
+      if (senders.has(name))
+        throw new Error(`Two features send messages by ${name}.`);
+      senders.set(name, { feature: feature.name, send });
+    }
   }
+  const drafter = features.find(({ drafts }) => drafts);
   const tooled = features.filter(({ tools }) => tools);
   const prompted = features.filter(({ prompt }) => prompt);
   const hosts = new Map<string, FeatureHost>();
-  const host = (feature: string) => {
+  const host = (feature: string): FeatureHost => {
     let made = hosts.get(feature);
     if (!made) {
       const turns: Turns = new Map();
       made = {
-        bot: (botId) => kept(base, botId, feature, turns),
+        bot: (botId) => ({
+          ...kept(base, botId, feature, turns),
+          folder: join(base.dir, botId, "files"),
+        }),
         bots: base.bots,
         cards: base.cards(feature),
         changed: (botId) => base.changed(botId ?? sharedId, feature),
         disk: base.disk,
         id: base.id,
         name: base.name,
+        send: async (botId, message) => {
+          const sender = senders.get(message.by);
+          if (!sender)
+            throw new Error(
+              `${base.name} can't send by ${message.app}. Update Multibots there.`,
+            );
+          return sender.send(message, { botId, host: host(sender.feature) });
+        },
         wake: base.wake,
         shared: {
           ...kept(base, sharedId, feature, turns),
@@ -410,7 +486,7 @@ export const featureSet = (features: Feature[], base: Base) => {
     // what each tells the bot. One that fails gives none, and the bot is told
     // so; a run stopped meanwhile fails.
     forRun: async (
-      begun: () => Omit<Run, "host" | "card">,
+      begun: () => Omit<Run, "host" | "card" | "send">,
       card: (feature: string) => Run["card"],
       onError: (error: unknown) => void,
     ): Promise<typeof nothing> => {
@@ -420,6 +496,13 @@ export const featureSet = (features: Feature[], base: Base) => {
         ...run,
         card: card(feature.name),
         host: host(feature.name),
+        send: async (message) => {
+          if (!senders.has(message.by))
+            throw new Error(`Nothing sends by ${message.by}.`);
+          if (!drafter)
+            throw new Error("There is nothing to review messages with here.");
+          return drafter.drafts!(message, of(drafter));
+        },
       });
       const failed = (feature: Feature, error: unknown) => {
         if (run.signal.aborted) throw error;
