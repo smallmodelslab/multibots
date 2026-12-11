@@ -422,6 +422,9 @@ const importSetup = "grok-bot-setup:";
 // A wake from Multiwork, by its id in the inbox: read alone, its reply is
 // the bot's mail to the user there (./multiwork.ts).
 const multiworkWake = "multiwork-wake:";
+// A message of the user's own in this conversation, by its id in the inbox
+// with the message's after it.
+const ownMessage = "user:";
 const alone = (id: string) =>
   id.startsWith(importSetup) || id.startsWith(multiworkWake);
 // Multiwork keeps a wake 30 days, so one sent again is no older.
@@ -1820,16 +1823,21 @@ export class Bots {
         ]
           .filter(Boolean)
           .join("\n\n");
-        await this.wake(command.botId, bot, [
-          { text, type: "text" },
-          ...attachments
-            .filter((file) => imageTypes.has(file.type))
-            .map((file) => ({
-              image: `${imageMark}${file.path}`,
-              mediaType: file.type,
-              type: "image" as const,
-            })),
-        ]);
+        await this.wake(
+          command.botId,
+          bot,
+          [
+            { text, type: "text" },
+            ...attachments
+              .filter((file) => imageTypes.has(file.type))
+              .map((file) => ({
+                image: `${imageMark}${file.path}`,
+                mediaType: file.type,
+                type: "image" as const,
+              })),
+          ],
+          sender ? undefined : `${ownMessage}${message.id}`,
+        );
         return message;
       }
       // What its run took stays read, not read again after a restart.
@@ -3033,6 +3041,13 @@ export class Bots {
           this.options.plugins.forBots(abort.signal),
           this.features.forRun(
             () => ({
+              asked: () => {
+                const ids = bot.reading ?? [];
+                return ids.length &&
+                  ids.every((id) => id.startsWith(ownMessage))
+                  ? ids.map((id) => id.slice(ownMessage.length)).join(" ")
+                  : null;
+              },
               bot: this.view(botId, bot),
               botId,
               folder: this.folder(botId, "files"),

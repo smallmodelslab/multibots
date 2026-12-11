@@ -121,6 +121,12 @@ export type Run = {
   bot: Bot;
   // Its folder on this server, where its shell starts.
   folder: string;
+  // The user's own messages it answers, by their ids, the same for the same
+  // run once it goes on after a restart or on another server; null when
+  // anything else is among what it reads, as a routine, a webhook, another
+  // bot or a wake: then no one asked for it just now. Known once its tools
+  // are called.
+  asked: () => string | null;
   // Aborted when the run is stopped.
   signal: AbortSignal;
   host: FeatureHost;
