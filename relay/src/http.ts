@@ -12,6 +12,24 @@ export const json = (status: number, body: unknown, proof?: string) =>
     status,
   });
 
+export const answer = (status: number, text?: string) =>
+  new Response(text ?? null, {
+    headers: text === undefined ? {} : { "content-type": "text/plain" },
+    status,
+  });
+
+export const sha256 = async (text: string) =>
+  Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+    ),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+
+// The secret a computer proves itself with.
+export const bearer = (request: Request) =>
+  /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 

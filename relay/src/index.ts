@@ -4,12 +4,14 @@ import { templateLimit } from "../../src/shared/features/templates";
 import { codeLength } from "../../src/shared/peer";
 import type { Env } from "./env";
 import { requestLimit } from "./hosted";
-import { json, readBody } from "./http";
+import { answer, bearer, bodyLimit, json, readBody, sha256 } from "./http";
+import { mail } from "./mail";
 import { answerPage } from "./pages";
 import { teamRequest } from "./team";
 
 export { Cloud } from "./cloud";
 export { Hook } from "./hook";
+export { Allowance, Mailbox } from "./mailbox";
 export { Page } from "./pages";
 export { Team } from "./team";
 export { Template } from "./template";
@@ -49,6 +51,8 @@ export { Template } from "./template";
 //               and every request there is signed as between computers.
 // /team, /join  Team bots (./team.ts).
 //
+// /mail         The bots' email addresses (./mail.ts).
+//
 // /page/<id>    A page shared from Multibots (./pages.ts).
 //
 // PUT /templates/<id>     A bot its user shares as a copy (./template.ts), as
@@ -67,20 +71,6 @@ export { Template } from "./template";
 // A webhook nothing listened to for 30 days is forgotten too, and registered
 // again when its computer next listens.
 
-const sha256 = async (text: string) =>
-  Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
-    ),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  ).join("");
-
-const answer = (status: number, text?: string) =>
-  new Response(text ?? null, {
-    headers: text === undefined ? {} : { "content-type": "text/plain" },
-    status,
-  });
-
 // What turns a cloud on: the pairing code, an invite, the user's Anthropic
 // API key and their time zone.
 type Asked = { code: string; invite: string; key: string; timeZone: string };
@@ -89,7 +79,7 @@ const turnOn = async (request: Request, env: Env) => {
   const from = request.headers.get("cf-connecting-ip") ?? "";
   if (!(await env.COMPUTERS.limit({ key: from })).success)
     return json(429, { error: "Too many tries. Wait a minute." });
-  const body = await readBody(request);
+  const body = await readBody(request, bodyLimit);
   let asked: Partial<Record<keyof Asked, unknown>> = {};
   try {
     asked = Object(JSON.parse(body ?? "")) as typeof asked;
@@ -120,10 +110,8 @@ const turnOn = async (request: Request, env: Env) => {
 
 // Whether a request shows the secret a webhook's or a page's id is of.
 const holds = async (request: Request, id: string) => {
-  const bearer = /^Bearer\s+(\S+)$/i.exec(
-    request.headers.get("authorization") ?? "",
-  )?.[1];
-  return Boolean(bearer && (await sha256(bearer)).slice(0, 32) === id);
+  const secret = bearer(request);
+  return Boolean(secret && (await sha256(secret)).slice(0, 32) === id);
 };
 
 // Why a request for what `id` names is not its owner's to make, or null: it
@@ -166,6 +154,8 @@ export default {
     const { pathname } = new URL(request.url);
     if (pathname === "/cloud" && request.method === "POST")
       return turnOn(request, env);
+    if (pathname === "/mail" || pathname.startsWith("/mail/"))
+      return mail(request, env);
     const cloud = /^\/cloud\/([0-9a-f]{32})\/openbots(\/|$)/.exec(
       pathname,
     )?.[1];
@@ -194,7 +184,7 @@ export default {
     const hook = env.HOOKS.getByName(id);
     if (request.method === "POST") {
       if (!(await env.POSTS.limit({ key: id })).success) return answer(429);
-      const body = await readBody(request);
+      const body = await readBody(request, bodyLimit);
       if (body === null) return answer(413);
       const { status, text } = await hook.post([...request.headers], body);
       return answer(status, text);
