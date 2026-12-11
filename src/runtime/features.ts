@@ -512,9 +512,11 @@ export const featureSet = (features: Feature[], base: Base) => {
       const { check, ...rest } = kind as unknown as TriggerKind;
       triggers.set(on, {
         ...rest,
-        // With its own feature's files, whichever feature asks.
+        // With its own feature's files, whichever feature asks, in the turn
+        // the routine is set in.
         ...(check && {
-          check: (spec, at) => check(spec, { ...at, host: host(feature.name) }),
+          check: (spec, at) =>
+            check(spec, { ...at, host: inTurn(feature.name, at.botId) }),
         }),
       });
       firing.set(on, feature.name);
