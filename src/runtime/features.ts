@@ -250,9 +250,11 @@ export type CardKind<D = unknown> = {
 
 // Something that happened, of a feature's kind of trigger (`on`): what there
 // is of it, such as the mail that came, each with fields by name, which a
-// routine may be narrowed by and the bot reads as data.
+// routine may be narrowed by and the bot reads as data. One found for a single
+// routine, as a check it has made for it is, names that.
 export type RoutineEvent = {
   on: string;
+  routineId?: string;
   id: string;
   at: number;
   items: { [field: string]: unknown }[];
@@ -550,6 +552,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         },
         routines: { ...base.routines, kinds: triggers },
         shell: base.shell,
+        timeZone: base.timeZone,
         tools: (botId, signal) => base.tools(feature, botId, signal),
         turn: base.turn,
         wake: base.wake,
@@ -562,7 +565,6 @@ export const featureSet = (features: Feature[], base: Base) => {
               base.changed(sharedId, feature);
           },
         },
-        timeZone: base.timeZone,
         window: base.window,
       };
       hosts.set(feature, made);
@@ -679,6 +681,7 @@ export const featureSet = (features: Feature[], base: Base) => {
     // What of something that happened starts a routine (./routines.ts).
     waiting: (routine: Routine, event: RoutineEvent) => {
       if (!routine.enabled) return null;
+      if (event.routineId && event.routineId !== routine.id) return null;
       const kind = triggers.get(event.on);
       const met = triggersOf(routine).filter(
         (trigger): trigger is Extract<Trigger, { kind: "event" }> =>
@@ -694,7 +697,7 @@ export const featureSet = (features: Feature[], base: Base) => {
       return (
         found && {
           ...found,
-          what: `started, ${[...new Set(met.map(({ words }) => words))].join("; ")}`,
+          what: `started (${[...new Set(met.map(({ words }) => words))].join("; ")})`,
         }
       );
     },

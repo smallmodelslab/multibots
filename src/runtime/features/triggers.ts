@@ -1,0 +1,295 @@
+import { senders } from "@wrkrsh/webhooks";
+import { tool } from "ai";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+import {
+  routineLimits,
+  type Narrowed,
+  type Routine,
+  type Trigger,
+} from "@wrkrsh/multibots-runtime";
+import type { TriggersCommands } from "../../shared/features/triggers";
+import {
+  nextOf,
+  schedulesOf,
+  startedBy,
+  triggersOf,
+} from "../../shared/routines";
+import { defineFeature, type FeatureHost, type Run } from "../features";
+import { sameTimes, scheduleOf, times, type Time } from "./triggers/schedule";
+import {
+  isPage,
+  lookAround,
+  nextLook,
+  startLooking,
+  watch,
+  watched,
+  watchesOf,
+  watchLimits,
+} from "./triggers/watch";
+
+// A bot's routines as it sets them, with everything that may start one: times,
+// a webhook, and what features have them wait for (`host.routines.kinds`),
+// among them this one's own watch of an app or a page.
+
+const narrowed = {
+  where: z
+    .array(
+      z.object({
+        field: z
+          .string()
+          .min(1)
+          .describe("The path of a field, as “body.action”"),
+        is: z.enum(["is", "isNot", "contains", "lacks"]),
+        values: z
+          .array(z.string())
+          .min(1)
+          .max(50)
+          .describe("Any of them, in any case"),
+      }),
+    )
+    .min(1)
+    .max(10)
+    .optional()
+    .describe("Conditions on the fields of what happened, every one of them"),
+  only: z
+    .string()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe(
+      "Which ones count, in words, when no field says it, as “a customer complains”: each is checked against it before a run starts",
+    ),
+};
+
+// What a bot gives as a trigger: a time, its webhook, or one of the kinds.
+type Given =
+  | Time
+  | ({ kind: "webhook" } & Narrowed)
+  | ({ kind: string; spec: unknown } & Narrowed);
+
+const triggerInput = (kinds: FeatureHost["routines"]["kinds"]) =>
+  z.discriminatedUnion("kind", [
+    ...times,
+    z
+      .object({ kind: z.literal("webhook"), ...narrowed })
+      .describe(
+        "Something POSTs to the routine's webhook, and you get what it sent. Its fields are `body`, parsed when it is JSON, and `headers`",
+      ),
+    ...[...kinds].map(([on, { about, input }]) =>
+      z
+        .object({ kind: z.literal(on), spec: input, ...narrowed })
+        .describe(about),
+    ),
+  ]) as unknown as z.ZodType<Given>;
+
+const isTime = (given: Given): given is Time =>
+  times.some(({ shape }) => shape.kind.value === given.kind);
+
+// How a routine keeps what a bot gave, its times in `timeZone`.
+const triggerOf = (
+  given: Given,
+  kinds: FeatureHost["routines"]["kinds"],
+  timeZone: string,
+): Trigger => {
+  if (isTime(given))
+    return { kind: "schedule", schedule: scheduleOf(given, timeZone) };
+  const { only, where } = given;
+  const narrow = { ...(where && { where }), ...(only && { only }) };
+  if (!("spec" in given)) return { kind: "webhook", ...narrow };
+  return {
+    kind: "event",
+    on: given.kind,
+    spec: given.spec,
+    words: kinds.get(given.kind)!.text(given.spec),
+    ...narrow,
+  };
+};
+
+const limit = (over: boolean, what: string) => {
+  if (over) throw new Error(what);
+};
+
+// What holds a routine's triggers to their limits.
+const checkLimits = (
+  triggers: Trigger[],
+  routineId: string,
+  host: FeatureHost,
+) => {
+  limit(
+    triggers.filter(({ kind }) => kind === "webhook").length > 1,
+    "A routine has one webhook: narrow it, or make another routine.",
+  );
+  const watches = triggers.filter(
+    (trigger) => trigger.kind === "event" && trigger.on === watched,
+  );
+  limit(
+    watches.length > watchLimits.routine,
+    `A routine watches at most ${watchLimits.routine} apps or pages.`,
+  );
+  const pages = watches.filter((trigger) =>
+    isPage((trigger as { spec: unknown }).spec),
+  ).length;
+  const others = host.routines
+    .all()
+    .flatMap(([, routines]) => routines)
+    .filter(({ id }) => id !== routineId)
+    .flatMap(watchesOf)
+    .filter(({ spec }) => isPage(spec)).length;
+  limit(
+    pages > 0 && pages + others > watchLimits.pages,
+    `The user's routines watch at most ${watchLimits.pages} web pages, and ${others} are watched by others.`,
+  );
+};
+
+const answer = (routines: Routine[]) =>
+  routines.map(({ enabled, id, title }) => ({ enabled, id, title }));
+
+const tools = ({ botId, host, importing }: Run) => ({
+  set_routine: tool({
+    description:
+      "Create a routine that wakes you with its instructions whenever one of its triggers starts it, or change one by its id.",
+    inputSchema: z.object({
+      id: z
+        .string()
+        .optional()
+        .describe(
+          "Only to change one of your routines; leave it out to create one",
+        ),
+      title: z.string().min(1).max(100),
+      instructions: z.string().min(1).max(2000),
+      triggers: z
+        .array(triggerInput(host.routines.kinds))
+        .min(1)
+        .max(routineLimits.triggers)
+        .optional()
+        .describe(
+          "What starts it, any one of them; left out, one you change keeps its own",
+        ),
+      enabled: z
+        .boolean()
+        .optional()
+        .describe(
+          "false to leave it paused, for the user to turn on among your details; left out, one you change stays as it is",
+        ),
+    }),
+    // One changed keeps its time zone, and its next time while its times stay
+    // the same.
+    execute: async (
+      { enabled, id, instructions, title, triggers: given },
+      { abortSignal },
+    ) => {
+      const current = host.routines.of(botId);
+      const changed = id ? current.find((each) => each.id === id) : undefined;
+      if (id && !changed) throw new Error(`No routine has the id ${id}.`);
+      limit(
+        !changed && current.length >= routineLimits.routines,
+        `A bot has at most ${routineLimits.routines} routines.`,
+      );
+      if (!given && !changed) throw new Error("Say what starts it: triggers.");
+      const before = changed ? triggersOf(changed) : [];
+      const timeZone =
+        (changed ? schedulesOf(changed) : []).flatMap((schedule) =>
+          "timeZone" in schedule ? [schedule.timeZone] : [],
+        )[0] ?? host.timeZone();
+      const triggers = given
+        ? given.map((each) => triggerOf(each, host.routines.kinds, timeZone))
+        : before;
+      const routineId = changed?.id ?? randomUUID();
+      checkLimits(triggers, routineId, host);
+      const checks: string[] = [];
+      const known = new Set(before.map((trigger) => JSON.stringify(trigger)));
+      for (const trigger of triggers) {
+        if (trigger.kind !== "event" || known.has(JSON.stringify(trigger)))
+          continue;
+        const said = await host.routines.kinds
+          .get(trigger.on)
+          ?.check?.(trigger.spec, {
+            botId,
+            host,
+            routineId,
+            signal: abortSignal ?? new AbortController().signal,
+          });
+        if (said) checks.push(said);
+      }
+      const now = Date.now();
+      const started = startedBy(triggers);
+      const routine: Routine = {
+        enabled: (enabled ?? changed?.enabled ?? true) && !importing(),
+        id: routineId,
+        instructions,
+        nextRunAt:
+          changed &&
+          changed.nextRunAt !== null &&
+          changed.nextRunAt > now &&
+          sameTimes(schedulesOf(changed), schedulesOf(started))
+            ? changed.nextRunAt
+            : nextOf(started, now),
+        ...started,
+        title,
+      };
+      await host.routines.change(botId, (now) =>
+        now.some((each) => each.id === routineId)
+          ? now.map((each) => (each.id === routineId ? routine : each))
+          : [...now, routine],
+      );
+      return { checks, routines: answer(host.routines.of(botId)) };
+    },
+  }),
+  delete_routine: tool({
+    description: "Delete one of your routines by its id.",
+    inputSchema: z.object({ id: z.string() }),
+    execute: async ({ id }) => {
+      await remove(host, botId, id);
+      return answer(host.routines.of(botId));
+    },
+  }),
+});
+
+const remove = (host: FeatureHost, botId: string, routineId: string) =>
+  host.routines.change(botId, (routines) =>
+    routines.filter(({ id }) => id !== routineId),
+  );
+
+// Who may call a webhook, and how each is set up, for the bot to tell the user
+// which to pick.
+const senderChoices = Object.values(senders)
+  .map(({ label, setup }) => `${label}: ${setup}`)
+  .join(" ");
+
+const prompt = ({ botId, host }: Run) =>
+  [
+    `Routines wake you at set times, or when something happens. Set one with set_routine when the user wants something done later, regularly, or whenever something happens, picking the triggers that fit; tell them when it runs. For what happens in an app, use the app's own trigger when there is one, else a webhook when the app can call one, else a watch. Keep a trigger as narrow as what the user asked for: every run spends their usage. The user opens a webhook routine among your details to copy its URL and pick who calls it; tell them which to pick: ${senderChoices} You never see a webhook's secrets. A routine you change keeps its own timeZone, if it has one.`,
+    `Your routines: ${JSON.stringify(
+      host.routines.of(botId).map((routine) => ({
+        enabled: routine.enabled,
+        id: routine.id,
+        instructions: routine.instructions,
+        title: routine.title,
+        triggers: triggersOf(routine).map((trigger) =>
+          trigger.kind === "schedule" ? trigger.schedule : trigger,
+        ),
+      })),
+    )}`,
+  ].join("\n\n");
+
+export const triggers = defineFeature<TriggersCommands>({
+  commands: {
+    delete: async ({ routineId }, { botId, host }) => {
+      await remove(host, botId!, routineId);
+      return null;
+    },
+    test: async ({ routineId }, { botId, host }) => {
+      await host.routines.test(botId!, routineId);
+      return null;
+    },
+  },
+  name: "triggers",
+  next: nextLook,
+  prompt,
+  start: startLooking,
+  tick: lookAround,
+  tools,
+  triggers: { [watched]: watch },
+});

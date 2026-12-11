@@ -1,0 +1,494 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+
+import type { Routine } from "@wrkrsh/multibots-runtime";
+import { triggersOf } from "../../../shared/routines";
+import {
+  defineTrigger,
+  type FeatureHost,
+  type RoutineEvent,
+} from "../../features";
+import { pageText } from "./page";
+
+// A routine that looks at an app or a web page on an interval, with no model,
+// and runs once what it finds has changed. What is there at the first look
+// counts as seen, and so does what changed while the routine was paused.
+
+const source = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("page"),
+    url: z.url({ protocol: /^https?$/ }),
+    selector: z
+      .string()
+      .optional()
+      .describe(
+        "A CSS selector for the parts to watch, each one item; left out, every line of the page is one, so a page with a clock or ads always changes",
+      ),
+  }),
+  z.object({
+    kind: z.literal("tool"),
+    name: z
+      .string()
+      .describe(
+        "One of your tools, from a plugin or connector, that only reads",
+      ),
+    input: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    kind: z.literal("command"),
+    command: z
+      .string()
+      .describe(
+        "Run by your shell in your folder: it only reads, prints JSON or one item a line, at most 16,000 characters, and exits with an error when it can't look",
+      ),
+  }),
+]);
+
+const input = z.object({
+  what: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe(
+      "What starts the routine, in the user's words: “new rows in our pipeline tracker”",
+    ),
+  source,
+  minutes: z
+    .number()
+    .int()
+    .min(5)
+    .max(1440)
+    .optional()
+    .describe(
+      "How often to check: every 10 minutes when left out, and a page every 15 at most",
+    ),
+  items: z
+    .string()
+    .optional()
+    .describe(
+      "In JSON, the path of the list to watch, as “data.issues”; left out, all of it",
+    ),
+  id: z
+    .string()
+    .optional()
+    .describe(
+      "The field that tells items apart, “id” when they have one. With it the routine starts for new items and changed ones; without, also for what is gone",
+    ),
+  fields: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "The only fields of an item that count: leave out ones that always change, such as a time of viewing",
+    ),
+});
+type Watch = z.infer<typeof input>;
+
+export const watched = "watch";
+export const watchLimits = { pages: 5, routine: 3 };
+const pageMinutes = 15;
+const minutesOf = ({ minutes, source }: Watch) =>
+  minutes ?? (source.kind === "page" ? pageMinutes : 10);
+
+// How long a look may take, how much of a page is read, how many items are
+// kept and said at once, and how many looks fail before the user is told.
+const lookMs = 60_000;
+const pageBytes = 10_000_000;
+const keptItems = 2000;
+const saidItems = 500;
+const told = 3;
+
+// What is kept of one between looks: the items there were, by what tells each
+// apart, with a hash of it; how many times it changed; and how many looks
+// failed in a row. `items` is null until one worked.
+type Seen = {
+  items: { [id: string]: string } | null;
+  changes: number;
+  failures: number;
+};
+type State = { [key: string]: Seen };
+const file = "triggers.json";
+const fresh: Seen = { changes: 0, failures: 0, items: null };
+
+const hash = (value: string) =>
+  createHash("sha256").update(value).digest("base64url").slice(0, 16);
+const specKey = (spec: unknown) => hash(JSON.stringify(spec));
+const keyOf = (routineId: string, spec: unknown) =>
+  `${routineId}:${specKey(spec)}`;
+
+export const watchesOf = (routine: Pick<Routine, "schedule" | "triggers">) =>
+  triggersOf(routine).flatMap((trigger) =>
+    trigger.kind === "event" && trigger.on === watched
+      ? [{ ...trigger, spec: trigger.spec as Watch }]
+      : [],
+  );
+export const isPage = (spec: unknown) => (spec as Watch).source.kind === "page";
+
+// Text as what it says: JSON, or its lines.
+const read = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+};
+
+// What a tool answers: an MCP server's result says it in parts.
+const answerOf = (result: unknown): unknown => {
+  if (typeof result === "string") return read(result);
+  if (typeof result !== "object" || result === null) return result;
+  const { content, isError, structuredContent } = result as {
+    content?: { type: string; text?: string }[];
+    isError?: boolean;
+    structuredContent?: unknown;
+  };
+  const text = Array.isArray(content)
+    ? content.flatMap(({ text }) => text ?? []).join("\n")
+    : null;
+  if (isError) throw new Error(text || "The tool failed.");
+  return structuredContent ?? (text === null ? result : read(text));
+};
+
+const looked = async (
+  { source }: Watch,
+  botId: string,
+  host: FeatureHost,
+  signal: AbortSignal,
+): Promise<unknown> => {
+  if (source.kind === "page") {
+    const response = await fetch(source.url, {
+      headers: { accept: "text/html,application/json;q=0.9,*/*;q=0.8" },
+      signal,
+    });
+    if (!response.ok)
+      throw new Error(`The page answered with ${response.status}.`);
+    if (Number(response.headers.get("content-length")) > pageBytes)
+      throw new Error("The page is too large to watch.");
+    return response.headers.get("content-type")?.includes("html")
+      ? pageText(response, source.selector)
+      : read(await response.text());
+  }
+  if (source.kind === "command") {
+    const { exitCode, output } = await host.shell(botId, source.command, {
+      signal,
+      timeoutSeconds: lookMs / 1000,
+    });
+    if (exitCode !== 0)
+      throw new Error(
+        output.trim().slice(-500) || `It exited with ${exitCode}.`,
+      );
+    if (/\n… \d+ characters left out …\n/.test(output))
+      throw new Error("It printed more than 16,000 characters.");
+    return read(output);
+  }
+  const tools = await host.tools(botId, signal);
+  const tool = Object.hasOwn(tools, source.name) && tools[source.name];
+  if (!tool || !tool.execute)
+    throw new Error(
+      `There is no tool ${source.name} to check with, only: ${Object.keys(tools).join(", ") || "none"}.`,
+    );
+  return answerOf(
+    await tool.execute(source.input, {
+      abortSignal: signal,
+      context: undefined,
+      messages: [],
+      toolCallId: crypto.randomUUID(),
+    } as never),
+  );
+};
+
+type Item = { id: string | null; value: unknown };
+const itemsOf = (
+  { fields, id, items: path }: Watch,
+  value: unknown,
+): Item[] => {
+  let found = value;
+  for (const name of path?.split(".") ?? []) {
+    if (
+      typeof found !== "object" ||
+      found === null ||
+      !Object.hasOwn(found, name)
+    )
+      throw new Error(
+        `There is no ${path} in what it found: ${JSON.stringify(value).slice(0, 300)}`,
+      );
+    found = (found as Record<string, unknown>)[name];
+  }
+  const all: unknown[] = Array.isArray(found)
+    ? found
+    : found === undefined || found === null
+      ? []
+      : [found];
+  const fieldOf = (item: unknown, name: string) =>
+    typeof item === "object" && item !== null
+      ? (item as Record<string, unknown>)[name]
+      : undefined;
+  const named = id ?? "id";
+  const told = all.map((item) => fieldOf(item, named));
+  const apart = all.length > 0 && told.every((each) => each != null);
+  if (id && all.length && !apart)
+    throw new Error(`Some of what it found has no ${id}.`);
+  return all.map((item, n) => ({
+    id: apart ? String(told[n]) : null,
+    value:
+      fields && typeof item === "object" && item !== null
+        ? Object.fromEntries(
+            [...new Set([...(apart ? [named] : []), ...fields])].map((name) => [
+              name,
+              fieldOf(item, name),
+            ]),
+          )
+        : item,
+  }));
+};
+
+const look = async (
+  spec: Watch,
+  botId: string,
+  host: FeatureHost,
+  stopping: AbortSignal,
+) => {
+  const signal = AbortSignal.any([stopping, AbortSignal.timeout(lookMs)]);
+  return itemsOf(spec, await looked(spec, botId, host, signal));
+};
+
+const textOf = (value: unknown) => JSON.stringify(value) ?? "null";
+
+// What changed since `seen`, and what is kept of it now. Items told apart by
+// an id stay seen once they leave the list, as one of its newest does; of
+// others, what went counts too, so its text is kept rather than its hash.
+const compared = (seen: { [id: string]: string }, items: Item[]) => {
+  const changes: RoutineEvent["items"] = [];
+  const told = items.some(({ id }) => id !== null);
+  const now: { [id: string]: string } = {};
+  for (const { id, value } of items) {
+    const text = textOf(value);
+    const key = id === null ? `=${hash(text)}` : `#${id}`;
+    now[key] = id === null ? text.slice(0, 300) : hash(text);
+    if (!Object.hasOwn(seen, key)) changes.push({ change: "new", item: value });
+    else if (id !== null && seen[key] !== now[key])
+      changes.push({ change: "changed", item: value });
+  }
+  const left = Object.entries(seen).filter(([key]) => !Object.hasOwn(now, key));
+  if (!told)
+    for (const [key, text] of left)
+      if (key.startsWith("=")) changes.push({ change: "gone", item: text });
+  const kept = [
+    ...left.filter(([key]) => key.startsWith("#")),
+    ...Object.entries(now),
+  ].slice(-keptItems);
+  return { changes, items: Object.fromEntries(kept) };
+};
+
+const whyOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+export const watch = defineTrigger<Watch>({
+  about:
+    "Something in an app or on a web page with no trigger of its own: it is checked on an interval, without you, and the routine starts when it has changed. What is there now counts as seen. Try the source yourself first, and give it an id and fields where you can. Each item to narrow by `where` has `change` (new, changed or gone) and `item`, with the item's fields in it, as “item.status”.",
+  check: async (spec, { botId, host, routineId, signal }) => {
+    if (minutesOf(spec) < pageMinutes && spec.source.kind === "page")
+      throw new Error(
+        `A web page is checked every ${pageMinutes} minutes at most.`,
+      );
+    let items: Item[];
+    try {
+      items = await look(spec, botId, host, signal);
+    } catch (error) {
+      throw new Error(
+        `The routine is not saved, as checking “${spec.what}” failed: ${whyOf(error)}`,
+      );
+    }
+    await host.bot(botId).update<State>(file, {}, (state) => ({
+      ...state,
+      [keyOf(routineId, spec)]: {
+        ...fresh,
+        items: compared({}, items).items,
+      },
+    }));
+    return `A check of “${spec.what}” works: ${
+      items.length
+        ? `it found ${items.length}, which count as seen: ${items
+            .slice(0, 5)
+            .map(({ value }) => textOf(value).slice(0, 300))
+            .join("; ")}`
+        : "it found nothing there now. Make sure that is so."
+    }`;
+  },
+  input,
+  matches: (spec, { id }) => id.startsWith(`${specKey(spec)}:`),
+  text: (spec) => {
+    const minutes = minutesOf(spec);
+    const every =
+      minutes % 60
+        ? `${minutes} min`
+        : minutes === 60
+          ? "hour"
+          : `${minutes / 60} hours`;
+    return `${spec.what[0]!.toUpperCase()}${spec.what.slice(1)}, checked every ${every}`;
+  },
+});
+
+// A watch is looked at on the beats of its interval, the same on every server
+// however often it restarts, and away from the others' by its key.
+const beatOf = (key: string, spec: Watch, now: number) => {
+  const every = minutesOf(spec) * 60_000;
+  const off =
+    parseInt(createHash("sha256").update(key).digest("hex").slice(0, 8), 16) %
+    every;
+  return { every, last: Math.floor((now - off) / every) * every + off };
+};
+
+// On each server that runs: the beat each was last looked at, and what calls
+// its looks off.
+const going = new WeakMap<
+  FeatureHost,
+  { beats: Map<string, number>; stop: AbortController }
+>();
+export const startLooking = (host: FeatureHost) => {
+  const stop = new AbortController();
+  going.set(host, { beats: new Map(), stop });
+  return () => stop.abort();
+};
+// One a server starts on or just wakes for is looked at.
+const lateMs = 60_000;
+
+const all = (host: FeatureHost) =>
+  host.routines.all().flatMap(([botId, routines]) => {
+    const watches = routines.flatMap((routine) =>
+      watchesOf(routine).map((trigger) => ({
+        key: keyOf(routine.id, trigger.spec),
+        on: routine.enabled,
+        routineId: routine.id,
+        spec: trigger.spec,
+      })),
+    );
+    return watches.length && host.writes(botId) ? [{ botId, watches }] : [];
+  });
+type One = ReturnType<typeof all>[number]["watches"][number];
+
+export const nextLook = (host: FeatureHost, now: number) => {
+  const next = all(host).flatMap(({ watches }) =>
+    watches.flatMap(({ key, on, spec }) => {
+      if (!on) return [];
+      const { every, last } = beatOf(key, spec, now);
+      return [last + every];
+    }),
+  );
+  return next.length ? Math.min(...next) : null;
+};
+
+export const lookAround = async (host: FeatureHost) => {
+  const { beats, stop } = going.get(host)!;
+  const now = Date.now();
+  await every(
+    all(host).map(async ({ botId, watches }) => {
+      const state = await host.bot(botId).read<State>(file, {});
+      // Nothing is kept of one paused or gone, so it starts over from what is
+      // there when it is back.
+      const on = new Set(watches.flatMap(({ key, on }) => (on ? [key] : [])));
+      if (Object.keys(state).some((key) => !on.has(key)))
+        await host.turn(botId, () =>
+          host.bot(botId).update<State>(file, {}, (state) => {
+            const now = new Set(
+              host.routines
+                .of(botId)
+                .flatMap((routine) =>
+                  watchesOf(routine).map(({ spec }) =>
+                    routine.enabled ? keyOf(routine.id, spec) : "",
+                  ),
+                ),
+            );
+            return Object.fromEntries(
+              Object.entries(state).filter(([key]) => now.has(key)),
+            );
+          }),
+        );
+      await every(
+        watches.map(async (one) => {
+          if (!one.on) return;
+          const { last } = beatOf(one.key, one.spec, now);
+          const before = beats.get(one.key);
+          beats.set(one.key, last);
+          const due = last > (before ?? now - lateMs);
+          if (!due && Object.hasOwn(state, one.key)) return;
+          await lookAt(host, botId, one, state[one.key] ?? fresh, stop.signal);
+        }),
+      );
+    }),
+  );
+};
+
+// All of them, whichever fail, then what the first failed for.
+const every = async (looks: Promise<unknown>[]) => {
+  for (const look of await Promise.allSettled(looks))
+    if (look.status === "rejected") throw look.reason;
+};
+
+// One look, outside the bot's turn. What changed is said to the routine
+// before it counts as seen, so a server that stops between says it again; it
+// is taken once, as it has the same id.
+const lookAt = async (
+  host: FeatureHost,
+  botId: string,
+  { key, routineId, spec }: One,
+  seen: Seen,
+  stopping: AbortSignal,
+) => {
+  const keep = (next: Seen) =>
+    host.turn(botId, async () => {
+      const still = host.routines
+        .of(botId)
+        .some(
+          (routine) =>
+            routine.enabled &&
+            watchesOf(routine).some(
+              (trigger) => keyOf(routine.id, trigger.spec) === key,
+            ),
+        );
+      if (!still) return;
+      await host
+        .bot(botId)
+        .update<State>(file, {}, (state) => ({ ...state, [key]: next }));
+    });
+  let items: Item[];
+  try {
+    items = await look(spec, botId, host, stopping);
+  } catch (error) {
+    if (stopping.aborted || seen.failures >= told) return;
+    const failures = seen.failures + 1;
+    await keep({ ...seen, failures });
+    if (failures === told)
+      await host.turn(botId, () =>
+        host.routines.failed(
+          botId,
+          routineId,
+          `Checking for ${spec.what} fails: ${whyOf(error)}`,
+        ),
+      );
+    return;
+  }
+  const { changes, items: kept } = compared(seen.items ?? {}, items);
+  const changed = seen.items !== null && changes.length > 0;
+  if (changed) {
+    const more = changes.length - saidItems;
+    await host.fire({
+      at: Date.now(),
+      id: `${specKey(spec)}:${seen.changes}:${hash(textOf(changes))}`,
+      items:
+        more > 0
+          ? [...changes.slice(0, saidItems), { change: `${more} more` }]
+          : changes,
+      on: watched,
+      routineId,
+    });
+  }
+  if (changed || seen.items === null || seen.failures)
+    await keep({
+      changes: seen.changes + (changed ? 1 : 0),
+      failures: 0,
+      items: kept,
+    });
+};

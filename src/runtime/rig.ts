@@ -8,7 +8,8 @@ import { Bots } from "./bots";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
 import { largestFile, Replica } from "./replica";
-import { makeWebhook, viewWebhook } from "./webhook";
+import type { Shell } from "./tools";
+import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
 
 // Servers for tests and measurements (README, "Adding a feature"): the
 // runtime's own bots and copies in folders of their own, but for the model,
@@ -72,7 +73,8 @@ const disk = {
 
 const no = (what: string) => () => Promise.reject(new Error(what));
 
-const noPlugins: ConstructorParameters<typeof Bots>[0]["plugins"] = {
+// No app connected, for a test to add to.
+export const noPlugins: ConstructorParameters<typeof Bots>[0]["plugins"] = {
   forBots: async () => ({ about: "", tools: {} }),
   ready: () => false,
   run: no("no plugins"),
@@ -89,7 +91,8 @@ export type Server = {
 
 // A server in a folder of its own, with the features given, or every one:
 // its model says `says` in turn, what it is asked each time added to `asked`,
-// and its copies go to the `others` it reaches now, by id.
+// and its copies go to the `others` it reaches now, by id. Its shell
+// and its plugins are what a test gives.
 export const server = ({
   asked = [],
   dir,
@@ -98,6 +101,7 @@ export const server = ({
   others = () => new Map(),
   plugins = noPlugins,
   says = [],
+  shell = no("no shell"),
 }: {
   dir: string;
   features?: Feature[];
@@ -106,6 +110,7 @@ export const server = ({
   asked?: string[];
   others?: () => Map<string, Server>;
   plugins?: typeof noPlugins;
+  shell?: Shell["run"];
 }): Server => {
   const changes: unknown[] = [];
   const heard = new Set<() => void>();
@@ -194,12 +199,12 @@ export const server = ({
         ready: true,
         running: 0,
       })),
-    shell: { name: "sh", run: no("no shell") },
+    shell: { name: "sh", run: shell },
     system: "test",
     timeZone: () => "UTC",
     timers: false,
     webhooks: {
-      change: () => null,
+      change: changeWebhook,
       delete: () => {},
       listen: () => {},
       make: makeWebhook,
@@ -234,6 +239,12 @@ export const rested = (at: Server, botId: string, replies: number) =>
     at.heard.add(look);
     void look();
   });
+
+// Once a server does nothing more: no run, no look at what is due.
+export const idle = async ({ bots }: Server) => {
+  const { runs } = bots as unknown as { runs: Set<Promise<unknown>> };
+  while (runs.size) await Promise.allSettled(runs);
+};
 
 export const folder = () => mkdtemp(join(tmpdir(), "multibots-features-"));
 export const bot = (name: string) =>

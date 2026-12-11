@@ -30,7 +30,6 @@ import {
   type BoardElement,
   type BoardFile,
 } from "@wrkrsh/whiteboard/scene";
-import { senders } from "@wrkrsh/webhooks";
 
 import {
   hooked,
@@ -122,12 +121,6 @@ import { startOwnVoiceCall, type VoiceCall } from "./voice";
 import { newHook, type SavedWebhook } from "./webhook";
 import type { Webhooks } from "./webhooks";
 import { timeIn } from "./zone";
-
-// Who may call a webhook routine, and how each is set up, for the bot to
-// tell the user which to pick.
-const senderChoices = Object.values(senders)
-  .map(({ label, setup }) => `${label}: ${setup}`)
-  .join(" ");
 
 type Saved = Pick<
   Bot,
@@ -476,6 +469,7 @@ const lateMs = 60_000;
 
 // A request's headers, when its relay sends them.
 type Headers = { [name: string]: string } | null;
+const signed = "webhook-signature";
 
 // Whether a one-off time of a routine has come.
 const onceDue = (routine: Routine, now: number) =>
@@ -670,6 +664,7 @@ export class Bots {
           ...run,
           folder: this.folder(botId, "files"),
         }),
+      timeZone: options.timeZone,
       tools: (feature, botId, signal) => this.tools(feature, botId, signal),
       turn: (botId, act) =>
         this.exclusive(botId, async () => {
@@ -700,7 +695,6 @@ export class Bots {
         deleted,
         featuresName,
       ],
-      timeZone: options.timeZone,
       window: options.window ?? (() => false),
     });
   }
@@ -2667,7 +2661,13 @@ export class Bots {
       } catch {
         // Not JSON: its text is the field.
       }
-      const items = [{ body: read, headers }];
+      // A signature is for checking the request, not for the bot.
+      const told =
+        headers &&
+        Object.fromEntries(
+          Object.entries(headers).filter(([name]) => name !== signed),
+        );
+      const items = [{ body: read, headers: told }];
       const found = matched(
         triggersOf(routine).flatMap((trigger) =>
           trigger.kind === "webhook" ? [trigger] : [],
@@ -3455,7 +3455,6 @@ export class Bots {
                   : null,
                 others: computer.others(),
                 shell: this.options.shell,
-                timeZone: this.options.timeZone(),
                 repls: () => {
                   setWorking("Using the screen");
                   return (repls ??= computer.repls());
@@ -3464,20 +3463,12 @@ export class Bots {
                 regions: computer.regions(),
                 reads: computer.reads(),
                 edits: computer.edits(),
-                routines: () => bot.routines,
-                routinesPaused: Boolean(
-                  bot.reading?.some((id) => id.startsWith(importSetup)),
-                ),
                 onCommand: (command) => {
                   bot.commands = [...bot.commands, command].slice(-20);
                   setWorking(`Running ${command.split("\n")[0]}`);
                 },
                 onRecap: async (recap) => {
                   await this.saveConversation(botId, bot, () => ({ recap }));
-                },
-                onRoutines: (routines) => {
-                  bot.routines = routines;
-                  return this.saveRoutines(botId, bot);
                 },
                 whiteboard: {
                   view: (signal) => this.viewBoard(botId, signal),
@@ -3623,7 +3614,7 @@ export class Bots {
 
   private instructions(
     botId: string,
-    { call, messages, recap, routines, saved }: Record,
+    { call, messages, recap, saved }: Record,
     model: string,
     plugins: string,
     // The reply is mail to the user in Multiwork, answering a wake.
@@ -3666,8 +3657,7 @@ export class Bots {
           ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
           : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
       `The user sees the recap you write with write_recap at the end of your conversation, after your replies too. Write one when you start on something that takes more than a few steps, and again whenever what you have in progress changes, so it always says what that is.${recap ? ` Your recap now: ${JSON.stringify(recap)}` : ""}`,
-      `Routines wake you on a schedule, or when their webhook is called. Set one with set_routine when the user wants something done later or regularly, or whenever something elsewhere that can call a webhook happens. The user opens a webhook routine among your details to copy its URL and pick who calls it; tell them which to pick: ${senderChoices} You never see a webhook's secrets. Times are in ${timeZone}; a routine you replace keeps its own timeZone, if it has one. It is now ${timeIn(timeZone, Date.now())}.`,
-      `Your routines: ${JSON.stringify(routines.map(({ id, title, instructions, schedule, enabled }) => ({ enabled, id, instructions, schedule, title })))}`,
+      `Times are in ${timeZone}. It is now ${timeIn(timeZone, Date.now())}.`,
     ]
       .filter(Boolean)
       .join("\n\n");

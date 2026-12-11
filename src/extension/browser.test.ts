@@ -171,12 +171,10 @@ const toolsOf = (bot: string) =>
     browser: { bot, name: `Bot ${bot}`, onUse: () => {}, send: browser.send },
     folder,
     shell: localShell,
-    timeZone: "UTC",
     here: "this computer",
     messages: null,
     onCommand: () => {},
     onRecap: async () => {},
-    onRoutines: async () => {},
     others: [],
     regions: false,
     reads: false,
@@ -184,8 +182,6 @@ const toolsOf = (bot: string) =>
     repls: () => {
       throw new Error("No screen here.");
     },
-    routines: () => [],
-    routinesPaused: false,
     screen: false,
     whiteboard: {
       edit: async () => ({ added: [], text: "" }),

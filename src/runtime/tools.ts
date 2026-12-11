@@ -15,14 +15,11 @@ import {
 } from "@wrkrsh/whiteboard/scene";
 import { tool } from "ai";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
 import type { BrowserTab } from "../shared/browser";
-import { nextRun } from "../shared/schedule";
-import type { Routine, Schedule } from "@wrkrsh/multibots-runtime";
 import type { Browser } from "./browser";
 import { remoteShell, type Repls } from "./computer";
 import type { Conversation, Imessage, Text } from "./imessage";
@@ -173,100 +170,6 @@ export const localShell: Shell = {
       timeoutSeconds,
       signal,
     ),
-};
-
-const days = z
-  .array(
-    z.enum([
-      "sunday",
-      "monday",
-      "tuesday",
-      "wednesday",
-      "thursday",
-      "friday",
-      "saturday",
-    ]),
-  )
-  .min(1);
-const time = z
-  .string()
-  .regex(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/)
-  .describe("24-hour time, HH:MM; 24:00 is the day's end");
-
-const scheduleInput = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("once"),
-    at: z.string().describe("ISO 8601 date-time with its offset"),
-  }),
-  z.object({ kind: z.literal("weekly"), days, time }),
-  z.object({
-    kind: z.literal("every"),
-    minutes: z.number().int().min(15).max(1440),
-    days,
-    from: time,
-    until: time,
-  }),
-  z
-    .object({ kind: z.literal("webhook") })
-    .describe(
-      "Whenever something POSTs to the routine's webhook, with what it sent",
-    ),
-]);
-
-const minutesOf = (value: string) => {
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours! * 60 + minutes!;
-};
-
-const dayNumbers = (names: z.infer<typeof days>) =>
-  [...new Set(names)]
-    .map((name) => days.element.options.indexOf(name))
-    .sort((a, b) => a - b);
-
-// Whether two schedules are one, whatever order their fields were kept in.
-const sameSchedule = (a: Schedule, b: Schedule) => {
-  const fields = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
-  return JSON.stringify(a, fields) === JSON.stringify(b, fields);
-};
-
-// A schedule's times are in `timeZone`.
-const scheduleOf = (
-  input: z.infer<typeof scheduleInput>,
-  timeZone: string,
-): Schedule => {
-  if (input.kind === "webhook") return input;
-  if (input.kind === "once") {
-    const at = Date.parse(input.at);
-    if (Number.isNaN(at)) throw new Error("schedule.at is not a date-time.");
-    if (at <= Date.now()) throw new Error("schedule.at has passed.");
-    return { at, kind: "once" };
-  }
-  if (input.kind === "weekly") {
-    const minutes = minutesOf(input.time);
-    // 24:00, the day's end, is the next day's midnight.
-    const end = minutes === 24 * 60;
-    return {
-      days: dayNumbers(input.days)
-        .map((day) => (end ? (day + 1) % 7 : day))
-        .sort((a, b) => a - b),
-      hour: end ? 0 : Math.floor(minutes / 60),
-      kind: "weekly",
-      minute: minutes % 60,
-      timeZone,
-    };
-  }
-  const from = minutesOf(input.from);
-  const until = minutesOf(input.until);
-  if (until <= from)
-    throw new Error("schedule.until must be later in the day than from.");
-  return {
-    days: dayNumbers(input.days),
-    from,
-    kind: "every",
-    minutes: input.minutes,
-    timeZone,
-    until,
-  };
 };
 
 // A tool's input, with the computer it acts on among the user's others
@@ -554,8 +457,8 @@ const messagesTools = ({ draft, read }: BotMessages, here: string) => ({
 
 // What a bot does with its server and the user's other computers: their
 // shells, their screens when it can use them, the user's Chrome when it is
-// connected, their Messages when they allow it, its routines, and the
-// whiteboard it shares with the user.
+// connected, their Messages when they allow it, and the whiteboard it shares
+// with the user.
 export const botTools = ({
   browser,
   folder,
@@ -563,17 +466,13 @@ export const botTools = ({
   messages,
   onCommand,
   onRecap,
-  onRoutines,
   others,
   regions,
   reads,
   edits,
   repls,
-  routines,
-  routinesPaused,
   screen,
   shell,
-  timeZone,
   whiteboard,
 }: {
   // This server's Chrome, for the bot (by id, and its name for the user),
@@ -581,8 +480,6 @@ export const botTools = ({
   browser: BotBrowser | null;
   folder: string;
   shell: Shell;
-  // The user's, which a new routine's times are in.
-  timeZone: string;
   // This server's name, and the user's other computers', which Multidesktop
   // reaches.
   here: string;
@@ -598,12 +495,8 @@ export const botTools = ({
   edits: boolean;
   onCommand: (command: string) => void;
   onRecap: (recap: string) => Promise<void>;
-  onRoutines: (routines: Routine[]) => Promise<void>;
   // Its REPLs, started at the computer tool's first use.
   repls: () => Repls;
-  routines: () => Routine[];
-  // The routines it sets in this run stay paused, whatever it asks.
-  routinesPaused: boolean;
   whiteboard: {
     view: (
       signal?: AbortSignal,
@@ -611,10 +504,6 @@ export const botTools = ({
     edit: (edit: WhiteboardEdit) => Promise<{ added: string[]; text: string }>;
   };
 }) => {
-  const change = async (next: Routine[]) => {
-    await onRoutines(next);
-    return next.map(({ enabled, id, title }) => ({ enabled, id, title }));
-  };
   return {
     shell: tool({
       description: `Run a ${shell.name} command on this server, ${here}, starting in your folder${others.length ? `, or a command in the shell of another of the user's computers: ${others.join(", ")}` : ""}. Returns its exit code and output.`,
@@ -686,72 +575,6 @@ ${usageText}`,
         await onRecap(text);
         return "The user sees it.";
       },
-    }),
-    set_routine: tool({
-      description:
-        "Create a routine that wakes you on a schedule, or when its webhook is called, with its instructions, or replace one by its id.",
-      inputSchema: z.object({
-        id: z
-          .string()
-          .optional()
-          .describe(
-            "Only to replace one of your routines; leave it out to create one",
-          ),
-        title: z.string().min(1).max(100),
-        instructions: z.string().min(1).max(2000),
-        schedule: scheduleInput,
-        enabled: z
-          .boolean()
-          .optional()
-          .describe(
-            "false to leave it paused, for the user to turn on among your details; left out, one you replace stays as it is",
-          ),
-      }),
-      // One replaced keeps its time zone, and its next time while its
-      // schedule stays the same.
-      execute: async ({ enabled, id, instructions, schedule, title }) => {
-        const current = routines();
-        const replaced = id
-          ? current.find((each) => each.id === id)
-          : undefined;
-        if (id && !replaced) throw new Error(`No routine has the id ${id}.`);
-        if (!replaced && current.length >= 20)
-          throw new Error("A bot has at most 20 routines.");
-        const parsed = scheduleOf(
-          schedule,
-          replaced && "timeZone" in replaced.schedule
-            ? replaced.schedule.timeZone
-            : timeZone,
-        );
-        const now = Date.now();
-        const routine: Routine = {
-          enabled:
-            (enabled ?? (replaced ? replaced.enabled : true)) &&
-            !routinesPaused,
-          id: replaced?.id ?? randomUUID(),
-          instructions,
-          nextRunAt:
-            replaced &&
-            replaced.nextRunAt !== null &&
-            replaced.nextRunAt > now &&
-            sameSchedule(replaced.schedule, parsed)
-              ? replaced.nextRunAt
-              : nextRun(parsed, now),
-          schedule: parsed,
-          title,
-        };
-        return change(
-          replaced
-            ? current.map((each) => (each === replaced ? routine : each))
-            : [...current, routine],
-        );
-      },
-    }),
-    delete_routine: tool({
-      description: "Delete one of your routines by its id.",
-      inputSchema: z.object({ id: z.string() }),
-      execute: async ({ id }) =>
-        change(routines().filter((routine) => routine.id !== id)),
     }),
     view_whiteboard: tool({
       description: toolDescriptions.view,
