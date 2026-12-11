@@ -2,6 +2,7 @@
 import {
   browserHost,
   browserProtocol,
+  type BrowserCancel,
   type BrowserRequest,
   type BrowserTab,
   type BrowserWelcome,
@@ -31,6 +32,8 @@ type Owner = { bot: string; window: number };
 const owners = new Map<number, Owner>();
 const attached = new Set<number>();
 const queues = new Map<number, Promise<unknown>>();
+// What bots asked for and wasn't answered yet, by its id.
+const asked = new Map<number, AbortController>();
 let port: chrome.runtime.Port | null = null;
 let connected = false;
 let stopped = false;
@@ -144,8 +147,12 @@ const stoppedError = () =>
     "The user stopped bots in Chrome. They can let them go on in the Multibots extension.",
   );
 
-const run = async (request: BrowserRequest): Promise<unknown> => {
+const run = async (
+  request: BrowserRequest,
+  signal: AbortSignal,
+): Promise<unknown> => {
   if (stopped) throw stoppedError();
+  signal.throwIfAborted();
   const { bot } = request;
   switch (request.action) {
     case "tabs":
@@ -203,21 +210,24 @@ const run = async (request: BrowserRequest): Promise<unknown> => {
       await settle(tab);
       return {
         ...(await describe(tab)),
-        ...(await scrollCapture(tab, request, request.maxSteps ?? 100)),
+        ...(await scrollCapture(tab, request, request.maxSteps ?? 100, signal)),
       };
   }
 };
 
 // One command at a time in each tab.
 const dispatch = async (request: BrowserRequest) => {
+  const going = new AbortController();
+  asked.set(request.id, going);
   await loaded;
   const key = "tab" in request ? request.tab : -1;
   const work = (queues.get(key) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => run(request));
+    .then(() => run(request, going.signal));
   queues.set(key, work);
   void work
     .finally(() => {
+      asked.delete(request.id);
       if (queues.get(key) === work) queues.delete(key);
     })
     .catch(() => {});
@@ -250,36 +260,42 @@ const connect = () => {
   error = undefined;
   const current = chrome.runtime.connectNative(browserHost);
   port = current;
-  current.onMessage.addListener((message: BrowserWelcome | BrowserRequest) => {
-    if (port !== current) return;
-    if ("ready" in message) {
-      connected = true;
-      void chrome.alarms.clear("reconnect");
-      return;
-    }
-    // Multibots updated the folder this was loaded from.
-    if ("reload" in message) return chrome.runtime.reload();
-    if ("error" in message) {
-      error = message.error;
-      current.disconnect();
-      return disconnected(current);
-    }
-    void dispatch(message).then(
-      (result) => {
-        if (port === current) current.postMessage({ id: message.id, result });
-      },
-      (failure: unknown) => {
-        if (port === current)
-          current.postMessage({
-            error:
-              failure instanceof Error
-                ? failure.message
-                : "Chrome could not do that.",
-            id: message.id,
-          });
-      },
-    );
-  });
+  current.onMessage.addListener(
+    (message: BrowserWelcome | BrowserRequest | BrowserCancel) => {
+      if (port !== current) return;
+      if ("cancel" in message) {
+        asked.get(message.cancel)?.abort();
+        return;
+      }
+      if ("ready" in message) {
+        connected = true;
+        void chrome.alarms.clear("reconnect");
+        return;
+      }
+      // Multibots updated the folder this was loaded from.
+      if ("reload" in message) return chrome.runtime.reload();
+      if ("error" in message) {
+        error = message.error;
+        current.disconnect();
+        return disconnected(current);
+      }
+      void dispatch(message).then(
+        (result) => {
+          if (port === current) current.postMessage({ id: message.id, result });
+        },
+        (failure: unknown) => {
+          if (port === current)
+            current.postMessage({
+              error:
+                failure instanceof Error
+                  ? failure.message
+                  : "Chrome could not do that.",
+              id: message.id,
+            });
+        },
+      );
+    },
+  );
   current.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     disconnected(current);

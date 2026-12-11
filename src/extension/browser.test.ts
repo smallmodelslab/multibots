@@ -300,6 +300,32 @@ test("scroll_capture reads a long virtualized list inside a dialog whole, each r
   assert.ok(saved.filter((name) => name.endsWith(".png")).length > 1);
 });
 
+test("what a bot stops waiting for stops in Chrome too", async () => {
+  const tab = tabOf(
+    (await use("a", { action: "open", url: `${fixtures.url}members` })).text,
+  );
+  const { text: outline } = await use("a", { action: "snapshot", tab });
+  const stopped = new AbortController();
+  const reading = browser.send(
+    {
+      action: "scroll_capture",
+      bot: "a",
+      maxSteps: 300,
+      ref: refOf(outline, 'dialog "Members"'),
+      tab,
+    },
+    600_000,
+    stopped.signal,
+  );
+  await sleep(2000);
+  stopped.abort();
+  await assert.rejects(reading, { name: "AbortError" });
+  // The tab takes one command at a time.
+  const before = Date.now();
+  await use("a", { action: "snapshot", tab });
+  assert.ok(Date.now() - before < 5000);
+});
+
 test("scroll_capture waits for a page that loads more at its end, and what loads above moves nothing twice", async () => {
   const tab = tabOf(
     (await use("a", { action: "open", url: `${fixtures.url}feed` })).text,

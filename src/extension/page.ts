@@ -706,6 +706,7 @@ export const scrollCapture = async (
   tab: Tab,
   target: BrowserTarget,
   maxSteps: number,
+  signal: AbortSignal,
 ): Promise<ScrollCapture> => {
   const context = await world(tab);
   let objectId: string | undefined;
@@ -804,6 +805,7 @@ export const scrollCapture = async (
   let steps = 1;
   let reachedEnd = false;
   while (steps < maxSteps) {
+    signal.throwIfAborted();
     const atEnd = view.top + view.client >= view.scrollHeight - 2;
     // What the next view shows below its pinned header overlaps this one.
     const step = Math.max(1, Math.floor((view.height - view.cover) * 0.9));

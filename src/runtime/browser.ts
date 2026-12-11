@@ -238,13 +238,27 @@ export class Browser {
   readonly send = <K extends BrowserCommand["action"]>(
     command: Extract<BrowserCommand, { action: K }>,
     timeoutMs = 60_000,
+    signal?: AbortSignal,
   ) => {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     const socket = this.connected;
     if (!socket) return Promise.reject(disconnected());
     const id = ++this.next;
     return new Promise<BrowserResults[K]>((resolve, reject) => {
+      const settled = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+      };
+      // Chrome does no more of it than the step it is at.
+      const cancel = () => {
+        this.pending.delete(id);
+        settled();
+        socket.write(`${JSON.stringify({ cancel: id })}\n`);
+        reject(signal!.reason);
+      };
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        settled();
         reject(
           new Error(
             "Chrome did not answer in time. Look at the tab before doing it again.",
@@ -253,14 +267,15 @@ export class Browser {
       }, timeoutMs);
       this.pending.set(id, {
         reject: (error) => {
-          clearTimeout(timer);
+          settled();
           reject(error);
         },
         resolve: (value) => {
-          clearTimeout(timer);
+          settled();
           resolve(value as BrowserResults[K]);
         },
       });
+      signal?.addEventListener("abort", cancel, { once: true });
       socket.write(`${JSON.stringify({ ...command, id })}\n`);
     });
   };

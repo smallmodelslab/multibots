@@ -792,6 +792,10 @@ export const notesWindow: WindowFeature = {
   The window lists those its `bots` gives beside the user's, each with what
   `bot.delete` is to it, and shows the feature's `Details` beside their
   conversations.
+- **This computer** is `host.computer`: whether the bots here use its screen
+  or the user's Chrome, and `take(session)`, by which the user takes the
+  screen in a view of it: until that view closes, every bot's computer and
+  Chrome tools there wait (`src/runtime/turns.ts`).
 - **In the window**, a card's look is a component given the card, why it is
   held and `decide`; build it from `CardFrame` and `CardAction`
   (`src/features/bots/CardFrame.tsx`), which disable an answer with its hint

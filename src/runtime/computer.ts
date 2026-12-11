@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import type { MultidesktopState, Screen } from "@wrkrsh/multibots-runtime";
+import { Turns } from "./turns";
 
 // This server's screen, for the bots it runs and the windows that watch
 // them, through the computer's own Multidesktop, so its bridge is the one
@@ -159,12 +160,15 @@ class Repl {
 // screen, and one through Multidesktop's cloud for the user's other
 // computers, each started at its first use. Every cell first binds the
 // screen it names as `computer`, again after a cell that timed out cleared
-// the REPL.
+// the REPL. What it does on this server's screen waits its turn (./turns.ts).
 export class Repls {
   private here: Repl | null = null;
   private others: Repl | null = null;
 
-  constructor(private readonly config: string | null) {}
+  constructor(
+    private readonly config: string | null,
+    private readonly turn: ReturnType<Turns["forRun"]>,
+  ) {}
 
   // On this server's screen, or the named computer's.
   run(
@@ -175,11 +179,25 @@ export class Repls {
   ) {
     if (computer === null) {
       if (!this.config) throw new Error("This server's screen can't be used.");
-      this.here ??= new Repl([`--local=${this.config}`, "repl"]);
-      return this.here.run(
-        `globalThis.computer ??= await md.getMachine("local");\n${code}`,
-        timeoutMs,
-        signal,
+      const here = (this.here ??= new Repl([`--local=${this.config}`, "repl"]));
+      return this.turn(
+        (mine) =>
+          here.run(
+            `globalThis.computer ??= await md.getMachine("local");\n${code}`,
+            timeoutMs,
+            mine,
+          ),
+        (text, begun): ReplResult => ({
+          content: [
+            {
+              // Stopping it ended the REPL.
+              text: begun ? `${text} Your variables are gone.` : text,
+              type: "text",
+            },
+          ],
+          isError: false,
+        }),
+        { signal },
       );
     }
     this.others ??= new Repl(["repl"]);
@@ -230,6 +248,7 @@ export class Computer {
   private timer: NodeJS.Timeout | null = null;
   private state: Screen = null;
   private readonly views = new Map<string, Socket>();
+  private readonly turns = new Turns();
   private closed = false;
   // The user's other computers on Multidesktop's cloud.
   private computers: string[] | null = null;
@@ -286,8 +305,25 @@ export class Computer {
     return this.computers ?? [];
   }
 
-  repls() {
-    return new Repls(this.state === "ready" ? this.config : null);
+  // A bot's REPLs for a run, `onWait` told while the user has the screen.
+  repls(onWait?: (waiting: boolean) => void) {
+    return new Repls(
+      this.state === "ready" ? this.config : null,
+      this.turns.forRun(onWait),
+    );
+  }
+
+  // The same for what else a bot's run does on the screen, as in Chrome.
+  turn(onWait?: (waiting: boolean) => void) {
+    return this.turns.forRun(onWait);
+  }
+
+  // The user takes the screen in a view of it, which its bots then wait to
+  // use until that view is closed.
+  take(session: string) {
+    if (!this.views.has(session))
+      throw new Error("That view of the screen closed. Open it again.");
+    this.turns.take(session);
   }
 
   // Which of the user's computers m11 reaches through the cloud, this one
@@ -523,7 +559,10 @@ export class Computer {
       }
       if (signal.type === "answer") {
         this.views.set(session, socket);
-        socket.on("close", () => this.views.delete(session));
+        socket.on("close", () => {
+          this.views.delete(session);
+          this.turns.lose(session);
+        });
         // The connection is the session's: it goes once the session ends.
         void (async () => {
           for (let line = await next(); line !== null; line = await next())
@@ -536,6 +575,7 @@ export class Computer {
   }
 
   stopView(session: string) {
+    this.turns.give(session);
     this.views.get(session)?.destroy();
   }
 
@@ -544,6 +584,7 @@ export class Computer {
     if (this.timer) clearTimeout(this.timer);
     if (this.cloudTimer) clearTimeout(this.cloudTimer);
     for (const socket of this.views.values()) socket.destroy();
+    this.turns.close();
     this.stop();
   }
 }

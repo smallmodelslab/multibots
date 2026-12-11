@@ -48,6 +48,12 @@ export const hosted = {
       throw new Error("There is no screen here.");
     },
     screen: () => null,
+    take: () => {
+      throw new Error("There is no screen here.");
+    },
+    turn: () => {
+      throw new Error("There is no screen here.");
+    },
   },
   dir: home,
   imessage: {

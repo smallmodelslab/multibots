@@ -115,6 +115,7 @@ export type Server = {
 // it asks of them. Its shell and its plugins are what a test gives.
 export const server = ({
   asked = [],
+  computer,
   dir,
   features,
   hostId = "one",
@@ -125,6 +126,8 @@ export const server = ({
   shell = no("no shell"),
 }: {
   dir: string;
+  // Its screen, for a test that has one.
+  computer?: ConstructorParameters<typeof Bots>[0]["computer"];
   features?: Feature[];
   hostId?: string;
   says?: Says;
@@ -168,7 +171,7 @@ export const server = ({
       state: () => ({ email: null, pending: null, signedIn: false }),
       voiceCall: no("no voice"),
     },
-    computer: {
+    computer: computer ?? {
       edits: () => false,
       others: () => [],
       reads: () => false,
@@ -177,6 +180,12 @@ export const server = ({
         throw new Error("no screen");
       },
       screen: () => null,
+      take: () => {
+        throw new Error("no screen");
+      },
+      turn: () => {
+        throw new Error("no screen");
+      },
     },
     dir,
     disk,

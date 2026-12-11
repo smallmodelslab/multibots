@@ -70,6 +70,9 @@ export type BrowserResults = {
 
 // On the line between them: requests carry an id their reply repeats.
 export type BrowserRequest = BrowserCommand & { id: number };
+// Multibots no longer waits for the one of that id. An extension from before
+// it knew this does the command all the same.
+export type BrowserCancel = { cancel: number };
 export type BrowserReply = { id: number; result?: unknown; error?: string };
 // What Multibots tells the extension when it connects: go ahead, reload
 // from the folder Multibots updated, or why it can't.

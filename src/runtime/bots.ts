@@ -442,6 +442,11 @@ const withScreens = (messages: ModelMessage[], keep: number) => {
   });
 };
 
+// What a bot is doing while the user has the screen it wants to use.
+const waitingForScreen = "Waiting while you use the screen";
+// What a bot does in Chrome to a page it looked at before.
+const actsOnPage = new Set<string>(["back", "click", "press", "type"]);
+
 // What a quote, or a change, repeats of a message.
 const excerpt = (text: string) =>
   text.length > 280 ? `${text.slice(0, 280)}…` : text;
@@ -615,7 +620,14 @@ export class Bots {
       own: Pick<OwnModels, "voice">;
       computer: Pick<
         Computer,
-        "edits" | "others" | "reads" | "regions" | "repls" | "screen"
+        | "edits"
+        | "others"
+        | "reads"
+        | "regions"
+        | "repls"
+        | "screen"
+        | "take"
+        | "turn"
       >;
       imessage: Pick<
         Imessage,
@@ -722,6 +734,12 @@ export class Bots {
         }),
       servers: options.servers,
       writes: (botId) => this.writes(botId),
+      computer: {
+        chrome: () => options.browser.state().connected,
+        others: () => options.computer.others(),
+        screen: () => options.computer.screen(),
+        take: (session) => options.computer.take(session),
+      },
       failed: (botId, error) => options.onError(botId, error),
       ask: (feature) => async (name, input, botId) => {
         await options.ask({ botId, feature, input, name, type: "feature" });
@@ -3552,6 +3570,8 @@ export class Bots {
       let repls = null as Repls | null;
       // What the features started for it.
       const ends: (() => void)[] = [];
+      // Its tabs in Chrome are on the screen too.
+      let chromeTurn = null as ReturnType<Computer["turn"]> | null;
       try {
         // What it would answer may be over by now, as a group it has left.
         const kind = kindOf(bot.inbox[0]?.id ?? "");
@@ -3700,7 +3720,28 @@ export class Bots {
                       bot: botId,
                       name: bot.saved.name,
                       onUse: () => setWorking("Using Chrome"),
-                      send: this.options.browser.send,
+                      send: (command, timeoutMs) => {
+                        chromeTurn ??= computer.turn((waiting) =>
+                          setWorking(
+                            waiting ? waitingForScreen : "Using Chrome",
+                          ),
+                        );
+                        return chromeTurn(
+                          (signal) =>
+                            this.options.browser.send(
+                              command,
+                              timeoutMs,
+                              signal,
+                            ),
+                          (text) => {
+                            throw new Error(text);
+                          },
+                          {
+                            looks: !actsOnPage.has(command.action),
+                            signal: abort.signal,
+                          },
+                        );
+                      },
                     }
                   : null,
                 folder: this.folder(botId, "files"),
@@ -3719,7 +3760,9 @@ export class Bots {
                 shell: this.options.shell,
                 repls: () => {
                   setWorking(usingScreen);
-                  return (repls ??= computer.repls());
+                  return (repls ??= computer.repls((waiting) =>
+                    setWorking(waiting ? waitingForScreen : usingScreen),
+                  ));
                 },
                 screen: computer.screen() === "ready",
                 regions: computer.regions(),

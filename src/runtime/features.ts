@@ -16,6 +16,7 @@ import {
   type Routine,
   type Upload,
   type Trigger,
+  type Screen,
 } from "@wrkrsh/multibots-runtime";
 import type { Written } from "../shared/features/drafts";
 import type { Server } from "./bots";
@@ -166,6 +167,17 @@ export type FeatureHost = {
   ) => Promise<unknown>;
   // Sends a message by its sender, whichever feature has it.
   send: (botId: string, message: Sent) => Promise<unknown>;
+  // This computer, as the bots here use it.
+  computer: {
+    // Whether they can use its screen, and the user's Chrome on it.
+    screen: () => Screen;
+    chrome: () => boolean;
+    // The user's other computers they reach through Multidesktop, by name.
+    others: () => string[];
+    // The user takes its screen in a view of it, by `screen.view`'s session:
+    // the bots here wait to use it, or Chrome, until that view is closed.
+    take: (session: string) => void;
+  };
   // Wakes a bot this server writes with what happened, as a routine does:
   // from a command about the bot, one of its cards or its tools.
   wake: (botId: string, text: string, as?: Wake) => Promise<void>;
@@ -689,6 +701,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             botId ?? sharedId,
             botId && elsewhere(botId) ? { ...only } : { feature },
           ),
+        computer: base.computer,
         disk: base.disk,
         fire: (event) => {
           if (firing.get(event.on) !== feature)
