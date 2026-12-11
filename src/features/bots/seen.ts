@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from "react";
 
 import type { Bot } from "@wrkrsh/multibots-runtime";
-import { after, laterSeen, type SeenBots } from "../../shared/attention";
+import {
+  after,
+  laterSeen,
+  unread,
+  type SeenBots,
+} from "../../shared/attention";
 
 // How far the user has seen each bot's conversation, kept by this window, so
 // a list marks what arrived while they were elsewhere.
@@ -49,3 +54,9 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 export const useSeen = () => useSyncExternalStore(subscribe, () => seen);
+
+// Whether a bot said something the user hasn't seen.
+export const useUnread = () => {
+  const seen = useSeen();
+  return (bot: Pick<Bot, "id" | "last">) => unread(bot, seen[bot.id]);
+};

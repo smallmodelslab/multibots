@@ -4,6 +4,7 @@ import {
   useState,
   type ComponentType,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import {
@@ -23,6 +24,8 @@ import { botKey, bridge, call, messageOf, refresh, useAppState } from "./data";
 import type {
   AlwaysProps,
   BotMenuProps,
+  Action,
+  BotGroup,
   CardProps,
   ComposerProps,
   DetailsTab,
@@ -37,6 +40,8 @@ import type {
 import { features } from "./features";
 import { CardAction, CardFrame } from "./bots/CardFrame";
 import { Markdown } from "./messages/Markdown";
+import { openPane } from "./open";
+import { windowActions } from "./shell/actions";
 import { Hint } from "./shell/Hint";
 import { toastError } from "./shell/Toasts";
 import { MenuItem } from "./ui/menu";
@@ -81,6 +86,8 @@ const withBots = features.flatMap(({ bots, name }) =>
 const dialogs = features.flatMap(({ dialogs = [], name }) =>
   dialogs.map((dialog, index) => ({ ...dialog, key: `${name}:${index}` })),
 );
+const bars = features.filter(({ conversation }) => conversation);
+const groupings = features.flatMap(({ useGroups }) => useGroups ?? []);
 
 // The runtime hears what this window can do, as it tells windows what it can:
 // one of before features has nowhere to hear it.
@@ -405,14 +412,44 @@ export const FeatureDialog = ({
   ) : null;
 };
 
-// The buttons that open the features' pages, at the foot of the sidebar.
-export const PaneButtons = ({
-  onPane,
-  pane,
-}: {
-  onPane: (pane: FeaturePane) => void;
-  pane: string | null;
+// How the features group the bots in the sidebar. Which have groups is the
+// same for the window's life, so each one's hook is called in its turn.
+export const useGroups = (): BotGroup[] =>
+  // oxlint-disable-next-line react-hooks/rules-of-hooks
+  groupings.flatMap((useGrouping) => useGrouping());
+
+// What they draw over the top of a conversation.
+export const ConversationBars = (props: {
+  bot: Bot;
+  detail: BotDetail | undefined;
+  messages: RefObject<HTMLElement | null>;
 }) =>
+  bars.map(({ conversation: Bar, name }) => (
+    <Part key={name}>{Bar ? <Bar {...props} /> : null}</Part>
+  ));
+
+// All the window does at a keystroke or from the palette: its own actions,
+// the features', and opening each one's page.
+export const actions: Action[] = [
+  ...windowActions,
+  ...features.flatMap(({ actions: own = [] }) => own),
+  ...withButton.flatMap(({ name, pane }): Action[] =>
+    pane
+      ? [
+          {
+            Icon: pane.Icon,
+            id: `pane.${name}`,
+            label: pane.label,
+            palette: true,
+            run: () => openPane(paneOf(name)),
+          },
+        ]
+      : [],
+  ),
+];
+
+// The buttons that open the features' pages, at the foot of the sidebar.
+export const PaneButtons = ({ pane }: { pane: string | null }) =>
   withButton.map(({ name, pane: page }) =>
     page?.Icon ? (
       <Hint key={name} label={page.label}>
@@ -420,7 +457,7 @@ export const PaneButtons = ({
           aria-current={placeOf(pane)?.name === name ? "page" : undefined}
           aria-label={page.label}
           className="icon-button sidebar-round"
-          onClick={() => onPane(paneOf(name))}
+          onClick={() => openPane(paneOf(name))}
           type="button"
         >
           <page.Icon aria-hidden size={16} strokeWidth={1.5} />

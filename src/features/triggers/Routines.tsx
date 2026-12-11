@@ -179,7 +179,7 @@ const RoutineRow = (props: RoutineProps) => {
   const { bot, hold, routine, runs } = props;
   const { start, testing } = useTest(bot, routine, runs);
   return (
-    <li>
+    <li data-reveal={`routine:${routine.id}`}>
       <ContextMenu>
         <ContextMenuTrigger className="flex min-w-0 flex-1">
           <RoutineDialog {...props} onTest={start} testing={testing} />

@@ -344,7 +344,27 @@ const setMenu = () => {
   const template: MenuItemConstructorOptions[] = [
     { role: "fileMenu" },
     { role: "editMenu" },
-    { role: "viewMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        // The same key without Shift, as browsers take it.
+        {
+          accelerator: "CommandOrControl+=",
+          acceleratorWorksWhenHidden: true,
+          role: "zoomIn",
+          visible: false,
+        },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
     { role: "windowMenu" },
   ];
   if (process.platform === "darwin")

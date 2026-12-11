@@ -12,6 +12,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../bots/BotAvatar";
 import { botKey, call, messageOf, patch, refresh, useBots } from "../data";
+import { pointAt } from "../open";
 import { Hint } from "../shell/Hint";
 import { useFeatureBots } from "../slots";
 import { ForwardIcon, PencilIcon, ReplyIcon, TrashIcon } from "../shell/icons";
@@ -311,6 +312,10 @@ export const Reactions = ({
     </div>
   ) : null;
 
+// A message of the conversation on screen.
+export const messageElement = (messageId: string) =>
+  document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+
 // The message replied to, which goes to it when clicked.
 export const QuoteBlock = ({
   author,
@@ -322,14 +327,8 @@ export const QuoteBlock = ({
   <button
     className="message-quote"
     onClick={() => {
-      const element = document.querySelector(
-        `[data-message-id="${CSS.escape(quote.messageId)}"]`,
-      );
-      if (!element) return;
-      element.scrollIntoView({ behavior: "smooth", block: "center" });
-      element.classList.remove("is-jumped");
-      void (element as HTMLElement).offsetWidth;
-      element.classList.add("is-jumped");
+      const element = messageElement(quote.messageId);
+      if (element) pointAt(element, "smooth");
     }}
     type="button"
   >

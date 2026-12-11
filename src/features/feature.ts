@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { ComponentType, RefObject } from "react";
+import type { ComponentType, ReactNode, RefObject } from "react";
 
 import type {
   Bot,
@@ -82,8 +82,9 @@ export type BotMenuProps = {
 
 // What a feature's part that is always there is given: every bot, null until
 // they are known, and the one whose conversation is on screen, null while a
-// page is.
+// page is; and where the window is, as an action has it.
 export type AlwaysProps = {
+  at: ActionAt;
   bots: Bot[] | null;
   hosts: Host[];
   shown: Bot | null;
@@ -126,6 +127,58 @@ export type ComposerProps = {
   write: (words: string) => void;
   // How many messages they sent from it.
   sent: number;
+};
+
+// How a feature groups bots in the sidebar: under a heading of its own, below
+// the bots no group has.
+export type BotGroup = {
+  key: string;
+  // Given the bots under it.
+  heading: (bots: Bot[]) => ReactNode;
+  // A bot is in the first group that has it.
+  has: (bot: Bot) => boolean;
+  // Put at the foot of the list, past every other group, with the pinned
+  // bots it has too, which else stay at the top.
+  foot?: true;
+  // Only its heading shows.
+  closed?: boolean;
+};
+
+// Where the window is when an action is taken.
+export type ActionAt = {
+  // The bot whose conversation it shows; null on any other page.
+  bot: Bot | null;
+  // Every bot, and those the sidebar shows, from the top down.
+  bots: Bot[];
+  order: Bot[];
+  // The user's computers, this one first.
+  hosts: Host[];
+};
+
+// Something the window does at a keystroke, and from the search palette.
+export type Action = {
+  id: string;
+  label: string;
+  // Its keystrokes, the first the one named in hints: names joined by +, of
+  // `mod` (Command on a Mac, Control elsewhere), `ctrl`, `alt`, `shift` and
+  // last the key as it is without Shift, such as `mod+shift+f` or `alt+up`.
+  keys?: string[];
+  // How the list of shortcuts says its keystrokes, for a run of them.
+  shown?: string;
+  // Offered in the search palette.
+  palette?: true;
+  Icon?: LucideIcon;
+  // A button at the top of the sidebar does it too.
+  top?: true;
+  // So does an item of the user's menu, at its foot.
+  menu?: true;
+  // Holding its keys down does it again.
+  repeats?: true;
+  // Why it can't be done now, as its hint; null when it can.
+  hold?: (at: ActionAt) => string | null;
+  // `nth` is which of its keystrokes was pressed. One without it is the
+  // system's or the composer's to do, and only listed.
+  run?: (at: ActionAt, nth: number) => void;
 };
 
 export type WindowFeature = {
@@ -193,6 +246,17 @@ export type WindowFeature = {
   }[];
   // Its page, opened by a button of its own at the foot of the sidebar, when
   // it has an icon, or from its section there.
+  // A hook: how it groups the bots in the sidebar.
+  useGroups?: () => BotGroup[];
+  // What it does at a keystroke.
+  actions?: Action[];
+  // Drawn over the top of a bot's conversation; `messages` is the element its
+  // messages are in.
+  conversation?: ComponentType<{
+    bot: Bot;
+    detail: BotDetail | undefined;
+    messages: RefObject<HTMLElement | null>;
+  }>;
   pane?: {
     label: string;
     Icon?: LucideIcon;

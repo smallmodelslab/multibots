@@ -1,25 +1,37 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { followPointerLight } from "@wrkrsh/glow/pointer";
+import { arrange } from "@/features/bots/arrange";
 import { Conversation } from "@/features/bots/Conversation";
 import { Details } from "@/features/bots/Details";
 import { markRead } from "@/features/bots/seen";
-import { type Pane, Sidebar } from "@/features/bots/Sidebar";
+import { Sidebar } from "@/features/bots/Sidebar";
 import { followVoiceChat } from "@/features/bots/voiceChat";
 import { showBeside, useBeside } from "@/features/beside";
 import { bridge, useAppState, useBots, useRuntime } from "@/features/data";
+import type { ActionAt } from "@/features/feature";
 import { followChannel } from "@/features/flags";
-import { onOpenBot } from "@/features/open";
+import {
+  closeDetails,
+  openBot,
+  openDetails,
+  openPane,
+  startAt,
+  usePlace,
+} from "@/features/open";
 import { Plugins } from "@/features/plugins/Plugins";
 import { Settings } from "@/features/settings/Settings";
 import {
+  actions,
   AlwaysParts,
   BesidePanel,
   FeatureBotDetails,
   featurePane,
   openLink,
   useFeatureBots,
+  useGroups,
 } from "@/features/slots";
+import { useShortcuts } from "@/features/shell/shortcuts";
 import {
   SidebarResizer,
   useSidebarLayout,
@@ -27,18 +39,6 @@ import {
 import { RuntimeNotice, RuntimeScreen } from "@/features/shell/RuntimeScreen";
 import { Toasts } from "@/features/shell/Toasts";
 import { Confirmations } from "@/features/ui/confirm";
-import type { Bot } from "@wrkrsh/multibots-runtime";
-
-type Chosen = Pick<Bot, "id">;
-
-const remembered = <T,>(key: string, fallback: T): T => {
-  try {
-    const saved = localStorage.getItem(key);
-    return saved === null ? fallback : (JSON.parse(saved) as T);
-  } catch {
-    return fallback;
-  }
-};
 
 // The window as Grok Bot lays it out, with no bar along the top: the bots
 // down the left, the chosen one's conversation, and its details beside it.
@@ -49,23 +49,9 @@ export const App = () => {
   useEffect(() => followVoiceChat(bots), [bots]);
   const others = useFeatureBots();
   const layout = useSidebarLayout();
-  const [chosen, setChosen] = useState<Chosen | null>(() =>
-    remembered("openbots.chosen", null),
-  );
-  // A place of a feature's, such as a group chat, is come back to as a
-  // conversation is.
-  const [pane, setPane] = useState<Pane | null>(() =>
-    remembered("openbots.place", null),
-  );
-  const [details, setDetails] = useState(() =>
-    remembered("openbots.details", true),
-  );
-
-  const select = ({ id }: Pick<Bot, "id">) => {
-    setChosen({ id });
-    setPane(null);
-  };
-  useEffect(() => onOpenBot((id) => select({ id })), []);
+  const { botId, details, pane } = usePlace();
+  const all = bots && [...bots, ...others.bots.map((each) => each.bot)];
+  const arranged = arrange(all ?? [], useGroups());
 
   useEffect(() => followPointerLight(document), []);
   // A link opened before the bots are known waits for them.
@@ -81,30 +67,17 @@ export const App = () => {
   useEffect(() => {
     if (drawn) window.multibots.ready();
   }, [drawn]);
-  useEffect(
-    () => localStorage.setItem("openbots.chosen", JSON.stringify(chosen)),
-    [chosen],
-  );
-  useEffect(
-    () => localStorage.setItem("openbots.details", JSON.stringify(details)),
-    [details],
-  );
-  useEffect(
-    () =>
-      localStorage.setItem(
-        "openbots.place",
-        JSON.stringify(pane?.startsWith("feature:") ? pane : null),
-      ),
-    [pane],
-  );
 
   const self = state?.hosts[0];
-  const all = bots && [...bots, ...others.bots.map((each) => each.bot)];
   const bot =
-    all?.find((each) => each.id === chosen?.id) ??
-    (chosen && others.coming(chosen.id)
+    all?.find(({ id }) => id === botId) ??
+    (botId && others.coming(botId)
       ? null
-      : (all?.find((each) => each.pinnedAt !== null) ?? all?.[0] ?? null));
+      : (arranged.order[0] ?? all?.[0] ?? null));
+  const shownId = bot?.id;
+  useEffect(() => {
+    if (shownId) startAt(shownId);
+  }, [shownId]);
   const other = others.bots.find((each) => each.bot.id === bot?.id);
   const host = state?.hosts.find((each) => each.id === bot?.server);
   const beside = useBeside(bot?.id);
@@ -123,9 +96,9 @@ export const App = () => {
   }, [bot, bots, link]);
 
   const onFeature = state
-    ? featurePane(pane, state, setPane, {
-        onClose: () => setDetails(false),
-        onOpen: () => setDetails(true),
+    ? featurePane(pane, state, openPane, {
+        onClose: closeDetails,
+        onOpen: () => openDetails(),
       })
     : null;
   // A page of a feature's this window no longer has is no page.
@@ -146,6 +119,14 @@ export const App = () => {
     return () => window.removeEventListener("focus", see);
   }, [newest]);
 
+  const at: ActionAt = {
+    bot: shown,
+    bots: all ?? [],
+    hosts: state?.hosts ?? [],
+    order: arranged.order,
+  };
+  useShortcuts(actions, at);
+
   // Until the runtime first answers; after, what the window showed stays as
   // the connection comes and goes.
   if (!state || !self) return <RuntimeScreen status={runtime} />;
@@ -164,6 +145,7 @@ export const App = () => {
         "app",
         mac && "is-mac",
         layout.resizing && "is-sidebar-resizing",
+        layout.compact && "is-compact",
         shownDetails && "has-details",
         shownBeside && "has-beside",
       ]
@@ -179,11 +161,12 @@ export const App = () => {
       <div className="sidebar-slot">
         <Sidebar
           active={bot}
+          arranged={arranged}
+          at={at}
           bots={bots}
+          compact={layout.compact}
           hosts={state.hosts}
           listed={others.bots}
-          onPane={setPane}
-          onSelect={select}
           pane={pane}
           signedIn={state.chatgpt.signedIn}
           update={state.update}
@@ -194,7 +177,7 @@ export const App = () => {
         <Toasts />
         <RuntimeNotice status={runtime} />
         {pane === "settings" ? (
-          <Settings onSelect={select} state={state} />
+          <Settings onSelect={({ id }) => openBot(id)} state={state} />
         ) : pane === "plugins" ? (
           <Plugins state={state} />
         ) : onFeature ? (
@@ -206,9 +189,9 @@ export const App = () => {
             key={bot.id}
             onOpenDetails={() => {
               showBeside(bot.id, null);
-              setDetails(true);
+              openDetails();
             }}
-            onSettings={() => setPane("settings")}
+            onSettings={() => openPane("settings")}
             other={other}
           />
         ) : null}
@@ -225,18 +208,18 @@ export const App = () => {
             <FeatureBotDetails
               bot={other}
               key={other.bot.id}
-              onClose={() => setDetails(false)}
+              onClose={closeDetails}
             />
           ) : bot && host ? (
             <Details
               bot={bot}
               host={host}
               key={bot.id}
-              onClose={() => setDetails(false)}
+              onClose={closeDetails}
             />
           ) : null)}
       </div>
-      <AlwaysParts bots={bots} hosts={state.hosts} shown={shown} />
+      <AlwaysParts at={at} bots={bots} hosts={state.hosts} shown={shown} />
       <Confirmations />
       <SidebarResizer
         onResize={layout.resize}

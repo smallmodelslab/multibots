@@ -1,4 +1,4 @@
-import { Grid2x2Plus, LogIn, LogOut, Search, Settings } from "lucide-react";
+import { Grid2x2Plus, LogIn, LogOut, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { UpdateState } from "@wrkrsh/electron-update/state";
@@ -11,11 +11,11 @@ import {
   bridge,
   call,
   messageOf,
-  patch,
   refresh,
   useBotsFailure,
 } from "../data";
-import type { FeaturePane } from "../feature";
+import type { ActionAt } from "../feature";
+import { openBot, openPane, type Pane } from "../open";
 import { Failure } from "../shell/Failure";
 import { Hint } from "../shell/Hint";
 import {
@@ -24,7 +24,10 @@ import {
   HoverCardLine,
 } from "../shell/HoverCard";
 import { PlusIcon } from "../shell/icons";
+import { keysLabel } from "../shell/shortcuts";
+import { botSearch, makingBot } from "../shell/sidebar";
 import {
+  actions,
   BotMarks,
   BotMenuItems,
   CreateItems,
@@ -49,25 +52,14 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { BotAvatar } from "./BotAvatar";
+import type { Arranged } from "./arrange";
 import { avatarSize, ChatRow, ChatRowPlaceholders } from "./ChatRow";
 import { cue, settle } from "./avatars";
 import { NewBotDialog } from "./NewBotDialog";
+import { pin } from "./pin";
 import { useSeen } from "./seen";
 
 const cards = createHoverCard();
-
-const pin = (bot: Bot, pinned: boolean) => {
-  patch<Bot[]>(botsKey, (list) =>
-    list.map((each) =>
-      each.id === bot.id
-        ? { ...each, pinnedAt: pinned ? Date.now() : null }
-        : each,
-    ),
-  );
-  call({ botId: bot.id, pinned, type: "bot.update" }).catch((error: unknown) =>
-    toastError(messageOf(error)),
-  );
-};
 
 const deletes = (bot: Bot) => ({
   action: "Delete",
@@ -89,36 +81,42 @@ const Waiting = ({ lines }: { lines: string[] }) =>
     </span>
   ));
 
-// When a bot last did something, which orders the list, newest first.
-const activity = (bot: Bot) => bot.last?.at ?? bot.createdAt;
+const onSelect = (bot: Pick<Bot, "id">) => openBot(bot.id);
 
-// A page the window shows in place of a conversation.
-export type Pane = "plugins" | "settings" | FeaturePane;
+// How big the avatars are while the sidebar shows them alone.
+const compactAvatarSize = 36;
+
+const topActions = actions.filter(({ top }) => top);
+const menuActions = actions.filter(({ menu }) => menu);
 
 // The chats as Messages lists them: the pinned bots in a grid at the top,
 // every other bot of the user's below them, whichever computer runs it,
-// newest first, then an update on its way, the user with their menu, and
-// plugins and settings.
+// newest first, those a feature groups under their headings, then an update
+// on its way, the user with their menu, and plugins and settings. Compact, it
+// shows the bots' avatars alone.
 export const Sidebar = ({
   active,
+  arranged,
+  at,
   bots: own,
+  compact,
   hosts,
   listed: others,
-  onPane,
-  onSelect,
   pane,
   update,
   user,
   signedIn,
 }: {
   active: Bot | null;
+  // The user's bots and the features' own, as the sidebar shows them.
+  arranged: Arranged;
+  at: ActionAt;
   // Null until this computer's are known.
   bots: Bot[] | null;
+  compact: boolean;
   hosts: Host[];
   // Those of the features' own.
   listed: ListedBot[];
-  onPane: (pane: Pane | null) => void;
-  onSelect: (bot: Pick<Bot, "id">) => void;
   pane: Pane | null;
   update: UpdateState;
   user: string;
@@ -144,10 +142,12 @@ export const Sidebar = ({
     ],
     [other],
   );
-  const [search, setSearch] = useState<string | null>(null);
+  const search = botSearch.use();
   // What was picked of the New menu: a new bot, or a feature's dialog.
+  const makingBotNow = makingBot.use();
   const [making, setMaking] = useState({ open: false, what: "bot" });
-  const make = (what: string) => setMaking({ open: true, what });
+  const make = (what: string) =>
+    what === "bot" ? makingBot.set(true) : setMaking({ open: true, what });
   const setOpen = (open: boolean) => setMaking((now) => ({ ...now, open }));
   const newButton = useRef<HTMLButtonElement>(null);
   // Or a feature's page, which then has the focus, not the menu's button.
@@ -171,21 +171,20 @@ export const Sidebar = ({
   }, [bots, waits]);
 
   const query = search?.trim().toLowerCase() ?? "";
-  const pinned = query
-    ? []
-    : (bots ?? [])
-        .filter((bot) => bot.pinnedAt !== null)
-        .sort((a, b) => a.pinnedAt! - b.pinnedAt!);
-  const listed = (bots ?? [])
-    .filter((bot) =>
-      query
-        ? `${bot.name} ${bot.last?.text ?? ""}`.toLowerCase().includes(query)
-        : bot.pinnedAt === null,
-    )
-    .sort((a, b) => activity(b) - activity(a));
+  const { groups, pinned } = query
+    ? { groups: [], pinned: [] }
+    : { groups: arranged.groups, pinned: arranged.pinned };
+  // What was searched for is found wherever the sidebar has it.
+  const listed = query
+    ? (bots ?? [])
+        .filter((bot) =>
+          `${bot.name} ${bot.last?.text ?? ""}`.toLowerCase().includes(query),
+        )
+        .sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0))
+    : arranged.listed;
   const select = (bot: Bot) => {
     if (active?.id !== bot.id) cue(bot.id, "greeted");
-    onSelect(bot);
+    openBot(bot.id);
   };
   const isActive = (bot: Bot) => !pane && active?.id === bot.id;
   // What the conversation on screen says is seen as it comes; marked unread
@@ -225,21 +224,86 @@ export const Sidebar = ({
     );
   };
 
+  const rowSize = compact ? compactAvatarSize : avatarSize;
+  const row = (bot: Bot) => (
+    <ContextMenu key={bot.id}>
+      <ContextMenuTrigger>
+        <ChatRow
+          active={isActive(bot)}
+          avatar={
+            <>
+              <BotAvatar
+                bot={bot}
+                size={rowSize}
+                waiting={waits(bot).length > 0}
+                working={Boolean(bot.working)}
+              />
+              <Waiting lines={waits(bot)} />
+            </>
+          }
+          card={card(bot, status(bot)?.text)}
+          cards={cards}
+          marks={<BotMarks bot={bot} />}
+          name={bot.name}
+          onSelect={() => select(bot)}
+          preview={botPreview(bot)}
+          status={status(bot)}
+          remove={{
+            label: `${removes(bot).action} ${bot.name}`,
+            onRemove: () => void remove(bot, removes(bot)),
+          }}
+          time={bot.last ? listTime(bot.last.at, now) : null}
+          unread={unread(bot)}
+        />
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <MenuItem onClick={() => pins(bot, bot.pinnedAt === null)}>
+          {bot.pinnedAt === null ? "Pin" : "Unpin"}
+        </MenuItem>
+        {other(bot) ? null : (
+          <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+  const group = ({
+    bots: held,
+    group: { closed, foot, heading, key },
+  }: Arranged["groups"][number]) => (
+    <section className={cn("sidebar-group", foot && "is-foot")} key={key}>
+      {heading(held)}
+      {closed ? null : held.map(row)}
+    </section>
+  );
+
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
         {search === null ? (
           <>
-            <Hint label="Search" side="bottom">
-              <button
-                aria-label="Search"
-                className="icon-button sidebar-round"
-                onClick={() => setSearch("")}
-                type="button"
-              >
-                <Search aria-hidden size={16} strokeWidth={1.5} />
-              </button>
-            </Hint>
+            {topActions.map(({ hold, Icon, id, keys, label, run }) => {
+              const held = hold?.(at) ?? null;
+              return (
+                <Hint
+                  key={id}
+                  label={held ?? label}
+                  shortcut={held || !keys ? undefined : keysLabel(keys[0]!)}
+                  side="bottom"
+                >
+                  <button
+                    aria-disabled={held !== null || undefined}
+                    aria-label={label}
+                    className="icon-button sidebar-round"
+                    onClick={() => held === null && run?.(at, 0)}
+                    type="button"
+                  >
+                    {Icon ? (
+                      <Icon aria-hidden size={16} strokeWidth={1.5} />
+                    ) : null}
+                  </button>
+                </Hint>
+              );
+            })}
             <Menu
               onOpenChange={(open) => {
                 if (open) went.current = false;
@@ -259,7 +323,7 @@ export const Sidebar = ({
                 <CreateItems
                   onPane={(next) => {
                     went.current = true;
-                    onPane(next);
+                    openPane(next);
                   }}
                 />
                 <DialogItems hosts={hosts} onPick={make} />
@@ -272,13 +336,18 @@ export const Sidebar = ({
             autoFocus
             className="sidebar-search"
             onBlur={() => {
-              if (!search.trim()) setSearch(null);
+              if (!search.trim()) botSearch.set(null);
             }}
-            onChange={(event) => setSearch(event.currentTarget.value)}
+            onChange={(event) => botSearch.set(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape") setSearch(null);
+              if (event.key === "Escape") botSearch.set(null);
+              // The first one found.
+              if (event.key === "Enter" && query && listed[0]) {
+                select(listed[0]);
+                botSearch.set(null);
+              }
             }}
-            placeholder="Search"
+            placeholder="Search bots"
             value={search}
           />
         )}
@@ -286,9 +355,9 @@ export const Sidebar = ({
       <NewBotDialog
         finalFocus={newButton}
         hues={(bots ?? []).map((bot) => bot.hue)}
-        onMultibot={(botId) => onSelect({ id: botId })}
-        onOpenChange={setOpen}
-        open={making.open && making.what === "bot"}
+        onMultibot={(botId) => openBot(botId)}
+        onOpenChange={makingBot.set}
+        open={makingBotNow}
       />
       <FeatureDialog
         finalFocus={newButton}
@@ -315,7 +384,7 @@ export const Sidebar = ({
                 >
                   <BotAvatar
                     bot={bot}
-                    size={56}
+                    size={compact ? compactAvatarSize : 56}
                     waiting={waits(bot).length > 0}
                     working={Boolean(bot.working)}
                   />
@@ -350,7 +419,7 @@ export const Sidebar = ({
           active={active}
           bots={own}
           hosts={hosts}
-          onPane={onPane}
+          onPane={openPane}
           onSelect={onSelect}
           pane={pane}
           query={query}
@@ -367,49 +436,12 @@ export const Sidebar = ({
             </div>
           ) : null}
           {bots ? (
-            listed.map((bot) => (
-              <ContextMenu key={bot.id}>
-                <ContextMenuTrigger>
-                  <ChatRow
-                    active={isActive(bot)}
-                    avatar={
-                      <>
-                        <BotAvatar
-                          bot={bot}
-                          size={avatarSize}
-                          waiting={waits(bot).length > 0}
-                          working={Boolean(bot.working)}
-                        />
-                        <Waiting lines={waits(bot)} />
-                      </>
-                    }
-                    card={card(bot, status(bot)?.text)}
-                    cards={cards}
-                    marks={<BotMarks bot={bot} />}
-                    name={bot.name}
-                    onSelect={() => select(bot)}
-                    preview={botPreview(bot)}
-                    status={status(bot)}
-                    remove={{
-                      label: `${removes(bot).action} ${bot.name}`,
-                      onRemove: () => void remove(bot, removes(bot)),
-                    }}
-                    time={bot.last ? listTime(bot.last.at, now) : null}
-                    unread={unread(bot)}
-                  />
-                </ContextMenuTrigger>
-                <ContextMenuContent>
-                  <MenuItem onClick={() => pins(bot, true)}>Pin</MenuItem>
-                  {other(bot) ? null : (
-                    <BotMenuItems bot={bot} hosts={hosts} onSelect={onSelect} />
-                  )}
-                </ContextMenuContent>
-              </ContextMenu>
-            ))
+            listed.map(row)
           ) : failure ? null : (
             <ChatRowPlaceholders count={3} />
           )}
         </div>
+        {bots ? groups.map(group) : null}
       </div>
       <SidebarUpdate state={update} />
       <div className="sidebar-footer">
@@ -424,10 +456,20 @@ export const Sidebar = ({
             </span>
           </MenuTrigger>
           <MenuContent className="min-w-56" side="top">
-            <MenuItem onClick={() => onPane("settings")}>
+            <MenuItem onClick={() => openPane("settings")}>
               <Settings aria-hidden size={16} strokeWidth={1.5} />
               Settings
             </MenuItem>
+            {menuActions.map(({ hold, Icon, id, label, run }) => (
+              <MenuItem
+                hold={hold?.(at) ?? null}
+                key={id}
+                onClick={() => run?.(at, 0)}
+              >
+                {Icon ? <Icon aria-hidden size={16} strokeWidth={1.5} /> : null}
+                {label}
+              </MenuItem>
+            ))}
             {!self.server ? null : signedIn ? (
               <>
                 <MenuSeparator />
@@ -439,7 +481,7 @@ export const Sidebar = ({
             ) : (
               <>
                 <MenuSeparator />
-                <MenuItem onClick={() => onPane("settings")}>
+                <MenuItem onClick={() => openPane("settings")}>
                   <LogIn aria-hidden size={16} strokeWidth={1.5} />
                   Sign in to ChatGPT
                 </MenuItem>
@@ -452,19 +494,19 @@ export const Sidebar = ({
             aria-current={pane === "plugins" ? "page" : undefined}
             aria-label="Plugins"
             className="icon-button sidebar-round"
-            onClick={() => onPane("plugins")}
+            onClick={() => openPane("plugins")}
             type="button"
           >
             <Grid2x2Plus aria-hidden size={16} strokeWidth={1.5} />
           </button>
         </Hint>
-        <PaneButtons onPane={onPane} pane={pane} />
+        <PaneButtons pane={pane} />
         <Hint label="Settings">
           <button
             aria-current={pane === "settings" ? "page" : undefined}
             aria-label="Settings"
             className="icon-button sidebar-round"
-            onClick={() => onPane("settings")}
+            onClick={() => openPane("settings")}
             type="button"
           >
             <Settings aria-hidden size={16} strokeWidth={1.5} />

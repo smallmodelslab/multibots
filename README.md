@@ -804,8 +804,9 @@ export const notesWindow: WindowFeature = {
   paths in the sender's folder. `create` makes a bot, with the
   files its folder starts with, its routines, and a first message from another
   bot, and answers the one there is for an `id` made before, such as a card's;
-  `list` is every bot as a window lists them. A copy of
-  a bot (`copyOf`) starts with the JSON files a feature names in `copied`.
+  `list` is every bot as a window lists them, and `messages` and `files` read
+  what one has. A copy of a bot (`copyOf`) starts with the JSON files a feature
+  names in `copied`.
   In a bot's turn, which a command about it and its cards' `decide` hold,
   `send` settles once the message is on its way rather than there, and to
   that bot it fails: wake it with `host.wake`, or `decide`'s `wake`.
@@ -871,8 +872,15 @@ export const notesWindow: WindowFeature = {
   name is written in the message as `@Name`; another composer offers a list of
   its own with `useMentions`
   (`src/features/mentions`). `Always` is a part with no place of its own, there
-  for as long as the window is, such as a dialog that opens over any of it.
-  `openBot` (`src/features/open.ts`) opens a bot's conversation from anywhere.
+  for as long as the window is, such as a dialog that opens over any of it,
+  given where the window is (`at`). `useGroups` puts bots under headings in
+  the sidebar, and `conversation` is drawn over the top of a bot's chat.
+  `actions` are what it does at a keystroke, from the palette (`palette`), the
+  top of the sidebar (`top`) or the user's menu (`menu`), all listed under ⌘/;
+  no feature listens for keys itself. Go anywhere through
+  `src/features/open.ts`: `openBot(botId, { messageId, tab, reveal })` opens a
+  bot at a message, or at what says `data-reveal` in its details, and
+  `openPane` a page.
   `screen` adds to another computer's live screen in a bot's details, and
   `viewScreen` (`src/features/bots/screen.ts`) shows one live anywhere.
   `featureClient<Commands>(name)` asks the feature's
@@ -882,7 +890,8 @@ export const notesWindow: WindowFeature = {
   (`src/features/compose.ts`) starts a message in the bot's composer for the
   user to go on with and send, before what they had written; `writeTo` puts one
   there whether or not the conversation is open, unless the user is writing
-  something else. Load what is more than a few lines with
+  something else, and `composing()` adds to what the composer on screen has.
+  Load what is more than a few lines with
   React's `lazy`, so the window starts as fast with the feature as without. A
   part that fails is left out, and the rest of the window stays. The phone
   (`mobile/`) and Multiwork's apps show cards as their text until they are

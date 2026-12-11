@@ -1,4 +1,10 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import { bytes } from "@/lib/utils";
 import type {
@@ -19,6 +25,7 @@ import {
 } from "../data";
 import type { DetailsTab as Tab } from "../feature";
 import { useFlag } from "../flags";
+import { pointAt, revealed, useDetailsTab, useRevealAsked } from "../open";
 import { Hint } from "../shell/Hint";
 import { CloseIcon, FileIcon } from "../shell/icons";
 import { DetailsSections, ScreenParts } from "../slots";
@@ -259,6 +266,7 @@ export const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
       {detail.files.map((file) => (
         <button
           className="details-row glow"
+          data-reveal={`file:${file.path}`}
           key={file.path}
           onClick={() =>
             bridge
@@ -413,6 +421,26 @@ export const DetailsPanel = <T extends string>({
   tab: T;
   tabs: readonly (readonly [T, string])[];
 }) => {
+  // Something of it opened from elsewhere, such as a file that was searched
+  // for, once its tab shows it.
+  const content = useRef<HTMLDivElement>(null);
+  const asked = useRevealAsked();
+  useEffect(() => {
+    if (!asked) return;
+    const look = () => {
+      const element = content.current!.querySelector(
+        `[data-reveal="${CSS.escape(asked)}"]`,
+      );
+      if (!element) return;
+      pointAt(element);
+      revealed();
+    };
+    look();
+    // The bot's files and a feature's section may still be on their way.
+    const observer = new MutationObserver(look);
+    observer.observe(content.current!, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [asked]);
   const name = useField(
     bot.name,
     (value) => value.trim() && onName?.(value.trim()),
@@ -434,7 +462,7 @@ export const DetailsPanel = <T extends string>({
           </button>
         </Hint>
       </div>
-      <div className="details-scroll">
+      <div className="details-scroll" ref={content}>
         <header className="flex flex-col items-center gap-3 text-center">
           <Hint label={`Poke ${bot.name}`}>
             <button
@@ -490,7 +518,7 @@ export const Details = ({
   onClose: () => void;
 }) => {
   const detail = useBotDetail(bot.id);
-  const [tab, setTab] = useState<Tab>("computer");
+  const [tab, setTab] = useDetailsTab();
   return (
     <DetailsPanel
       bot={bot}

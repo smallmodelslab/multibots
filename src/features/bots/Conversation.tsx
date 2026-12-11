@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { bytes, cn } from "@/lib/utils";
@@ -30,6 +36,7 @@ import { BotHead } from "../messages/BotHead";
 import {
   ForwardedBlock,
   MessageActions,
+  messageElement,
   QuoteBlock,
   Reactions,
   textOf,
@@ -40,6 +47,7 @@ import {
   stretchGapMs,
 } from "../messages/MessageGroup";
 import { useFiles } from "../messages/useFiles";
+import { messageShown, pointAt, useMessageAsked } from "../open";
 import { Composer } from "../shell/Composer";
 import { Hint } from "../shell/Hint";
 import {
@@ -53,12 +61,14 @@ import { toastError } from "../shell/Toasts";
 import { BotAvatar } from "./BotAvatar";
 import {
   ComposerButtons,
+  ConversationBars,
   FeatureBotCorner,
   MessageCards,
   useOffered,
   WorkingOn,
   type ListedBot,
 } from "../slots";
+import { useComposing } from "./composing";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { changeComments, useComments } from "./comments";
@@ -306,7 +316,11 @@ export const useStickToEnd = (key: string) => {
       (atEnd.current && scrollTop >= top.current);
     top.current = scrollTop;
   };
-  return { content, onScroll, scroller };
+  // Goes elsewhere in the chat, which what loads meanwhile doesn't undo.
+  const leaveEnd = useCallback(() => {
+    atEnd.current = false;
+  }, []);
+  return { content, leaveEnd, onScroll, scroller };
 };
 
 // A bot's conversation: the bot floating over its top, opening its details,
@@ -384,7 +398,17 @@ export const Conversation = ({
   useEffect(() => endVoiceChat, []);
   useAvatarListening(bot.id, Boolean(text.trim()) || files.length > 0);
   useAvatarTalking(bot, working || Boolean(chat?.speaking));
-  const { content, onScroll, scroller } = useStickToEnd(id);
+  const { content, leaveEnd, onScroll, scroller } = useStickToEnd(id);
+  // A message opened from elsewhere, such as a search, once it is here.
+  const asked = useMessageAsked(id);
+  const loaded = detail?.messages;
+  useEffect(() => {
+    const element = asked && loaded ? messageElement(asked) : null;
+    if (!element) return;
+    leaveEnd();
+    pointAt(element);
+    messageShown();
+  }, [asked, leaveEnd, loaded]);
 
   const send = () => {
     if (other?.hold) return;
@@ -470,6 +494,14 @@ export const Conversation = ({
         toastError(messageOf(error));
       });
   };
+  useComposing({
+    add: (added) => {
+      setText(text.trim() ? `${text.trimEnd()}\n\n${added}` : added);
+      writeOn();
+    },
+    focus: writeOn,
+    send,
+  });
 
   const messages = detail?.messages ?? [];
   const entries = messages.map((message, index) => ({
@@ -525,6 +557,11 @@ export const Conversation = ({
         </button>
       </Hint>
       {other ? <FeatureBotCorner bot={other} /> : null}
+      <ConversationBars
+        bot={bot}
+        detail={detail ?? undefined}
+        messages={content}
+      />
       <div
         className="conversation-scroll is-below-profile min-h-0 flex-1 overflow-y-auto"
         onScroll={onScroll}

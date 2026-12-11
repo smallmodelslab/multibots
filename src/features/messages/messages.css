@@ -190,7 +190,7 @@
   padding: 2px 4px 0;
 }
 
-/* Gone to from a quote: a quick light that fades. */
+/* Gone to, as from a quote or a search: a quick light that fades. */
 @keyframes jumped {
   from {
     background: color-mix(in srgb, var(--focus) 16%, transparent);
@@ -200,8 +200,12 @@
   }
 }
 
-.message-acted.is-jumped {
+.is-jumped {
   animation: jumped 1.4s ease-out;
+  border-radius: 8px;
+}
+
+.message-acted.is-jumped {
   border-radius: 14px;
 }
 

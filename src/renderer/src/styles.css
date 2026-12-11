@@ -288,7 +288,9 @@
 /* The list fades where it meets what stays put above and below it, and
    ends clear of the fade. */
 .sidebar-scroll {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -301,12 +303,102 @@
   padding-bottom: 20px;
 }
 
+.sidebar-scroll > * {
+  flex-shrink: 0;
+}
+
 /* The agents, each a chat, as Messages lists them. */
 .sidebar-chats {
   display: flex;
   flex-direction: column;
   gap: 1px;
   padding: 6px 0;
+}
+
+/* The bots a feature groups, under its heading. */
+.sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 0;
+}
+
+/* At the foot of the list, under whatever is above it. */
+.sidebar-group.is-foot {
+  margin-top: auto;
+}
+
+/* Compact: the avatars alone, in a column under the window's controls. */
+.is-compact .sidebar-top {
+  flex-direction: column;
+  height: auto;
+  padding: 8px 0;
+}
+
+.is-compact.is-mac .sidebar-top {
+  padding: calc(var(--titlebar) + 4px) 0 8px;
+}
+
+.is-compact .sidebar-pins {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  padding: 0;
+}
+
+.is-compact .sidebar-pin-slot {
+  width: 100%;
+}
+
+.is-compact .sidebar-pin {
+  padding: 5px 0;
+  position: relative;
+}
+
+.is-compact .chat-row {
+  justify-content: center;
+  padding: 5px 0;
+}
+
+.is-compact
+  :is(
+    .chat-row-time,
+    .chat-row-preview,
+    .chat-row-remove,
+    .sidebar-profile-text,
+    .sidebar-update-detail
+  ) {
+  display: none;
+}
+
+.is-compact :is(.chat-row-text, .chat-row-head, .sidebar-pin-name) {
+  display: contents;
+}
+
+/* Read out still, and on their cards. */
+.is-compact :is(.sidebar-pin-name > .truncate, .chat-row-name) {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  width: 1px;
+}
+
+.is-compact .chat-row-unread {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+}
+
+.is-compact .sidebar-footer {
+  flex-direction: column;
+  padding: 6px 0 0;
+}
+
+.is-compact .sidebar-profile {
+  flex: none;
+  justify-content: center;
+  padding: 6px;
+  width: 100%;
 }
 
 /* Why the bots couldn't be loaded, in place of them. */
