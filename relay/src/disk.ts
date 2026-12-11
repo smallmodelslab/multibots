@@ -135,6 +135,8 @@ export const storedDisk = (
       inFolders(path);
     },
     readFile,
+    readPart: async (path, from, to) =>
+      (await readFile(path)).subarray(from, to),
     readSealed: async <T>(path: string) =>
       stat(path) ? unseal<T>(await readFile(path)) : null,
     rename: async (from, to) => {

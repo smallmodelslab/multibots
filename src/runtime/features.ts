@@ -113,15 +113,17 @@ export type FeatureHost = {
   timeZone: () => string;
   // Where this server keeps files (./disk.ts), for what is no JSON.
   disk: Disk;
-  // The feature's files in a bot's folder; the folder its shell starts in,
-  // whose files are the bot's library; `add`, for what the feature makes for
-  // the user, kept there under the path given, numbered when that is taken,
-  // and sent to the other servers; and `keep`, for files the user gives it,
-  // kept there as those that come with a message are.
+  // The feature's files in a bot's folder; and the bot's library, its `files`
+  // folder: `folder` is where that is on this server; `add` keeps what the
+  // feature makes for the user there, under the path given, numbered when that
+  // is taken, and sent to the other servers; `keep` does so with files the
+  // user gives it, as with those that come with a message; and `scan` sends on
+  // what else was written there.
   bot: (botId: string) => Kept & {
     folder: string;
     add: (path: string, data: Uint8Array) => Promise<Attachment>;
     keep: (uploads: Upload[]) => Promise<Attachment[]>;
+    scan: () => Promise<void>;
   };
   // The feature's files in the folder all the bots share, and its folder of
   // any files there, such as a skill's, sent on to the other servers by
@@ -204,6 +206,14 @@ export type FeatureHost = {
     // the bots here wait to use it, or Chrome, until that view is closed.
     take: (session: string) => void;
   };
+  // The largest file this server keeps.
+  largest: number;
+  // What the user sends a bot, from a command about it: a message of theirs,
+  // with files already in its folder, which wakes the bot.
+  receive: (
+    botId: string,
+    message: Pick<Message, "attachments" | "text"> & { replyTo?: string },
+  ) => Promise<Message>;
   // Wakes a bot this server writes with what happened, as a routine does:
   // from a command about the bot, one of its cards or its tools.
   wake: (botId: string, text: string, as?: Wake) => Promise<void>;
@@ -736,6 +746,9 @@ export const featureSet = (features: Feature[], base: Base) => {
           add: (path, data) => base.add(botId, path, data),
           folder: join(base.dir, botId, "files"),
           keep: (uploads) => base.keep(botId, uploads),
+          scan: async () => {
+            await base.replica.scan(botId);
+          },
         }),
         ask: (name, input, botId, failed) => {
           const asked = base.ask(feature)(name, input, botId);
@@ -759,6 +772,7 @@ export const featureSet = (features: Feature[], base: Base) => {
           return base.fire(feature, event);
         },
         id: base.id,
+        largest: base.largest,
         look: (botId, text) => base.look(feature, botId, text),
         name: base.name,
         plugins: base.plugins,
@@ -781,6 +795,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         timeZone: base.timeZone,
         tools: (botId, signal) => base.tools(feature, botId, signal),
         turn: base.turn,
+        receive: base.receive,
         voice: base.voice,
         wake: base.wake(feature),
         writes: base.writes,

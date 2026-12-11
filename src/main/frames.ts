@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, protocol } from "electron";
+import { BrowserWindow, dialog, protocol, type CustomScheme } from "electron";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -11,11 +11,11 @@ import { framePolicy, frameSandbox } from "../shared/frame";
 // reaches the window (../shared/frame.ts): multibots-frame://<feature>/<bot>/
 // <path> is what the feature's `frame` command answers for that path.
 
-// Before the app is ready, as Electron asks.
-export const allowFrames = () =>
-  protocol.registerSchemesAsPrivileged([
-    { privileges: { secure: true, standard: true }, scheme: frameScheme },
-  ]);
+// What its scheme may do, for `protocol.registerSchemesAsPrivileged`.
+export const framesPrivileged: CustomScheme = {
+  privileges: { secure: true, standard: true },
+  scheme: frameScheme,
+};
 
 export const serveFrames = (ask: (command: Command) => Promise<unknown>) =>
   protocol.handle(frameScheme, async ({ url }) => {

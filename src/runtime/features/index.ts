@@ -3,6 +3,7 @@ import { connectors } from "./connectors";
 import { draftsFeature } from "./drafts";
 import { groups } from "./groups";
 import { handoffs } from "./handoffs";
+import { library } from "./library";
 import { memory } from "./memory";
 import { newbots } from "./newbots";
 import { notifications } from "./notifications";
@@ -24,6 +25,7 @@ export const features: Feature[] = [
   draftsFeature,
   groups,
   handoffs,
+  library,
   memory,
   newbots,
   notifications,

@@ -23,6 +23,11 @@ export type RuntimeStatus =
   | { step: "connected" }
   | { step: "failed"; error: string };
 
+// The URLs of the files in the bots' folders (src/main/files.ts).
+export const filesScheme = "multibots-file";
+export const fileUrl = (botId: string, path: string, version?: number) =>
+  `${filesScheme}://${botId}/${path.split("/").map(encodeURIComponent).join("/")}${version === undefined ? "" : `?v=${version}`}`;
+
 // What the window asks of the runtime, through the app.
 type Remote<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
@@ -105,6 +110,14 @@ export type Bridge = Remote<RuntimeMethods> & {
   // Follows the channel from now on and checks it.
   setChannel: (channel: Channel) => Promise<UpdateState>;
   openFile: (botId: string, path: string) => Promise<void>;
+  // A file in a bot's folder as bytes; to only show one, `fileUrl`.
+  readFile: (botId: string, path: string) => Promise<Uint8Array<ArrayBuffer>>;
+  // Where the page shows it from, such as an image's `src`, in a version, as
+  // when it last changed, so one that changed shows anew.
+  fileUrl: (botId: string, path: string, version?: number) => string;
+  // Saves files of a bot's where the user picks, settling with whether they
+  // did.
+  saveFiles: (botId: string, paths: string[]) => Promise<boolean>;
   openFolder: (botId: string) => Promise<void>;
   onState: (listener: (state: AppState) => void) => () => void;
   onChange: (listener: (change: Change) => void) => () => void;

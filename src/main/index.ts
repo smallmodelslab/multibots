@@ -10,15 +10,16 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  protocol,
   safeStorage,
   shell,
   type MenuItemConstructorOptions,
 } from "electron";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -45,8 +46,9 @@ import {
   type RuntimeStatus,
 } from "../shared/bridge";
 import type { AppCommands, AppHost } from "./feature";
+import { botFiles, filesPrivileged } from "./files";
 import { features } from "./features/index";
-import { allowFrames, savePdf, serveFrames } from "./frames";
+import { framesPrivileged, savePdf, serveFrames } from "./frames";
 import { linkIn, links, takeLinks } from "./links";
 import appIconPath from "../../build/icon.png?asset";
 
@@ -553,29 +555,18 @@ const start = () => {
   act("open-folder", async (botId: string) =>
     openPath((await (await connected()).call("localPath", botId, null))!),
   );
-  // A file of a bot opens from this server's copy, or on a client from a
-  // copy in the data folder, which only the user reads, kept until the app
-  // starts again.
   const copies = join(home, "opened");
   // A copy an app still holds open, as Windows won't remove, stays.
   void rm(copies, { force: true, recursive: true }).catch(() => {});
-  act("open-file", async (botId: string, path: string) => {
-    const local = await (await connected()).call("localPath", botId, path);
-    if (local) return openPath(local);
-    const data = (await (
-      await connected()
-    ).call("call", {
-      botId,
-      path,
-      type: "file.read",
-    })) as string;
-    const copy = resolve(copies, botId, path);
-    if (!copy.startsWith(copies + sep))
-      throw new Error("That file is outside the bot's folder.");
-    await mkdir(dirname(copy), { recursive: true });
-    await writeFile(copy, Buffer.from(data, "base64"));
-    return openPath(copy);
-  });
+  const files = botFiles(connected, copies);
+  files.serve();
+  act("open-file", async (botId: string, path: string) =>
+    openPath(await files.toOpen(botId, path)),
+  );
+  ipcMain.handle("multibots:read-file", (_event, botId: string, path: string) =>
+    files.read(botId, path),
+  );
+  act("save-files", files.save);
 
   setMenu();
   startFeatures();
@@ -615,7 +606,8 @@ else {
     void app.whenReady().then(show);
     openLink(linkIn(argv));
   });
-  allowFrames();
+  // Before the app is ready, and in one call, as Electron asks.
+  protocol.registerSchemesAsPrivileged([framesPrivileged, filesPrivileged]);
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });

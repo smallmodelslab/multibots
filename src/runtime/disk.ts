@@ -1,6 +1,7 @@
 import {
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -32,6 +33,8 @@ export type Disk = {
   mkdir: (path: string, options: { recursive: true }) => Promise<unknown>;
   entries: (path: string) => Promise<DiskEntry[]>;
   readFile: (path: string, options?: { flag: number }) => Promise<Buffer>;
+  // Its bytes from `from` up to `to`, or its end when that comes first.
+  readPart: (path: string, from: number, to: number) => Promise<Buffer>;
   rename: (from: string, to: string) => Promise<void>;
   rm: (
     path: string,
@@ -55,6 +58,17 @@ export const localDisk: Disk = {
   lstat,
   mkdir,
   readFile: (path, options) => readFile(path, options),
+  readPart: async (path, from, to) => {
+    const file = await open(path, "r");
+    try {
+      const { size } = await file.stat();
+      const part = Buffer.alloc(Math.max(0, Math.min(to, size) - from));
+      const { bytesRead } = await file.read(part, 0, part.length, from);
+      return part.subarray(0, bytesRead);
+    } finally {
+      await file.close();
+    }
+  },
   readSealed,
   rename,
   rm,

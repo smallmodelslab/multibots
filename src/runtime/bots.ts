@@ -59,6 +59,7 @@ import {
   type BotFile,
   type Card,
   type Command,
+  type Commands,
   type Draft,
   type DraftMail,
   type DraftOutcome,
@@ -799,6 +800,7 @@ export class Bots {
       disk: options.disk,
       id: options.hostId,
       keep: (botId, uploads) => this.keep(botId, uploads),
+      largest: options.largest,
       look: async (feature, botId, text) => {
         const bot = this.bot(botId);
         if (!this.canLook(botId))
@@ -831,6 +833,8 @@ export class Bots {
           return options.voice.transcribe(wav);
         },
       },
+      receive: (botId, { attachments = [], replyTo, text }) =>
+        this.receive({ botId, replyTo, text }, async () => attachments),
       window: options.window ?? (() => false),
     });
   }
@@ -2072,74 +2076,10 @@ export class Bots {
         this.options.onChange(null);
         return null;
       }
-      case "bot.send": {
-        const bot = this.bot(command.botId);
-        // Another of the user's bots sends it.
-        const sender =
-          command.from === undefined ? undefined : this.bot(command.from);
-        if (sender === bot) throw new Error("A bot doesn't message itself.");
-        const replied =
-          command.replyTo === undefined
-            ? undefined
-            : this.message(bot, command.replyTo);
-        const attachments = await this.keep(command.botId, command.uploads);
-        const replyTo = replied && {
-          messageId: replied.id,
-          role: replied.role,
-          from: replied.from?.name,
-          text: excerpt(replied.text || replied.forwarded?.text || ""),
-        };
-        const { forwarded } = command;
-        const comments = command.comments?.length
-          ? command.comments
-          : undefined;
-        const said =
-          command.text || (comments ? commentsText(comments) : command.text);
-        const message = await this.say(command.botId, "user", said, {
-          attachments: attachments.length ? attachments : undefined,
-          comments,
-          forwarded,
-          replyTo,
-          ...(sender && {
-            from: { botId: command.from!, name: sender.saved.name },
-          }),
-        });
-        // What the model reads: who sent it when a bot did, the message
-        // replied to first, and the one forwarded last, quoted; then who
-        // reads the reply to a bot's.
-        const text = [
-          sender
-            ? `${sender.saved.name}, another of the user's bots, sent you this message, not the user:`
-            : "",
-          replyTo
-            ? `(Replying to ${replyTo.from ? `${replyTo.from}'s message` : replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
-            : "",
-          command.text,
-          comments
-            ? `Their comments, each on one part of what you made:\n${comments.map(({ on, part, text }) => `- ${on}: ${text}\n  (${part})`).join("\n")}`
-            : "",
-          attached(attachments),
-          forwarded
-            ? [
-                `Forwarded message from ${forwarded.author}:`,
-                ...forwarded.text.split("\n").map((line) => `> ${line}`),
-              ].join("\n")
-            : "",
-          // Last, as what is nearest its answer is heeded most.
-          sender
-            ? `Only the user sees your reply here, not ${sender.saved.name}. What ${sender.saved.name} asked for goes back in a message of your own to it.`
-            : "",
-        ]
-          .filter(Boolean)
-          .join("\n\n");
-        await this.wake(
-          command.botId,
-          bot,
-          [{ text, type: "text" }, ...imagesOf(attachments)],
-          sender ? undefined : `${ownMessage}${message.id}`,
+      case "bot.send":
+        return this.receive(command, () =>
+          this.keep(command.botId, command.uploads),
         );
-        return message;
-      }
       // What its run took stays read, not read again after a restart.
       // Not running, as while it waits for a server with a model, or not
       // reading yet, as while its run's model is had, what it would read is
@@ -2516,6 +2456,78 @@ export class Bots {
         text: `${text}\n\n${error instanceof Error ? error.message : String(error)}`,
       };
     }
+  }
+
+  // Says a message to a bot, the user's or another bot's, with the files
+  // `attach` keeps in its folder once it can be said, and wakes it.
+  private async receive(
+    command: Omit<Commands["bot.send"]["args"], "uploads">,
+    attach: () => Promise<Attachment[]>,
+  ) {
+    const bot = this.bot(command.botId);
+    // Another of the user's bots sends it.
+    const sender =
+      command.from === undefined ? undefined : this.bot(command.from);
+    if (sender === bot) throw new Error("A bot doesn't message itself.");
+    const replied =
+      command.replyTo === undefined
+        ? undefined
+        : this.message(bot, command.replyTo);
+    const attachments = await attach();
+    const replyTo = replied && {
+      messageId: replied.id,
+      role: replied.role,
+      from: replied.from?.name,
+      text: excerpt(replied.text || replied.forwarded?.text || ""),
+    };
+    const { forwarded } = command;
+    const comments = command.comments?.length ? command.comments : undefined;
+    const said =
+      command.text || (comments ? commentsText(comments) : command.text);
+    const message = await this.say(command.botId, "user", said, {
+      attachments: attachments.length ? attachments : undefined,
+      comments,
+      forwarded,
+      replyTo,
+      ...(sender && {
+        from: { botId: command.from!, name: sender.saved.name },
+      }),
+    });
+    // What the model reads: who sent it when a bot did, the message
+    // replied to first, and the one forwarded last, quoted; then who
+    // reads the reply to a bot's.
+    const text = [
+      sender
+        ? `${sender.saved.name}, another of the user's bots, sent you this message, not the user:`
+        : "",
+      replyTo
+        ? `(Replying to ${replyTo.from ? `${replyTo.from}'s message` : replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
+        : "",
+      command.text,
+      comments
+        ? `Their comments, each on one part of what you made:\n${comments.map(({ on, part, text }) => `- ${on}: ${text}\n  (${part})`).join("\n")}`
+        : "",
+      attached(attachments),
+      forwarded
+        ? [
+            `Forwarded message from ${forwarded.author}:`,
+            ...forwarded.text.split("\n").map((line) => `> ${line}`),
+          ].join("\n")
+        : "",
+      // Last, as what is nearest its answer is heeded most.
+      sender
+        ? `Only the user sees your reply here, not ${sender.saved.name}. What ${sender.saved.name} asked for goes back in a message of your own to it.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    await this.wake(
+      command.botId,
+      bot,
+      [{ text, type: "text" }, ...imagesOf(attachments)],
+      sender ? undefined : `${ownMessage}${message.id}`,
+    );
+    return message;
   }
 
   // Files sent with a message, kept in the bot's folder under `attachments`,
