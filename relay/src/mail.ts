@@ -36,7 +36,7 @@ import { answer, bearer, json, readBody, sha256 } from "./http";
 // DELETE /mail/<name>/<id>  204: its computers keep it, so it goes from here.
 // POST /mail/<name>   Sends a letter (`Letter`, ./mailbox.ts): 200 with
 //                     {"sent", "skipped", "failed"}, each a list of
-//                     addresses; 422 with {"error"} when none of it was sent;
+//                     addresses, and {"why"} it failed for some; 422 with {"error"} when none of it was sent;
 //                     502 when that can't be told, and the same letter, by
 //                     its key, can be sent again without going twice.
 //
@@ -162,6 +162,7 @@ const hear = async (request: Request, env: Env) => {
   };
   if (type === "email.received" && data.email_id) {
     const came = Date.parse(data.created_at ?? "");
+    let kept = true;
     for (const [name, to] of named(
       [data.to, data.cc, data.bcc, data.received_for].flatMap(
         (addresses) => addresses ?? [],
@@ -175,23 +176,38 @@ const hear = async (request: Request, env: Env) => {
         );
       } catch (error) {
         console.error("A mail could not be kept.", String(error));
-        return answer(503);
+        kept = false;
       }
+    if (!kept) return answer(503);
   } else if (
     (type === "email.complained" ||
       (type === "email.bounced" && data.bounce?.type === "Permanent")) &&
-    data.from
+    data.from &&
+    // Of a message to several, it can't be told whose it was.
+    data.tags?.only === "yes"
   ) {
-    // Of a message to several, only who the bounce names.
-    const about = JSON.stringify(data.bounce ?? "").toLowerCase();
-    const gone = (data.to ?? [])
-      .map(addressIn)
-      .filter((to) => data.tags?.only === "yes" || about.includes(to));
     for (const name of named([data.from]).keys())
-      for (const address of gone)
-        await env.MAILBOXES.getByName(name).block(address);
+      for (const address of data.to ?? [])
+        await env.MAILBOXES.getByName(name).block(addressIn(address));
   }
   return answer(200);
+};
+
+// Who asks, for what is limited by it: their address, or the network of an
+// IPv6 one, as whoever has one has all of it; and a cloud of a user's, which
+// has no address of its own, by its id, so long as there is such a cloud.
+const askerOf = async (request: Request, env: Env) => {
+  const cloud = request.headers.get("x-cloud") ?? "";
+  if (/^[0-9a-f]{32}$/.test(cloud) && (await env.CLOUDS.getByName(cloud).on()))
+    return `cloud ${cloud}`;
+  const from = request.headers.get("cf-connecting-ip") ?? "";
+  if (!from.includes(":")) return from;
+  const [start = "", end = ""] = from.split("::");
+  const groups = start.split(":").filter(Boolean);
+  const last = end.split(":").filter(Boolean);
+  while (from.includes("::") && groups.length + last.length < 8)
+    groups.push("0");
+  return [...groups, ...last].slice(0, 4).join(":");
 };
 
 const page = (title: string, body: string) =>
@@ -237,13 +253,13 @@ export const mail = async (request: Request, env: Env): Promise<Response> => {
   if (pathname === "/mail" && method === "GET")
     return json(200, { domain: open ? env.MAIL_DOMAIN : null });
   if (!open || rest.length) return answer(404);
-  const from = request.headers.get("cf-connecting-ip") ?? "";
   if (id === "unsubscribe" && token) {
     if (nameFault(name) || !/^[0-9a-f]{32}$/.test(token)) return answer(404);
     if (!(await env.POSTS.limit({ key: `mail ${name}` })).success)
       return answer(429);
     return leave(request, env, name, token);
   }
+  const from = await askerOf(request, env);
   if (!(await env.MAILS.limit({ key: from })).success)
     return json(429, { error: "Too many tries. Wait a minute." });
   const fault = nameFault(name);

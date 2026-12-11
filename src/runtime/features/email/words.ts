@@ -27,15 +27,22 @@ const lines = new Set(
   ),
 );
 
-export const wordsOf = (html: string) => {
+// About `most` letters of it, at most.
+export const wordsOf = (html: string, most: number) => {
   let words = "";
-  // The element whose words are not shown, and where the link it is in goes.
+  // The element whose words are not shown, and where the link it is in goes
+  // and what it says.
   let hidden: string | null = null;
   let link: string | null = null;
-  for (let at = 0; at < html.length;) {
+  let label = "";
+  for (let at = 0; at < html.length && words.length <= most;) {
     const open = html.indexOf("<", at);
     const text = html.slice(at, open === -1 ? undefined : open);
-    if (!hidden) words += decoded(text.replace(/[ \t\r\n]+/g, " "));
+    if (!hidden) {
+      const shown = decoded(text.replace(/[ \t\r\n]+/g, " "));
+      words += shown;
+      if (link) label += shown;
+    }
     if (open === -1) break;
     if (html.startsWith("<!--", open)) {
       const end = html.indexOf("-->", open);
@@ -56,7 +63,7 @@ export const wordsOf = (html: string) => {
       if (!ends) hidden = name;
     } else if (name === "a") {
       if (ends) {
-        if (link && !words.endsWith(link)) words += ` (${link})`;
+        if (link && !label.endsWith(link)) words += ` (${link})`;
         link = null;
       } else {
         const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(
@@ -64,6 +71,7 @@ export const wordsOf = (html: string) => {
         );
         const to = decoded(href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
         link = /^https?:/i.test(to) ? to : null;
+        label = "";
       }
     } else if (lines.has(name)) words += "\n";
     else if (name === "td" || name === "th") words += " ";

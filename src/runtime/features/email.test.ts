@@ -57,24 +57,25 @@ const arrives = (
   authenticated = true,
 ) => {
   const id = `2026-12-10-${hash.repeat(10)}`;
+  const raw = [
+    `From: Bob <${from}>`,
+    `To: rosebots@${domain}`,
+    "Subject: Lunch",
+    `Message-ID: <${hash}@example.com>`,
+    "Content-Type: text/html",
+    "",
+    text,
+  ].join("\r\n");
   held.set(id, {
     meta: {
       at: Date.now(),
       authenticated,
       from,
       id,
-      size: 1,
+      size: raw.length,
       to: [`rosebots@${domain}`],
     },
-    raw: [
-      `From: Bob <${from}>`,
-      `To: rosebots@${domain}`,
-      "Subject: Lunch",
-      `Message-ID: <${hash}@example.com>`,
-      "Content-Type: text/html",
-      "",
-      text,
-    ].join("\r\n"),
+    raw,
   });
   return id;
 };

@@ -18,6 +18,11 @@ const dayMs = 24 * 60 * 60_000;
 // wrote to before who never wrote to it.
 const dailyRecipients = 100;
 const dailyStrangers = 20;
+// Resend takes a few emails a second from all of us: how long a letter waits
+// for its turn, within what its computer waits for the relay.
+const patienceMs = 60_000;
+// Resend knows a key for a day.
+const keyMs = 23 * 60 * 60_000;
 
 // What its computer is told of a mail that waits.
 export type Waiting = {
@@ -47,7 +52,8 @@ export type Letter = {
   files: { name: string; type: string; data: string; cid: string | null }[];
 };
 export type Posted =
-  | { sent: string[]; skipped: string[]; failed: string[] }
+  // `why` says what kept it from those it failed for.
+  | { sent: string[]; skipped: string[]; failed: string[]; why: string }
   // `maybe`: it can't be told whether it left.
   | { error: string; maybe: boolean };
 
@@ -58,7 +64,21 @@ type Part = {
   cc: string[];
   bcc: string[];
   stranger: string | null;
-  state: "due" | "sent" | "failed";
+  // `refused` by Resend, or `held` back as it was busy.
+  state: "due" | "sent" | "refused" | "held";
+  // When it was first handed to Resend, while it can't be told what came of
+  // it.
+  tried?: number;
+};
+const recipientsOf = ({ bcc, cc, to }: Part) => [...to, ...cc, ...bcc];
+// What of a letter counts towards the day's limits: one that was refused does,
+// or an address could try without end.
+const counted = (parts: Part[]) => {
+  const counts = parts.filter(({ state }) => state !== "held");
+  return {
+    recipients: counts.flatMap(recipientsOf).length,
+    strangers: counts.filter(({ stranger }) => stranger).length,
+  };
 };
 
 const listed = (addresses: string[]) => [
@@ -95,7 +115,8 @@ export class Mailbox extends DurableObject<Env> {
     this.ctx.storage.sql.exec(`
       CREATE TABLE mail (id TEXT PRIMARY KEY, at INTEGER NOT NULL, size INTEGER NOT NULL, sender TEXT NOT NULL, recipients TEXT NOT NULL, authenticated INTEGER NOT NULL);
       CREATE TABLE pieces (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (id, n)) WITHOUT ROWID;
-      CREATE TABLE people (address TEXT PRIMARY KEY, token TEXT UNIQUE, blocked INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE seen (message TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      CREATE TABLE people (address TEXT PRIMARY KEY, token TEXT UNIQUE, known INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE letters (key TEXT PRIMARY KEY, at INTEGER NOT NULL, parts TEXT NOT NULL, skipped TEXT NOT NULL, recipients INTEGER NOT NULL, strangers INTEGER NOT NULL);
     `);
     this.ctx.storage.kv.put("owner", secret);
@@ -120,7 +141,7 @@ export class Mailbox extends DurableObject<Env> {
   private async take(id: string, emailId: string, at: number, to: string[]) {
     const { sql } = this.ctx.storage;
     if (sql.exec("SELECT 1 FROM mail WHERE id = ?", id).toArray().length)
-      return;
+      return this.ring();
     this.expire();
     const { bytes, mails } = sql
       .exec<{ bytes: number; mails: number }>(
@@ -134,9 +155,10 @@ export class Mailbox extends DurableObject<Env> {
       { headers: { authorization: `Bearer ${this.env.RESEND_API_KEY}` } },
     );
     if (!answer.ok) throw new Error(`Resend answered ${answer.status}.`);
-    const { authentication, from, raw } = (await answer.json()) as {
+    const { authentication, from, message_id, raw } = (await answer.json()) as {
       from: string;
       authentication?: { dmarc?: string | null } | null;
+      message_id?: string | null;
       raw: { download_url: string };
     };
     const whole = await fetch(raw.download_url);
@@ -170,6 +192,23 @@ export class Mailbox extends DurableObject<Env> {
     if (filled) keep();
     const authenticated = authentication?.dmarc === "pass";
     const sender = addressIn(from);
+    // A sender may bring one mail several times, as once for each address in
+    // its To.
+    if (message_id) {
+      const message = await sha256(
+        JSON.stringify([message_id, sender, authenticated, to]),
+      );
+      if (
+        !sql.exec(
+          "INSERT OR IGNORE INTO seen (message, at) VALUES (?, ?)",
+          message,
+          at,
+        ).rowsWritten
+      ) {
+        sql.exec("DELETE FROM pieces WHERE id = ?", id);
+        return;
+      }
+    }
     sql.exec(
       "INSERT INTO mail (id, at, size, sender, recipients, authenticated) VALUES (?, ?, ?, ?, ?, ?)",
       id,
@@ -180,10 +219,27 @@ export class Mailbox extends DurableObject<Env> {
       authenticated ? 1 : 0,
     );
     // Who surely wrote to it is no stranger.
-    if (authenticated)
-      sql.exec("INSERT OR IGNORE INTO people (address) VALUES (?)", sender);
-    for (const socket of this.ctx.getWebSockets()) socket.send("mail");
+    if (authenticated) this.know(sender);
     await this.wakeLater();
+    this.ring();
+  }
+
+  // Tells its computer that mail waits.
+  private ring() {
+    for (const socket of this.ctx.getWebSockets())
+      try {
+        socket.send("mail");
+      } catch {
+        // One that is closing: whoever took over from it is told too.
+      }
+  }
+
+  // Someone who wrote to it, or whom it wrote to.
+  private know(address: string) {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO people (address, known) VALUES (?, 1) ON CONFLICT (address) DO UPDATE SET known = 1",
+      address,
+    );
   }
 
   // Its computer's: one that waits, whole, or word of each that comes, over a
@@ -260,6 +316,7 @@ export class Mailbox extends DurableObject<Env> {
       .toArray())
       this.drop(id);
     sql.exec("DELETE FROM letters WHERE at < ?", since);
+    sql.exec("DELETE FROM seen WHERE at < ?", since);
   }
 
   private async wakeLater() {
@@ -271,7 +328,7 @@ export class Mailbox extends DurableObject<Env> {
     this.expire();
     const { left } = this.ctx.storage.sql
       .exec<{ left: number }>(
-        "SELECT (SELECT count(*) FROM mail) + (SELECT count(*) FROM letters) AS left",
+        "SELECT (SELECT count(*) FROM mail) + (SELECT count(*) FROM letters) + (SELECT count(*) FROM seen) AS left",
       )
       .one();
     if (left) await this.ctx.storage.setAlarm(Date.now() + dayMs);
@@ -323,75 +380,101 @@ export class Mailbox extends DurableObject<Env> {
           parts: JSON.parse(saved.parts) as Part[],
           skipped: JSON.parse(saved.skipped) as string[],
         }
-      : await this.plan(letter);
+      : this.plan(letter);
     if ("error" in planned) return planned;
     const { parts, skipped } = planned;
-    let refused = "";
+    const some = () => parts.some(({ state }) => state === "sent");
+    const save = () => {
+      const { recipients, strangers } = counted(parts);
+      sql.exec(
+        "INSERT INTO letters (key, at, parts, skipped, recipients, strangers) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET at = excluded.at, parts = excluded.parts, recipients = excluded.recipients, strangers = excluded.strangers",
+        letter.key,
+        Date.now(),
+        JSON.stringify(parts),
+        JSON.stringify(skipped),
+        recipients,
+        strangers,
+      );
+    };
+    // Those that go now, or that didn't the last time.
+    const anew = saved
+      ? parts.filter(({ state }) => state === "refused" || state === "held")
+      : parts;
+    for (const part of anew) part.state = "due";
+    if (anew.length) {
+      const full = await this.full(letter.key, parts, anew);
+      if (full) return { error: full, maybe: some() };
+      save();
+      await this.wakeLater();
+    }
+    const until = Date.now() + patienceMs;
+    let why = "";
     for (const [index, part] of parts.entries()) {
-      if (part.state === "sent") continue;
-      let status: number;
+      if (part.state !== "due") continue;
+      if (part.tried && Date.now() - part.tried > keyMs)
+        return {
+          error: `It can't be told whether it reached ${recipientsOf(part).join(", ")}. Write them a new one if it didn't.`,
+          maybe: true,
+        };
+      part.tried ??= Date.now();
+      save();
+      let answer: Awaited<ReturnType<Mailbox["hand"]>>;
       try {
-        ({ refused, status } = await this.hand(
-          letter,
-          part,
-          `${this.ctx.id.name}/${letter.key}/${index}`,
-          from,
-          page,
-        ));
+        for (;;) {
+          answer = await this.hand(
+            letter,
+            part,
+            `${this.ctx.id.name}/${letter.key}/${index}`,
+            from,
+            page,
+          );
+          if (answer.wait === null || Date.now() + answer.wait > until) break;
+          await scheduler.wait(answer.wait);
+        }
       } catch (error) {
         console.error("Resend could not be reached.", String(error));
         return { error: "It can't be told whether it was sent.", maybe: true };
       }
-      // Busy, or at fault itself: it may have taken it all the same.
-      if (status >= 500)
+      const { refused, status } = answer;
+      // At fault itself, or at it still for another time it was asked: it may
+      // have taken it all the same.
+      if (status >= 500 || status === 409)
         return { error: `The mail service answered ${status}.`, maybe: true };
-      if (status === 429)
-        return parts.some(({ state }) => state === "sent")
-          ? { error: "The mail service is busy.", maybe: true }
-          : { error: "The mail service is busy. Try again.", maybe: false };
-      part.state = status < 300 ? "sent" : "failed";
-      // Nobody was written to, so they are a stranger still.
-      if (part.state === "failed" && part.stranger)
-        sql.exec(
-          "DELETE FROM people WHERE address = ? AND blocked = 0",
-          part.stranger,
-        );
-      sql.exec(
-        "UPDATE letters SET parts = ? WHERE key = ?",
-        JSON.stringify(parts),
-        letter.key,
-      );
+      delete part.tried;
+      if (status < 300) {
+        part.state = "sent";
+        if (part.stranger) this.know(part.stranger);
+      } else {
+        why ||= refused;
+        part.state = status === 429 ? "held" : "refused";
+        // No other gets through either.
+        if (status === 429)
+          for (const other of parts)
+            if (other.state === "due") other.state = "held";
+      }
+      save();
     }
-    const everyone = (state: Part["state"]) =>
-      parts
-        .filter((part) => part.state === state)
-        .flatMap(({ bcc, cc, to }) => [...to, ...cc, ...bcc]);
-    const sent = everyone("sent");
-    if (!sent.length) {
-      // Nothing left, so it may be tried anew.
-      sql.exec("DELETE FROM letters WHERE key = ?", letter.key);
-      return {
-        error: refused || "Everyone it was for asked for no more email.",
-        maybe: false,
-      };
-    }
-    return { failed: everyone("failed"), sent, skipped };
+    const everyone = (...states: Part["state"][]) =>
+      parts.filter(({ state }) => states.includes(state)).flatMap(recipientsOf);
+    const failed = everyone("refused", "held");
+    if (failed.length)
+      await this.env.ALLOWANCE.getByName("mail").give("sent", failed.length);
+    return some()
+      ? { failed, sent: everyone("sent"), skipped, why }
+      : { error: why, maybe: false };
   }
 
-  // Who a letter goes to, and how, within the day's limits.
-  private async plan(
+  // Who a letter goes to, and how.
+  private plan(
     letter: Letter,
-  ): Promise<
-    { parts: Part[]; skipped: string[] } | { error: string; maybe: false }
-  > {
-    const { sql } = this.ctx.storage;
+  ): { parts: Part[]; skipped: string[] } | { error: string; maybe: false } {
     const people = new Map(
-      sql
-        .exec<{ address: string; blocked: number }>(
-          "SELECT address, blocked FROM people",
+      this.ctx.storage.sql
+        .exec<{ address: string; blocked: number; known: number }>(
+          "SELECT address, blocked, known FROM people",
         )
         .toArray()
-        .map(({ address, blocked }) => [address, blocked === 1]),
+        .map(({ address, ...person }) => [address, person]),
     );
     const told = new Set<string>();
     const known = { bcc: [], cc: [], to: [] } as Record<
@@ -404,48 +487,19 @@ export class Mailbox extends DurableObject<Env> {
       for (const address of listed(letter[field])) {
         if (told.has(address)) continue;
         told.add(address);
-        const blocked = people.get(address);
-        if (blocked) skipped.push(address);
-        else if (blocked === undefined) strangers.push(address);
-        else known[field].push(address);
+        const person = people.get(address);
+        if (person?.blocked) skipped.push(address);
+        else if (person?.known) known[field].push(address);
+        else strangers.push(address);
       }
     if (told.size > mostRecipients)
       return {
         error: `An email goes to at most ${mostRecipients} people.`,
         maybe: false,
       };
-    const recipients = told.size - skipped.length;
-    if (!recipients)
+    if (told.size === skipped.length)
       return {
         error: `${skipped.join(", ")} can't be emailed from here: their mail bounced, or they asked for no more.`,
-        maybe: false,
-      };
-    const today = sql
-      .exec<{ recipients: number; strangers: number }>(
-        "SELECT coalesce(sum(recipients), 0) AS recipients, coalesce(sum(strangers), 0) AS strangers FROM letters WHERE at > ?",
-        Date.now() - dayMs,
-      )
-      .one();
-    if (today.recipients + recipients > dailyRecipients)
-      return {
-        error: `This address emails at most ${dailyRecipients} people a day. Try again tomorrow.`,
-        maybe: false,
-      };
-    if (today.strangers + strangers.length > dailyStrangers)
-      return {
-        error: `This address writes to at most ${dailyStrangers} new people a day. Try again tomorrow.`,
-        maybe: false,
-      };
-    const daily = Number(this.env.MAIL_DAILY);
-    if (
-      !(await this.env.ALLOWANCE.getByName("mail").take(
-        "sent",
-        recipients,
-        daily,
-      ))
-    )
-      return {
-        error: "Too many emails left Multibots today. Try again tomorrow.",
         maybe: false,
       };
     const alone = (stranger: boolean) => (address: string) =>
@@ -459,23 +513,39 @@ export class Mailbox extends DurableObject<Env> {
     // A message needs a To: without one, whoever a copy is for is it, and
     // those nobody else may see have one each.
     if (!known.to.length) known.to = known.cc.splice(0);
-    const parts: Part[] = [
-      ...(known.to.length
-        ? [{ ...known, state: "due" as const, stranger: null }]
-        : known.bcc.map(alone(false))),
-      ...strangers.map(alone(true)),
-    ];
-    sql.exec(
-      "INSERT INTO letters (key, at, parts, skipped, recipients, strangers) VALUES (?, ?, ?, ?, ?, ?)",
-      letter.key,
-      Date.now(),
-      JSON.stringify(parts),
-      JSON.stringify(skipped),
-      recipients,
-      strangers.length,
-    );
-    await this.wakeLater();
-    return { parts, skipped };
+    return {
+      parts: [
+        ...(known.to.length
+          ? [{ ...known, state: "due" as const, stranger: null }]
+          : known.bcc.map(alone(false))),
+        ...strangers.map(alone(true)),
+      ],
+      skipped,
+    };
+  }
+
+  // Why a letter doesn't fit in the day, the address's own and everyone's,
+  // which then holds those of its parts that are to go.
+  private async full(key: string, parts: Part[], anew: Part[]) {
+    const { recipients, strangers } = counted(parts);
+    const today = this.ctx.storage.sql
+      .exec<{ recipients: number; strangers: number }>(
+        "SELECT coalesce(sum(recipients), 0) AS recipients, coalesce(sum(strangers), 0) AS strangers FROM letters WHERE at > ? AND key != ?",
+        Date.now() - dayMs,
+        key,
+      )
+      .one();
+    if (today.recipients + recipients > dailyRecipients)
+      return `This address emails at most ${dailyRecipients} people a day. Try again tomorrow.`;
+    if (today.strangers + strangers > dailyStrangers)
+      return `This address writes to at most ${dailyStrangers} new people a day. Try again tomorrow.`;
+    return (await this.env.ALLOWANCE.getByName("mail").take(
+      "sent",
+      anew.flatMap(recipientsOf).length,
+      Number(this.env.MAIL_DAILY),
+    ))
+      ? null
+      : "Too many emails left Multibots today. Try again tomorrow.";
   }
 
   // One message, to Resend, which sends one of a key once.
@@ -550,20 +620,33 @@ export class Mailbox extends DurableObject<Env> {
       },
       method: "POST",
     });
+    const { status } = answer;
     if (answer.ok) {
       await answer.body?.cancel();
-      return { refused: "", status: answer.status };
+      return { refused: "", status, wait: null };
     }
-    const said = await answer.text();
-    console.error("Resend refused an email.", answer.status);
-    let refused = `The mail service refused it (${answer.status}).`;
-    try {
-      const { message } = JSON.parse(said) as { message?: unknown };
-      if (typeof message === "string") refused = message;
-    } catch {
-      // No reason given.
-    }
-    return { refused, status: answer.status };
+    const { message, name } = (await answer.json().catch(() => ({}))) as {
+      message?: unknown;
+      name?: unknown;
+    };
+    if (status === 429)
+      return {
+        refused: "The mail service is busy. Try again later.",
+        status,
+        // For its turn, when it isn't the day's or the month's that are used.
+        wait: String(name).includes("quota")
+          ? null
+          : Math.max(1, Number(answer.headers.get("retry-after")) || 1) * 1000,
+      };
+    console.error("Resend refused an email.", status);
+    return {
+      refused:
+        typeof message === "string"
+          ? message
+          : `The mail service refused it (${status}).`,
+      status,
+      wait: null,
+    };
   }
 }
 
@@ -590,5 +673,14 @@ export class Allowance extends DurableObject<Env> {
       amount,
     );
     return true;
+  }
+
+  // What was held for some that didn't come to be.
+  give(kind: string, amount: number) {
+    this.ctx.storage.sql.exec(
+      "UPDATE counts SET count = max(0, count - ?) WHERE kind = ?",
+      amount,
+      kind,
+    );
   }
 }

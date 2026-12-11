@@ -20,22 +20,32 @@ const email = featureClient<EmailCommands>("email");
 const ClaimForm = ({
   closed,
   domain,
+  loading,
   unreached,
 }: {
   // There is no domain for addresses yet.
   closed: boolean;
   domain: string | null;
+  // It isn't known yet whether they have an address.
+  loading: boolean;
   unreached: string | null;
 }) => {
   const ids = { name: useId(), problem: useId() };
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // The name was left as it is, so what is wrong with it is said.
+  const [left, setLeft] = useState(false);
   const fault = nameFault(name);
-  const hold = closed ? "Email addresses aren't open yet" : fault;
-  const problem = failure ?? (name && fault) ?? unreached;
+  const hold = loading
+    ? "Loading…"
+    : closed
+      ? "Email addresses aren't open yet"
+      : fault;
+  const problem = failure ?? (left && name && fault ? fault : unreached);
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    setLeft(true);
     if (hold || busy) return;
     setBusy(true);
     setFailure(null);
@@ -56,12 +66,14 @@ const ClaimForm = ({
             autoCapitalize="none"
             autoComplete="off"
             className="max-w-48"
-            disabled={busy || closed}
+            disabled={busy || closed || loading}
             id={ids.name}
             maxLength={longestName}
+            onBlur={() => setLeft(true)}
             onChange={(event) => {
               setName(event.currentTarget.value.trim().toLowerCase());
               setFailure(null);
+              setLeft(false);
             }}
             spellCheck={false}
             value={name}
@@ -114,6 +126,7 @@ export default function EmailSettings() {
         <ClaimForm
           closed={Boolean(state && !state.domain && !state.error)}
           domain={state?.domain ?? null}
+          loading={!state}
           unreached={state?.error ?? null}
         />
       )}

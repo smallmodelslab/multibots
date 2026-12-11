@@ -295,6 +295,11 @@ export class Cloud extends DurableObject<Env> {
     );
   }
 
+  // Whether it is a cloud some user turned on.
+  on() {
+    return this.server !== null;
+  }
+
   // A computer's request, its path from "/openbots" on.
   override async fetch(request: Request) {
     const { server } = this;

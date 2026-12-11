@@ -1,5 +1,5 @@
 import { tool } from "ai";
-import { join, normalize, sep } from "node:path";
+import { extname, join, normalize, sep } from "node:path";
 import { z } from "zod";
 
 import {
@@ -27,8 +27,8 @@ import {
   idsOf,
   Inbox,
   mailOf,
-  nextLook,
   parsed,
+  passedOn,
   type Along,
   type Mail,
 } from "./email/inbox";
@@ -65,21 +65,31 @@ const line = (mail: Mail) => ({
   id: mail.id,
   start: mail.text.replace(/\s+/g, " ").slice(0, 160),
   subject: mail.subject,
-  to: mail.sent ? mail.to : mail.named,
+  to: mail.sent ? [...mail.to, ...mail.bcc] : mail.named,
   unauthenticated: !mail.authenticated || undefined,
 });
 
-// A name no file of the folder has.
-const unused = async (host: FeatureHost, folder: string, name: string) => {
-  const taken = new Set(
-    (await host.disk.entries(folder).catch(() => [])).map(({ name }) => name),
-  );
-  const dot = name.lastIndexOf(".");
-  const [stem, type] =
-    dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  let made = name;
-  for (let n = 2; taken.has(made); n++) made = `${stem} ${n}${type}`;
-  return made;
+// Puts a file in the folder under a name that is free there, and settles with
+// it.
+const put = async (
+  host: FeatureHost,
+  folder: string,
+  name: string,
+  data: Buffer,
+) => {
+  const type = extname(name);
+  for (let n = 1; ; n++) {
+    const made =
+      n === 1
+        ? name
+        : `${name.slice(0, name.length - type.length)} ${n}${type}`;
+    try {
+      await host.disk.writeFile(join(folder, made), data, { flag: "wx" });
+      return made;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
 };
 
 const inFolder = (folder: string, path: string) => {
@@ -116,11 +126,15 @@ const mailTools = (run: Run, address: string) => ({
       const has = (where: string[], what: string | undefined) =>
         !what ||
         where.some((each) => each.toLowerCase().includes(what.toLowerCase()));
-      const found: ReturnType<typeof line>[] = [];
+      // A mail's id says its day, and it when in the day it came.
+      const found: Mail[] = [];
+      let last = "";
       for (const id of idsOf(run.host)) {
         run.signal.throwIfAborted();
         const day = id.slice(0, 10);
         if ((since && day < since) || (until && day > until)) continue;
+        if (found.length >= limit && day !== last) break;
+        last = day;
         const mail = await mailOf(run.host, id);
         if (!mail || mail.sent !== (box === "sent")) continue;
         const text = [
@@ -132,14 +146,18 @@ const mailTools = (run: Run, address: string) => ({
           .toLowerCase();
         if (
           !has([mail.from.address, mail.from.name], from) ||
-          !has([...mail.to, ...mail.cc, ...mail.named], to) ||
+          !has([...mail.to, ...mail.cc, ...mail.bcc, ...mail.named], to) ||
           !wanted.every((word) => text.includes(word))
         )
           continue;
-        found.push(line(mail));
-        if (found.length === limit) break;
+        found.push(mail);
       }
-      return found.length ? found : "Nothing matches.";
+      return found.length
+        ? found
+            .sort((one, other) => other.at - one.at)
+            .slice(0, limit)
+            .map(line)
+        : "Nothing matches.";
     },
   }),
   read_email: tool({
@@ -156,14 +174,12 @@ const mailTools = (run: Run, address: string) => ({
       if (save_files && mail.files.length) {
         const folder = join(run.folder, "email");
         await run.host.disk.mkdir(folder, { recursive: true });
-        for (const { data, name } of attached(await parsed(run.host, id))) {
-          const made = await unused(run.host, folder, name);
-          await run.host.disk.writeFile(join(folder, made), data);
-          saved.push(`email/${made}`);
-        }
+        for (const { data, name } of attached(await parsed(run.host, mail)))
+          saved.push(`email/${await put(run.host, folder, name, data)}`);
       }
       return {
         at: new Date(mail.at).toISOString(),
+        bcc: mail.bcc.length ? mail.bcc : undefined,
         cc: mail.cc,
         files: mail.files,
         from: mail.from,
@@ -211,6 +227,8 @@ const mailTools = (run: Run, address: string) => ({
         about(reply_to),
         about(forward),
       ]);
+      // One that can't be passed on is said now, not once the user sends it.
+      if (passed) await passedOn(host, passed);
       const to =
         asked.to.length || !answered
           ? asked.to
@@ -308,7 +326,7 @@ export const email = defineFeature<EmailCommands>({
             ),
         }),
         execute: async ({ name }) => {
-          const address = await free(name);
+          const address = await free(run.host, name);
           await run.card("emailClaim", { address, name } satisfies ClaimCard);
           return `${address} is free. You asked the user to claim it, and are woken once they do.`;
         },
@@ -342,7 +360,7 @@ export const email = defineFeature<EmailCommands>({
       const held = await addressOf(host);
       if (held) return { address: held.address, domain: null, error: null };
       try {
-        return { address: null, domain: await domainOf(), error: null };
+        return { address: null, domain: await domainOf(host), error: null };
       } catch (error) {
         return {
           address: null,
@@ -431,5 +449,5 @@ export const email = defineFeature<EmailCommands>({
     return () => inbox.close();
   },
   tick: (host) => inboxes.get(host)?.look(),
-  next: nextLook,
+  next: (host, now) => inboxes.get(host)?.next(now) ?? null,
 });

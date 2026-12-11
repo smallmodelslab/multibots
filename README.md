@@ -340,13 +340,21 @@ detail:
   after Send no longer sends it. While the server writing the bot is of a
   release before drafts, or can't be reached, the buttons are disabled; Send
   alone is while the draft's Mac is away or has server mode off.
+  What macOS asks for, Full Disk Access to read Messages and leave to use
+  Messages to send, goes to an app of its own in the runtime's release,
+  Multibots Messages ([`src/messages-app`](src/messages-app/main.swift)), and
+  not to the runtime, whose bots' shells would have it too. The runtime copies
+  it beside its releases, where an update renews it in place so its entry in
+  System Settings stays, and checks its signature each time it runs it. Only a bot running on that Mac has the tools, and only
+  what it asks for is read.
 - **Email** (`src/runtime/features/email.ts`) gives a user's bots one address
   of their own, claimed on a card a bot shows or under Email in Settings, for
   good: it can't be changed, and no name is given out twice. The relay
   ([`relay/src/mail.ts`](relay/src/mail.ts)) receives and sends for its domain
   through Resend, and holds each mail, for 30 days at most, until a server
   keeps it: one of the user's computers, over a WebSocket, or Multibots Cloud
-  while none is online, looking every 5 minutes. What came and what was sent
+  while none is online, looking every 5 minutes and leaving what is over 10 MB
+  for a computer. What came and what was sent
   stay in the folder the bots share, each mail as it came
   (`shared/files/email/`) and what is read and searched of it
   (`shared/email/`), so every server has them and every bot of the user's can
@@ -359,13 +367,6 @@ detail:
   and whoever uses it, or whose mail bounces or who calls it spam, is skipped
   from then on. One mail goes to 50 people at most with 10 files of 10 MB
   together, and an address writes to 100 people a day, 20 of them new.
-  What macOS asks for, Full Disk Access to read Messages and leave to use
-  Messages to send, goes to an app of its own in the runtime's release,
-  Multibots Messages ([`src/messages-app`](src/messages-app/main.swift)), and
-  not to the runtime, whose bots' shells would have it too. The runtime copies
-  it beside its releases, where an update renews it in place so its entry in
-  System Settings stays, and checks its signature each time it runs it. Only a bot running on that Mac has the tools, and only
-  what it asks for is read.
 - **Handoffs** (`src/runtime/features/handoffs.ts`) let a bot message
   another with files from its folder. The other wakes, does the work, and can
   message back later, which wakes the first; neither waits. Each message is in

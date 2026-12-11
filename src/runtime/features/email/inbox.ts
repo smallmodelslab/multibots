@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 
 import { nameFault } from "../../../shared/features/email";
 import type { FeatureHost } from "../../features";
@@ -21,6 +21,8 @@ export type Mail = {
   from: { address: string; name: string };
   to: string[];
   cc: string[];
+  // Of one sent from here, whom nobody else may know of.
+  bcc: string[];
   // Which of the address's own names it came to, and whom its sender has a
   // reply go to, when not themselves.
   named: string[];
@@ -66,12 +68,17 @@ export const mailOf = (host: FeatureHost, id: string) =>
 
 const unreached = "Multibots' mail service can't be reached. Try again.";
 const ask = (
+  host: FeatureHost,
   path: string,
   { method = "GET", secret, ...init }: RequestInit & { secret?: string } = {},
 ) =>
   fetch(`${relay}/mail${path}`, {
     ...init,
-    headers: secret ? { authorization: `Bearer ${secret}` } : {},
+    headers: {
+      ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+      // Multibots Cloud has no address of its own to be told from others by.
+      ...(host.sleeps ? { "x-cloud": host.id } : {}),
+    },
     method,
     signal: AbortSignal.timeout(120_000),
   });
@@ -90,16 +97,16 @@ const said = async <T>(answer: Promise<Response>) => {
 
 const closed = "Email addresses aren't open yet.";
 // Where a new address would be, null until there is such a place.
-export const domainOf = async () =>
-  (await said<{ domain: string | null }>(ask(""))).domain;
+export const domainOf = async (host: FeatureHost) =>
+  (await said<{ domain: string | null }>(ask(host, ""))).domain;
 
 // What an address of this name would be, once it is sure it can be had.
-export const free = async (name: string) => {
+export const free = async (host: FeatureHost, name: string) => {
   const fault = nameFault(name);
   if (fault) throw new Error(fault);
-  if (!(await domainOf())) throw new Error(closed);
+  if (!(await domainOf(host))) throw new Error(closed);
   const { address, free } = await said<{ address: string; free: boolean }>(
-    ask(`/${name}`),
+    ask(host, `/${name}`),
   );
   if (!free) throw new Error(`${address} is taken.`);
   return address;
@@ -116,7 +123,7 @@ export const claim = async (host: FeatureHost, name: string) => {
   }
   const fault = nameFault(name);
   if (fault) throw new Error(fault);
-  if (!(await domainOf())) throw new Error(closed);
+  if (!(await domainOf(host))) throw new Error(closed);
   const { secret } = await host.shared.update<{ secret: string }>(
     secretFile,
     { secret: "" },
@@ -124,7 +131,7 @@ export const claim = async (host: FeatureHost, name: string) => {
       kept.secret ? kept : { secret: randomBytes(32).toString("base64url") },
   );
   const { address } = await said<{ address: string }>(
-    ask(`/${name}`, { method: "PUT", secret }),
+    ask(host, `/${name}`, { method: "PUT", secret }),
   );
   await host.shared.write(addressFile, { address, name } satisfies Address);
   return { address, name };
@@ -142,12 +149,40 @@ const mostWords = 200_000;
 const clip = (text: string, most: number) =>
   text.length > most ? `${text.slice(0, most)}\n[cut short]` : text;
 
-// A mail as it came, read.
-export const parsed = async (host: FeatureHost, id: string) => {
+const read = async (whole: Uint8Array) => {
   const { default: PostalMime } = await import("postal-mime");
-  return PostalMime.parse(await host.disk.readFile(wholeOf(host, id)));
+  return PostalMime.parse(whole);
 };
-type Parsed = Awaited<ReturnType<typeof parsed>>;
+type Parsed = Awaited<ReturnType<typeof read>>;
+// A mail as it came, read; of one sent from here, only its words are kept.
+export const parsed = async (host: FeatureHost, { id, sent }: Mail) => {
+  if (sent)
+    throw new Error(
+      "The files of mail sent from here aren't kept with it. Attach them from your folder.",
+    );
+  const whole = await host.disk.readFile(wholeOf(host, id)).catch(() => null);
+  if (!whole) throw new Error(`${host.name} doesn't have that email's files.`);
+  return read(whole);
+};
+
+// One to pass on, as it came, or null for one sent from here that is its words
+// alone.
+export const passedOn = async (host: FeatureHost, mail: Mail) =>
+  mail.sent && !mail.files.length ? null : parsed(host, mail);
+
+// A file's name that any computer takes, in the folder it is put in.
+const nameOf = (said: string | null, index: number) => {
+  const clean = (said ?? "")
+    .slice(-1000)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[/\\:*?"<>|\0-\x1f]/g, "_")
+    .replace(/^\.+/, "")
+    .replace(/[. ]+$/, "");
+  const type = extname(clean).slice(0, 20);
+  let stem = clean.slice(0, clean.length - extname(clean).length).slice(0, 200);
+  while (Buffer.byteLength(stem) > 200) stem = stem.slice(0, -1);
+  return stem ? `${stem}${type}` : `file ${index + 1}${type}`;
+};
 
 const addresses = (list: Parsed["to"] = []) =>
   list
@@ -163,10 +198,7 @@ export const attached = ({ attachments }: Parsed) =>
       typeof content === "string"
         ? Buffer.from(content)
         : Buffer.from(content as Uint8Array),
-    // A name that stays in its folder.
-    name:
-      filename?.replace(/[/\\\0-\x1f]/g, "_").replace(/^\.+/, "") ||
-      `file ${index + 1}`,
+    name: nameOf(filename, index),
     type: mimeType || "application/octet-stream",
   }));
 
@@ -188,18 +220,19 @@ const keep = async (
   name: string,
 ): Promise<Mail> => {
   const { at, id } = waiting;
-  const answer = await ask(`/${name}/${id}`, { secret });
+  const answer = await ask(host, `/${name}/${id}`, { secret });
   if (!answer.ok)
     throw new Error(`The relay answered ${answer.status} for a mail.`);
+  const bytes = new Uint8Array(await answer.arrayBuffer());
+  if (bytes.byteLength !== waiting.size)
+    throw new Error("An email was cut short on its way from the relay.");
   await host.disk.mkdir(host.shared.folder, { recursive: true });
-  await host.disk.writeFile(
-    wholeOf(host, id),
-    new Uint8Array(await answer.arrayBuffer()),
-  );
+  await host.disk.writeFile(wholeOf(host, id), bytes);
   await host.shared.scan();
   const mail: Mail = {
     at,
     authenticated: false,
+    bcc: [],
     cc: [],
     files: [],
     from: { address: waiting.from, name: "" },
@@ -215,18 +248,20 @@ const keep = async (
   };
   let whole: Parsed;
   try {
-    whole = await parsed(host, id);
+    whole = await read(bytes);
   } catch {
     return mail;
   }
+  const { addressParser } = await import("postal-mime");
+  const senders = whole.headers
+    .filter(({ key }) => key === "from")
+    .flatMap(({ value }) => addressParser(value, { flatten: true }));
   const from = whole.from?.address?.toLowerCase();
   return {
     ...mail,
     // Vouched for as whom it says it is from here, and no one beside.
     authenticated:
-      waiting.authenticated &&
-      from === waiting.from &&
-      whole.headers.filter(({ key }) => key === "from").length === 1,
+      waiting.authenticated && from === waiting.from && senders.length === 1,
     cc: addresses(whole.cc),
     files: attached(whole).map(({ data, name, type }) => ({
       name,
@@ -241,7 +276,10 @@ const keep = async (
     references: messageIds(whole.references ?? whole.inReplyTo),
     replyTo: addresses(whole.replyTo),
     subject: clip(whole.subject ?? "", 1000),
-    text: clip(whole.text ?? wordsOf(whole.html ?? ""), mostWords),
+    text: clip(
+      whole.text?.trim() ? whole.text : wordsOf(whole.html ?? "", mostWords),
+      mostWords,
+    ),
     to: addresses(whole.to),
   };
 };
@@ -253,9 +291,13 @@ const collect = async (host: FeatureHost) => {
   const held = await holding(host);
   if (!held) return;
   const { name, secret } = held;
-  const { mail } = await said<{ mail: Waiting[] }>(ask(`/${name}`, { secret }));
+  const { mail } = await said<{ mail: Waiting[] }>(
+    ask(host, `/${name}`, { secret }),
+  );
   let failure: unknown = null;
-  for (const waiting of mail.filter(({ id }) => isMail(fileOf(id))))
+  for (const waiting of mail) {
+    // One larger than this server takes waits there for one that takes it.
+    if (!isMail(fileOf(waiting.id)) || waiting.size > host.largest) continue;
     try {
       const came =
         (await mailOf(host, waiting.id)) ??
@@ -281,10 +323,11 @@ const collect = async (host: FeatureHost) => {
         ],
         on: "email",
       });
-      await ask(`/${name}/${waiting.id}`, { method: "DELETE", secret });
+      await ask(host, `/${name}/${waiting.id}`, { method: "DELETE", secret });
     } catch (error) {
       failure ??= error;
     }
+  }
   if (failure) throw failure;
 };
 
@@ -303,15 +346,28 @@ export class Inbox {
   private taking: Promise<void> | null = null;
   // Why it failed, said once.
   private failed = "";
+  // When it last looked, on a server that keeps no connection.
+  private looked = 0;
 
   constructor(private readonly host: FeatureHost) {}
+
+  // When such a server looks next, however often it wakes before.
+  next(now: number) {
+    return this.host.leads() && claimed(this.host)
+      ? Math.max(now, this.looked + lookMs)
+      : null;
+  }
 
   // Every 15 seconds.
   async look() {
     const held = this.host.leads() ? await holding(this.host) : null;
     if (!held) return this.close();
-    if (this.host.sleeps) this.due = true;
-    else if (this.socket && Date.now() - this.socket.heard < silentMs) {
+    if (this.host.sleeps) {
+      const now = Date.now();
+      if (now < this.looked + lookMs) return;
+      this.looked = now;
+      this.due = true;
+    } else if (this.socket && Date.now() - this.socket.heard < silentMs) {
       if (this.socket.socket.readyState === WebSocket.OPEN)
         this.socket.socket.send("ping");
     } else this.open(held.name, held.secret);
@@ -372,10 +428,6 @@ export class Inbox {
   }
 }
 
-// When a server that sleeps looks next.
-export const nextLook = (host: FeatureHost, now: number) =>
-  host.leads() && claimed(host) ? now + lookMs : null;
-
 const escaped = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -418,11 +470,9 @@ export const deliver = async (
     type: string;
   }[] = letter.files.map((file) => ({ ...file, cid: null }));
   if (forward) {
-    const [mail, whole] = await Promise.all([
-      mailOf(host, forward),
-      parsed(host, forward).catch(() => null),
-    ]);
-    if (!mail || !whole) throw new Error("The email it forwards is gone.");
+    const mail = await mailOf(host, forward);
+    if (!mail) throw new Error("The email it forwards is gone.");
+    const whole = await passedOn(host, mail);
     const head = [
       "---------- Forwarded message ----------",
       `From: ${mail.from.name ? `${mail.from.name} ` : ""}<${mail.from.address}>`,
@@ -432,10 +482,10 @@ export const deliver = async (
     ];
     const lines = (all: string[]) =>
       all.map((line) => escaped(line)).join("<br>");
-    if (whole.html)
+    if (whole?.html)
       html = `${text ? `<p>${lines(text.split("\n"))}</p>` : ""}<p>${lines(head)}</p>${whole.html}`;
     text = `${text ? `${text}\n\n` : ""}${head.join("\n")}\n\n${mail.text}`;
-    files.push(...attached(whole));
+    if (whole) files.push(...attached(whole));
   }
   const whole = {
     alias,
@@ -461,7 +511,7 @@ export const deliver = async (
     .digest("hex");
   let answer: Response;
   try {
-    answer = await ask(`/${held.name}`, {
+    answer = await ask(host, `/${held.name}`, {
       body: JSON.stringify({ ...whole, key }),
       method: "POST",
       secret: held.secret,
@@ -469,26 +519,29 @@ export const deliver = async (
   } catch {
     throw new MaybeSent(unreached);
   }
-  const { error, failed, sent, skipped } = (await answer
+  const { error, failed, sent, skipped, why } = (await answer
     .json()
     .catch(() => ({}))) as {
     error?: string;
     failed?: string[];
     sent?: string[];
     skipped?: string[];
+    why?: string;
   };
   if (!answer.ok || !sent) {
-    const why = error ?? `Multibots' mail service answered ${answer.status}.`;
-    throw answer.status >= 500 ? new MaybeSent(why) : new Error(why);
+    const said = error ?? `Multibots' mail service answered ${answer.status}.`;
+    throw answer.status >= 500 ? new MaybeSent(said) : new Error(said);
   }
   const now = Date.now();
-  const went = new Set(sent);
+  const went = (to: string[]) =>
+    to.filter((each) => sent.includes(each.toLowerCase()));
   const from = alias ? held.address.replace("@", `+${alias}@`) : held.address;
   const id = `${new Date(now).toISOString().slice(0, 10)}-${key.slice(0, 10)}`;
   await host.shared.write(fileOf(id), {
     at: now,
     authenticated: true,
-    cc: letter.cc.filter((to) => went.has(to.toLowerCase())),
+    bcc: went(letter.bcc),
+    cc: went(letter.cc),
     files: files.map(({ data, name, type }) => ({
       name,
       size: data.byteLength,
@@ -503,9 +556,7 @@ export const deliver = async (
     sent: true,
     subject: letter.subject,
     text: clip(text, mostWords),
-    to: [...letter.to, ...letter.bcc].filter((to) =>
-      went.has(to.toLowerCase()),
-    ),
+    to: went(letter.to),
   } satisfies Mail);
   return [
     `Sent from ${from} to ${sent.join(", ")}.`,
@@ -513,7 +564,7 @@ export const deliver = async (
       ? `Skipped ${skipped.join(", ")}: their mail bounced, or they asked for no more. Tell the user.`
       : "",
     failed?.length
-      ? `Not sent to ${failed.join(", ")}: the mail service turned them down. Tell the user.`
+      ? `Not sent to ${failed.join(", ")}: ${why} Tell the user.`
       : "",
   ]
     .filter(Boolean)
