@@ -511,7 +511,10 @@ export const notesWindow: WindowFeature = {
 - **One bot reaches another** through `host.bots`: `send(from, to, text)`
   puts a message in the other's conversation, shown and told to its model as
   from the bot (`Message.from`), and wakes it; `create` makes a bot, with the
-  files its folder starts with; `list` is every bot as a window lists them.
+  files its folder starts with, its routines, and a first message from another
+  bot, and answers the one there is for an `id` made before, such as a card's;
+  `list` is every bot as a window lists them, and `routines` a bot's. A copy of
+  a bot (`copyOf`) starts with the JSON files a feature names in `copied`.
   In a bot's turn, which a command about it and its cards' `decide` hold,
   `send` settles once the message is on its way rather than there, and to
   that bot it fails: wake it with `host.wake`, or `decide`'s `wake`.

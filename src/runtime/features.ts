@@ -8,6 +8,7 @@ import {
   type Commands,
   type FeatureCommands,
   type GrokRecipe,
+  type Routine,
 } from "@wrkrsh/multibots-runtime";
 import type { Disk } from "./disk";
 import type { Replica } from "./replica";
@@ -31,6 +32,29 @@ export type Kept = {
   // Writes what `change` makes of what it holds, one change at a time here.
   update: <T>(file: string, fallback: T, change: (value: T) => T) => Promise<T>;
 };
+
+// A bot a feature makes.
+export type NewBot = Commands["bot.create"]["args"] &
+  Partial<Pick<Bot, "runsOn" | "voice">> & {
+    // Its id, as a card's for the bot the card makes, so that making it again
+    // answers the one there is; made anew when left out, or when the bot of
+    // that id was deleted.
+    id?: string;
+    // The files its folder starts with, by path.
+    files?: [path: string, content: string][];
+    // Its routines, each on or paused: one woken by a webhook gets a webhook
+    // of its own.
+    routines?: Pick<
+      Routine,
+      "enabled" | "instructions" | "schedule" | "title"
+    >[];
+    // The bot it is a copy of, whose settings the features keep in its folder
+    // (`Feature.copied`) go with it.
+    copyOf?: string;
+    // Its first message, from another bot, which it starts on; once only,
+    // however often the bot is made.
+    hello?: { from: string; text: string };
+  };
 
 // What a feature has of the server it is on.
 export type FeatureHost = {
@@ -56,12 +80,10 @@ export type FeatureHost = {
     // waiting on another bot's turn there could wait for good, and what
     // fails is logged; to the bot whose turn it is, it fails: use `wake`.
     send: (from: string, to: string, text: string) => Promise<void>;
-    // A new bot, with the files its folder starts with, by path.
-    create: (
-      bot: Commands["bot.create"]["args"] & {
-        files?: [path: string, content: string][];
-      },
-    ) => Promise<Bot>;
+    // A new bot, whole on every server online once it settles.
+    create: (bot: NewBot) => Promise<Bot>;
+    // A bot's routines.
+    routines: (botId: string) => Routine[];
   };
   cards: {
     // Shows a card of one of the feature's kinds in a bot's conversation,
@@ -149,6 +171,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // it, while its folder is still there. What fails is logged, and the bot is
   // deleted all the same.
   onDelete?: (at: { botId: string; host: FeatureHost }) => Promise<void>;
+  // Its JSON files in a bot's folder that a copy of the bot starts with: what
+  // the user set, not what came of the bot's conversation.
+  copied?: string[];
   // What its `<name>.json`, in a bot's folder or the one they share, holds
   // once a newer version of it comes from another server over the one here:
   // the newer, with what it lacks of the older, or nothing when the newer has
@@ -318,6 +343,8 @@ export const featureSet = (features: Feature[], base: Base) => {
     };
   };
   return {
+    // The files a copy of a bot starts with.
+    copied: features.flatMap(({ copied = [] }) => copied),
     host,
     inTurn,
     kinds,

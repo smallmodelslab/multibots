@@ -293,6 +293,11 @@ export class Replica {
     return Boolean(entry && !("gone" in entry));
   }
 
+  // Whether a bot was deleted, whose id is never taken again.
+  deleted(botId: string) {
+    return Boolean(this.manifests.get(botId)?.[deleted]);
+  }
+
   // The largest file that goes to a server from here, or to any without one.
   private limit(hostId = this.options.hostId) {
     return Math.min(

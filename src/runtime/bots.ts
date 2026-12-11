@@ -55,7 +55,6 @@ import {
   type BotFile,
   type Card,
   type Command,
-  type Commands,
   type Draft,
   type DraftMail,
   type DraftOutcome,
@@ -77,7 +76,13 @@ import {
   unsent,
   type Fallback,
 } from "./fallback";
-import { featureOf, featureSet, type Feature, type Features } from "./features";
+import {
+  featureOf,
+  featureSet,
+  type Feature,
+  type Features,
+  type NewBot,
+} from "./features";
 import { features as everyFeature } from "./features/index";
 import { fromRecipe } from "./grokBot";
 import type { Imessage } from "./imessage";
@@ -570,7 +575,15 @@ export class Bots {
         create: async (bot) => {
           if (this.closed) throw new Error("This server is stopping.");
           const made = await this.create(bot);
-          return this.view(made.saved.id, made);
+          const { id } = made.saved;
+          if (bot.hello && !made.messages.length)
+            await options.ask({
+              ...bot.hello,
+              botId: id,
+              type: "bot.send",
+              uploads: [],
+            });
+          return this.view(id, made);
         },
         list: () => this.list(),
         send: async (from, to, text) => {
@@ -582,6 +595,7 @@ export class Bots {
             uploads: [],
           });
         },
+        routines: (botId) => this.bot(botId).routines,
       },
       cards: (feature) => ({
         change: (botId, cardId, change) =>
@@ -1366,6 +1380,8 @@ export class Bots {
       const made = await this.read(botId);
       if (!made || this.bots.has(botId)) return;
       this.bots.set(botId, made);
+      // One made with a webhook routine is listened to from the first.
+      this.listen();
       this.options.onChange(null);
       return;
     }
@@ -1438,26 +1454,34 @@ export class Bots {
     this.options.onChange(botId);
   }
 
-  // A new bot, with the files its folder starts with, by path, and what the
-  // features keep of it (`begin`); one whose folder cannot be made leaves
-  // nothing behind.
+  // A new bot, or the one there is with the id given, with what the features
+  // keep of it (`begin`); one that cannot be made whole leaves nothing behind.
   private async create(
     {
       accessories,
+      copyOf,
       files: starting = [],
       hue,
+      id: wanted,
       instructions,
       name,
-    }: Commands["bot.create"]["args"] & { files?: [string, string][] },
+      routines = [],
+      runsOn,
+      voice = defaultVoice,
+    }: NewBot,
     begin?: (botId: string) => Promise<void>,
   ) {
+    const there = wanted && this.bots.get(wanted);
+    if (there) return there;
     if (!Number.isFinite(hue) || hue < 0 || hue >= 360)
       throw new TypeError(
         `Bot hue must be between 0 and 360; received ${hue}.`,
       );
-    const id = randomUUID();
+    const { replica } = this.options;
+    const id = wanted && !replica.deleted(wanted) ? wanted : randomUUID();
+    const now = Date.now();
     const made: Saved = {
-      createdAt: Date.now(),
+      createdAt: now,
       hue,
       id,
       accessories: accessoriesSchema.parse(
@@ -1466,24 +1490,9 @@ export class Bots {
       instructions: instructions.trim(),
       name: name.trim() || "Bot",
       pinnedAt: null,
-      voice: defaultVoice,
+      ...(runsOn ? { runsOn } : {}),
+      voice,
     };
-    try {
-      for (const [path, content] of starting) {
-        const file = this.folder(id, "files", path);
-        await this.options.disk.mkdir(dirname(file), { recursive: true });
-        await this.options.disk.writeFile(file, content);
-      }
-      await this.options.disk.mkdir(this.folder(id, "files"), {
-        recursive: true,
-      });
-      await this.options.replica.scan(id);
-      await begin?.(id);
-      await this.write(id, files.saved, made);
-    } catch (error) {
-      await this.options.replica.delete(id);
-      throw error;
-    }
     const bot: Record = {
       abort: null,
       call: null,
@@ -1501,14 +1510,46 @@ export class Bots {
       wakes: {},
       messages: [],
       recap: null,
-      routines: [],
+      routines: routines.map((routine) => ({
+        ...routine,
+        id: randomUUID(),
+        nextRunAt: nextRun(routine.schedule, now),
+      })),
       saved: made,
       webhooks: {},
       multiwork: null,
       whiteboard: [],
       working: null,
     };
+    try {
+      for (const [path, content] of starting) {
+        const file = this.folder(id, "files", path);
+        await this.options.disk.mkdir(dirname(file), { recursive: true });
+        await this.options.disk.writeFile(file, content);
+      }
+      await this.options.disk.mkdir(this.folder(id, "files"), {
+        recursive: true,
+      });
+      await replica.scan(id);
+      if (copyOf)
+        for (const file of this.features.copied) {
+          if (!replica.has(copyOf, file)) continue;
+          const kept = await this.options.disk.readFile(
+            this.folder(copyOf, file),
+          );
+          const data = JSON.parse(kept.toString()) as unknown;
+          await replica.write(id, file, () => ({ data }));
+        }
+      await begin?.(id);
+      if (routines.length) await this.saveRoutines(id, bot);
+      // Last, as a folder with this is a bot.
+      await this.write(id, files.saved, made);
+    } catch (error) {
+      await replica.delete(id);
+      throw error;
+    }
     this.bots.set(id, bot);
+    if (routines.length) this.listen();
     this.options.onChange(null);
     return bot;
   }
