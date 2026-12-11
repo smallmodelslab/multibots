@@ -1,0 +1,521 @@
+import { createHash, randomBytes } from "node:crypto";
+import { join } from "node:path";
+
+import { nameFault } from "../../../shared/features/email";
+import type { FeatureHost } from "../../features";
+import { MaybeSent } from "../../plugins";
+import { relay } from "../../relay";
+import { wordsOf } from "./words";
+
+// The bots' email address, at the relay (relay/src/mail.ts), and their mail,
+// kept in the folder the bots share: each as it came, and what is read and
+// searched of it as JSON.
+
+// A mail, as it is kept in email/<id>.json, its id its day and a hash, so
+// they go by the day.
+export type Mail = {
+  id: string;
+  at: number;
+  // Sent from here, rather than come.
+  sent: boolean;
+  from: { address: string; name: string };
+  to: string[];
+  cc: string[];
+  // Which of the address's own names it came to, and whom its sender has a
+  // reply go to, when not themselves.
+  named: string[];
+  replyTo: string[];
+  subject: string;
+  text: string;
+  // The sender's domain vouches for it (DMARC).
+  authenticated: boolean;
+  // Its Message-ID, and those it answers.
+  messageId: string | null;
+  references: string[];
+  files: { name: string; size: number; type: string }[];
+};
+
+// Who the bots are, and the secret that says so, which every server of the
+// user's has, sealed.
+const addressFile = "email/address.json";
+const secretFile = "email.sealed";
+type Address = { address: string; name: string };
+
+const isMail = (file: string) =>
+  /^email\/\d{4}-\d\d-\d\d-[\da-f]{10}\.json$/.test(file);
+export const fileOf = (id: string) => `email/${id}.json`;
+const wholeOf = (host: FeatureHost, id: string) =>
+  join(host.shared.folder, `${id}.eml`);
+
+// Whether there is an address, known at once.
+export const claimed = (host: FeatureHost) =>
+  host.shared.list().includes(addressFile);
+export const addressOf = async (host: FeatureHost) =>
+  claimed(host) ? host.shared.read<Address | null>(addressFile, null) : null;
+
+// The mail kept, by id, the newest first.
+export const idsOf = (host: FeatureHost) =>
+  host.shared
+    .list()
+    .filter(isMail)
+    .map((file) => file.slice("email/".length, -".json".length))
+    .sort()
+    .reverse();
+export const mailOf = (host: FeatureHost, id: string) =>
+  host.shared.read<Mail | null>(fileOf(id), null);
+
+const unreached = "Multibots' mail service can't be reached. Try again.";
+const ask = (
+  path: string,
+  { method = "GET", secret, ...init }: RequestInit & { secret?: string } = {},
+) =>
+  fetch(`${relay}/mail${path}`, {
+    ...init,
+    headers: secret ? { authorization: `Bearer ${secret}` } : {},
+    method,
+    signal: AbortSignal.timeout(120_000),
+  });
+// What the relay says, or why not.
+const said = async <T>(answer: Promise<Response>) => {
+  const got = await answer.catch(() => {
+    throw new Error(unreached);
+  });
+  const body = (await got.json().catch(() => ({}))) as T & { error?: string };
+  if (!got.ok)
+    throw new Error(
+      body.error ?? `Multibots' mail service answered ${got.status}.`,
+    );
+  return body;
+};
+
+const closed = "Email addresses aren't open yet.";
+// Where a new address would be, null until there is such a place.
+export const domainOf = async () =>
+  (await said<{ domain: string | null }>(ask(""))).domain;
+
+// What an address of this name would be, once it is sure it can be had.
+export const free = async (name: string) => {
+  const fault = nameFault(name);
+  if (fault) throw new Error(fault);
+  if (!(await domainOf())) throw new Error(closed);
+  const { address, free } = await said<{ address: string; free: boolean }>(
+    ask(`/${name}`),
+  );
+  if (!free) throw new Error(`${address} is taken.`);
+  return address;
+};
+
+// Claims the user's one address. Its secret is kept before it is asked for,
+// and stays the same until one is had, so one that was claimed with no word
+// of it coming back is had by asking again.
+export const claim = async (host: FeatureHost, name: string) => {
+  const held = await addressOf(host);
+  if (held) {
+    if (held.name === name) return held;
+    throw new Error(`Your bots have an address already: ${held.address}.`);
+  }
+  const fault = nameFault(name);
+  if (fault) throw new Error(fault);
+  if (!(await domainOf())) throw new Error(closed);
+  const { secret } = await host.shared.update<{ secret: string }>(
+    secretFile,
+    { secret: "" },
+    (kept) =>
+      kept.secret ? kept : { secret: randomBytes(32).toString("base64url") },
+  );
+  const { address } = await said<{ address: string }>(
+    ask(`/${name}`, { method: "PUT", secret }),
+  );
+  await host.shared.write(addressFile, { address, name } satisfies Address);
+  return { address, name };
+};
+
+const holding = async (host: FeatureHost) => {
+  const held = await addressOf(host);
+  if (!held) return null;
+  const { secret } = await host.shared.read(secretFile, { secret: "" });
+  return { ...held, secret };
+};
+
+// The words kept of one mail: more is in the mail as it came.
+const mostWords = 200_000;
+const clip = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most)}\n[cut short]` : text;
+
+// A mail as it came, read.
+export const parsed = async (host: FeatureHost, id: string) => {
+  const { default: PostalMime } = await import("postal-mime");
+  return PostalMime.parse(await host.disk.readFile(wholeOf(host, id)));
+};
+type Parsed = Awaited<ReturnType<typeof parsed>>;
+
+const addresses = (list: Parsed["to"] = []) =>
+  list
+    .flatMap((each) => each.group ?? [each])
+    .map(({ address }) => address.toLowerCase())
+    .filter(Boolean);
+export const messageIds = (text = "") =>
+  (text.match(/<[^\s<>]+>/g) ?? []).slice(-20);
+export const attached = ({ attachments }: Parsed) =>
+  attachments.map(({ content, contentId, filename, mimeType }, index) => ({
+    cid: contentId?.replace(/^<|>$/g, "") ?? null,
+    data:
+      typeof content === "string"
+        ? Buffer.from(content)
+        : Buffer.from(content as Uint8Array),
+    // A name that stays in its folder.
+    name:
+      filename?.replace(/[/\\\0-\x1f]/g, "_").replace(/^\.+/, "") ||
+      `file ${index + 1}`,
+    type: mimeType || "application/octet-stream",
+  }));
+
+// What the relay says of a mail that waits there (`Waiting`,
+// relay/src/mailbox.ts).
+type Waiting = {
+  id: string;
+  at: number;
+  size: number;
+  from: string;
+  to: string[];
+  authenticated: boolean;
+};
+
+const keep = async (
+  host: FeatureHost,
+  waiting: Waiting,
+  secret: string,
+  name: string,
+): Promise<Mail> => {
+  const { at, id } = waiting;
+  const answer = await ask(`/${name}/${id}`, { secret });
+  if (!answer.ok)
+    throw new Error(`The relay answered ${answer.status} for a mail.`);
+  await host.disk.mkdir(host.shared.folder, { recursive: true });
+  await host.disk.writeFile(
+    wholeOf(host, id),
+    new Uint8Array(await answer.arrayBuffer()),
+  );
+  await host.shared.scan();
+  const mail: Mail = {
+    at,
+    authenticated: false,
+    cc: [],
+    files: [],
+    from: { address: waiting.from, name: "" },
+    id,
+    messageId: null,
+    named: waiting.to,
+    references: [],
+    replyTo: [],
+    sent: false,
+    subject: "",
+    text: "[This email can't be read.]",
+    to: waiting.to,
+  };
+  let whole: Parsed;
+  try {
+    whole = await parsed(host, id);
+  } catch {
+    return mail;
+  }
+  const from = whole.from?.address?.toLowerCase();
+  return {
+    ...mail,
+    // Vouched for as whom it says it is from here, and no one beside.
+    authenticated:
+      waiting.authenticated &&
+      from === waiting.from &&
+      whole.headers.filter(({ key }) => key === "from").length === 1,
+    cc: addresses(whole.cc),
+    files: attached(whole).map(({ data, name, type }) => ({
+      name,
+      size: data.byteLength,
+      type,
+    })),
+    from: {
+      address: from ?? waiting.from,
+      name: whole.from?.name ?? "",
+    },
+    messageId: messageIds(whole.messageId)[0] ?? null,
+    references: messageIds(whole.references ?? whole.inReplyTo),
+    replyTo: addresses(whole.replyTo),
+    subject: clip(whole.subject ?? "", 1000),
+    text: clip(whole.text ?? wordsOf(whole.html ?? ""), mostWords),
+    to: addresses(whole.to),
+  };
+};
+
+// Takes the mail that waits at the relay, each gone from there once every
+// server online keeps it and the routines that wait for it have it: again
+// from the start otherwise, next time.
+const collect = async (host: FeatureHost) => {
+  const held = await holding(host);
+  if (!held) return;
+  const { name, secret } = held;
+  const { mail } = await said<{ mail: Waiting[] }>(ask(`/${name}`, { secret }));
+  let failure: unknown = null;
+  for (const waiting of mail.filter(({ id }) => isMail(fileOf(id))))
+    try {
+      const came =
+        (await mailOf(host, waiting.id)) ??
+        (await keep(host, waiting, secret, name));
+      if (!(await host.shared.write(fileOf(came.id), came)))
+        throw new Error("A server didn't get an email; the relay keeps it.");
+      await host.fire({
+        at: came.at,
+        id: came.id,
+        items: [
+          {
+            authenticated: came.authenticated,
+            cc: came.cc,
+            files: came.files.map(({ name }) => name),
+            from: came.from.address,
+            id: came.id,
+            name: came.from.name,
+            named: came.named,
+            subject: came.subject,
+            text: clip(came.text, 20_000),
+            to: came.to,
+          },
+        ],
+        on: "email",
+      });
+      await ask(`/${name}/${waiting.id}`, { method: "DELETE", secret });
+    } catch (error) {
+      failure ??= error;
+    }
+  if (failure) throw failure;
+};
+
+// Silence this long means the connection died, as it does when the computer
+// sleeps, though nothing closed it.
+const silentMs = 75_000;
+// How often a server that keeps no connection looks.
+const lookMs = 5 * 60_000;
+
+// Takes the mail as it comes, on the one server that does: by a connection
+// the relay says so on, or by looking now and then.
+export class Inbox {
+  private socket: { heard: number; socket: WebSocket } | null = null;
+  // It is to be looked whether mail waits, and it is being.
+  private due = false;
+  private taking: Promise<void> | null = null;
+  // Why it failed, said once.
+  private failed = "";
+
+  constructor(private readonly host: FeatureHost) {}
+
+  // Every 15 seconds.
+  async look() {
+    const held = this.host.leads() ? await holding(this.host) : null;
+    if (!held) return this.close();
+    if (this.host.sleeps) this.due = true;
+    else if (this.socket && Date.now() - this.socket.heard < silentMs) {
+      if (this.socket.socket.readyState === WebSocket.OPEN)
+        this.socket.socket.send("ping");
+    } else this.open(held.name, held.secret);
+    if (this.due) await this.take();
+  }
+
+  private open(name: string, secret: string) {
+    this.close();
+    // Node's WebSocket takes headers, which the DOM's type knows nothing of.
+    const socket = new WebSocket(
+      `${relay.replace(/^http/, "ws")}/mail/${name}`,
+      {
+        headers: { authorization: `Bearer ${secret}` },
+      } as unknown as string[],
+    );
+    const mine = { heard: Date.now(), socket };
+    this.socket = mine;
+    socket.onmessage = ({ data }) => {
+      mine.heard = Date.now();
+      if (data !== "mail") return;
+      this.due = true;
+      // What fails is tried again, and said, at the next look.
+      void this.take().catch(() => {});
+    };
+    // Opened again at the next look.
+    socket.onclose = () => {
+      if (this.socket === mine) this.socket = null;
+    };
+    socket.onerror = () => {};
+  }
+
+  // Takes what waits, and again if more came meanwhile.
+  private take() {
+    this.taking ??= (async () => {
+      try {
+        while (this.due) {
+          this.due = false;
+          await collect(this.host);
+        }
+        this.failed = "";
+      } catch (error) {
+        this.due = true;
+        const why = String(error);
+        if (why === this.failed) return;
+        this.failed = why;
+        throw error;
+      } finally {
+        this.taking = null;
+      }
+    })();
+    return this.taking;
+  }
+
+  close() {
+    const { socket } = this;
+    this.socket = null;
+    socket?.socket.close();
+  }
+}
+
+// When a server that sleeps looks next.
+export const nextLook = (host: FeatureHost, now: number) =>
+  host.leads() && claimed(host) ? now + lookMs : null;
+
+const escaped = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// A letter, as a tool writes it or a draft was left.
+export type Letter = {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  files: { data: Buffer; name: string; type: string }[];
+  with: Along;
+};
+// What it needs beside its words: the alias it is from, the mail it answers
+// and the one it passes on, by their ids.
+export type Along = {
+  alias: string | null;
+  reply: string | null;
+  forward: string | null;
+};
+
+// Sends a letter from the address. `asked` is the same for the same letter,
+// and one sent twice goes once. Settles with what the bot is told.
+export const deliver = async (
+  host: FeatureHost,
+  asked: string,
+  letter: Letter,
+) => {
+  const held = await holding(host);
+  if (!held) throw new Error("Your bots have no email address.");
+  const { alias, forward, reply } = letter.with;
+  const answered = reply ? await mailOf(host, reply) : null;
+  if (reply && !answered) throw new Error("The email it answers is gone.");
+  let text = letter.body;
+  let html: string | null = null;
+  const files: {
+    cid: string | null;
+    data: Buffer;
+    name: string;
+    type: string;
+  }[] = letter.files.map((file) => ({ ...file, cid: null }));
+  if (forward) {
+    const [mail, whole] = await Promise.all([
+      mailOf(host, forward),
+      parsed(host, forward).catch(() => null),
+    ]);
+    if (!mail || !whole) throw new Error("The email it forwards is gone.");
+    const head = [
+      "---------- Forwarded message ----------",
+      `From: ${mail.from.name ? `${mail.from.name} ` : ""}<${mail.from.address}>`,
+      `Date: ${new Date(mail.at).toUTCString()}`,
+      `Subject: ${mail.subject}`,
+      `To: ${mail.to.join(", ")}`,
+    ];
+    const lines = (all: string[]) =>
+      all.map((line) => escaped(line)).join("<br>");
+    if (whole.html)
+      html = `${text ? `<p>${lines(text.split("\n"))}</p>` : ""}<p>${lines(head)}</p>${whole.html}`;
+    text = `${text ? `${text}\n\n` : ""}${head.join("\n")}\n\n${mail.text}`;
+    files.push(...attached(whole));
+  }
+  const whole = {
+    alias,
+    bcc: letter.bcc,
+    cc: letter.cc,
+    files: files.map(({ data, ...file }) => ({
+      ...file,
+      data: data.toString("base64"),
+    })),
+    html,
+    references: answered
+      ? [
+          ...answered.references,
+          ...(answered.messageId ? [answered.messageId] : []),
+        ]
+      : [],
+    subject: letter.subject,
+    text,
+    to: letter.to,
+  };
+  const key = createHash("sha256")
+    .update(JSON.stringify([asked, whole]))
+    .digest("hex");
+  let answer: Response;
+  try {
+    answer = await ask(`/${held.name}`, {
+      body: JSON.stringify({ ...whole, key }),
+      method: "POST",
+      secret: held.secret,
+    });
+  } catch {
+    throw new MaybeSent(unreached);
+  }
+  const { error, failed, sent, skipped } = (await answer
+    .json()
+    .catch(() => ({}))) as {
+    error?: string;
+    failed?: string[];
+    sent?: string[];
+    skipped?: string[];
+  };
+  if (!answer.ok || !sent) {
+    const why = error ?? `Multibots' mail service answered ${answer.status}.`;
+    throw answer.status >= 500 ? new MaybeSent(why) : new Error(why);
+  }
+  const now = Date.now();
+  const went = new Set(sent);
+  const from = alias ? held.address.replace("@", `+${alias}@`) : held.address;
+  const id = `${new Date(now).toISOString().slice(0, 10)}-${key.slice(0, 10)}`;
+  await host.shared.write(fileOf(id), {
+    at: now,
+    authenticated: true,
+    cc: letter.cc.filter((to) => went.has(to.toLowerCase())),
+    files: files.map(({ data, name, type }) => ({
+      name,
+      size: data.byteLength,
+      type,
+    })),
+    from: { address: from, name: "" },
+    id,
+    messageId: null,
+    named: [],
+    references: whole.references,
+    replyTo: [],
+    sent: true,
+    subject: letter.subject,
+    text: clip(text, mostWords),
+    to: [...letter.to, ...letter.bcc].filter((to) =>
+      went.has(to.toLowerCase()),
+    ),
+  } satisfies Mail);
+  return [
+    `Sent from ${from} to ${sent.join(", ")}.`,
+    skipped?.length
+      ? `Skipped ${skipped.join(", ")}: their mail bounced, or they asked for no more. Tell the user.`
+      : "",
+    failed?.length
+      ? `Not sent to ${failed.join(", ")}: the mail service turned them down. Tell the user.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};

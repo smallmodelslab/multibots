@@ -26,13 +26,14 @@ import { answer, bearer, json, readBody, sha256 } from "./http";
 //
 // And for its holder, with the same Authorization, 401 for another's:
 //
-// GET /mail/<name>    As a WebSocket: what waits, oldest first, and then each
-//                     mail as it comes, as {"id", "at", "size", "from", "to",
-//                     "authenticated"}. Each waits, for 30 days at most,
-//                     until its computer answers {"ack": id}. "ping" is
-//                     answered "pong". A new listener replaces the one
-//                     before.
+// GET /mail/<name>    200 with {"address", "mail"}: what waits, oldest first,
+//                     each {"id", "at", "size", "from", "to",
+//                     "authenticated"}, for 30 days at most. As a WebSocket,
+//                     "mail" when something waits and whenever more comes;
+//                     "ping" is answered "pong". A new listener replaces the
+//                     one before.
 // GET /mail/<name>/<id>  One that waits, whole, as it came.
+// DELETE /mail/<name>/<id>  204: its computers keep it, so it goes from here.
 // POST /mail/<name>   Sends a letter (`Letter`, ./mailbox.ts): 200 with
 //                     {"sent", "skipped", "failed"}, each a list of
 //                     addresses; 422 with {"error"} when none of it was sent;
@@ -243,7 +244,7 @@ export const mail = async (request: Request, env: Env): Promise<Response> => {
       return answer(429);
     return leave(request, env, name, token);
   }
-  if (!(await env.COMPUTERS.limit({ key: from })).success)
+  if (!(await env.MAILS.limit({ key: from })).success)
     return json(429, { error: "Too many tries. Wait a minute." });
   const fault = nameFault(name);
   if (fault) return json(400, { error: fault });
@@ -277,8 +278,12 @@ export const mail = async (request: Request, env: Env): Promise<Response> => {
   if (method === "GET") {
     const listens = request.headers.get("upgrade")?.toLowerCase();
     return id === undefined && listens !== "websocket"
-      ? json(200, { address, free: false })
+      ? json(200, { address, mail: await box.waiting() })
       : box.fetch(request);
+  }
+  if (method === "DELETE" && id !== undefined) {
+    await box.drop(id);
+    return answer(204);
   }
   if (method !== "POST" || id !== undefined) return answer(405);
   const body = await readBody(request, letterBytes);

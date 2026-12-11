@@ -54,6 +54,11 @@
       "namespace_id": "1202",
       "simple": { "limit": 30, "period": 60 },
     },
+    {
+      "name": "MAILS",
+      "namespace_id": "1203",
+      "simple": { "limit": 300, "period": 60 },
+    },
   ],
   "routes": [{ "pattern": "hooks.wrkrsh.com", "custom_domain": true }],
   "workers_dev": false,

@@ -1,6 +1,7 @@
 import type { Feature } from "../features";
 import { connectors } from "./connectors";
 import { draftsFeature } from "./drafts";
+import { email } from "./email";
 import { groups } from "./groups";
 import { handoffs } from "./handoffs";
 import { library } from "./library";
@@ -25,6 +26,7 @@ import { voice } from "./voice";
 export const features: Feature[] = [
   connectors,
   draftsFeature,
+  email,
   groups,
   handoffs,
   library,

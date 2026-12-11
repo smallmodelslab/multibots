@@ -19,6 +19,8 @@ export type Env = {
   COMPUTERS: RateLimit;
   // Requests a minute to one webhook, refused before its object wakes.
   POSTS: RateLimit;
+  // Requests a minute about the bots' email from one address.
+  MAILS: RateLimit;
   // Anthropic's API.
   ANTHROPIC_URL: string;
   // The domain the bots' email addresses are at, empty until there is one;

@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, test } from "node:test";
+
+import type { Routine } from "@wrkrsh/multibots-runtime";
+
+// The bots' email from claiming an address to answering what comes for it,
+// on a server of ../rig.ts, with a stand-in for the relay (relay/src/mail.ts).
+
+const domain = "mail.example.com";
+// What waits at the relay, each as it came, and the letters that left it.
+const held = new Map<string, { meta: object; raw: string }>();
+const letters: { [field: string]: unknown }[] = [];
+let holder: string | null = null;
+const relay = createServer(async (request, response) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  const [, , name, id] = request.url!.split("/");
+  const secret = request.headers.authorization;
+  const say = (status: number, body: unknown) =>
+    response.writeHead(status).end(JSON.stringify(body));
+  if (!name) return say(200, { domain });
+  const address = `${name}@${domain}`;
+  if (!secret) return say(200, { address, free: holder === null });
+  if (request.method === "PUT") {
+    holder ??= secret;
+    return say(holder === secret ? 200 : 409, { address, error: "Taken." });
+  }
+  if (secret !== holder) return say(401, {});
+  if (request.method === "POST") {
+    const letter = JSON.parse(Buffer.concat(chunks).toString()) as {
+      key: string;
+      to: string[];
+    };
+    if (!letters.some(({ key }) => key === letter.key)) letters.push(letter);
+    return say(200, { failed: [], sent: letter.to, skipped: [] });
+  }
+  if (!id)
+    return say(200, { mail: [...held.values()].map(({ meta }) => meta) });
+  if (request.method === "DELETE") held.delete(id);
+  else response.write(held.get(id)!.raw);
+  return response.end();
+});
+await new Promise<void>((done) => relay.listen(0, "127.0.0.1", done));
+after(() => relay.close());
+process.env.MULTIBOTS_RELAY = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
+
+const { defineFeature } = await import("../features");
+const { email } = await import("./email");
+const { bot, folder, rested, server, started } = await import("../rig");
+
+const arrives = (
+  hash: string,
+  from: string,
+  text: string,
+  authenticated = true,
+) => {
+  const id = `2026-12-10-${hash.repeat(10)}`;
+  held.set(id, {
+    meta: {
+      at: Date.now(),
+      authenticated,
+      from,
+      id,
+      size: 1,
+      to: [`rosebots@${domain}`],
+    },
+    raw: [
+      `From: Bob <${from}>`,
+      `To: rosebots@${domain}`,
+      "Subject: Lunch",
+      `Message-ID: <${hash}@example.com>`,
+      "Content-Type: text/html",
+      "",
+      text,
+    ].join("\r\n"),
+  });
+  return id;
+};
+
+test("the bots claim an address, and mail to it starts a routine whose answer waits", async () => {
+  const says: Parameters<typeof server>[0]["says"] = [
+    { input: { name: "Rosebots" }, tool: "claim_email_address" },
+    "Asked.",
+  ];
+  const asked: string[] = [];
+  const drafts: { to: string[]; subject?: string }[] = [];
+  // What another feature does: keeps what waits for the user, and a routine.
+  const beside = defineFeature<{
+    routine: { input: Routine; result: null };
+  }>({
+    commands: {
+      routine: async (routine, { botId, host }) => {
+        await host.routines.change(botId!, (all) => [...all, routine]);
+        return null;
+      },
+    },
+    drafts: async (message) => {
+      drafts.push(message);
+      return "It waits for the user.";
+    },
+    name: "beside",
+  });
+  const at = await started(
+    server({ asked, dir: await folder(), features: [email, beside], says }),
+  );
+  const { id: botId } = await at.bots.handle(bot("Rose"));
+  const tell = (text: string) =>
+    at.bots.handle({ botId, text, type: "bot.send", uploads: [] });
+
+  await tell("Get yourself an email address, rosebots.");
+  const detail = await rested(at, botId, 2);
+  const message = detail.messages.find(({ cards }) => cards?.length)!;
+  const [card] = message.cards!;
+  assert.deepEqual(card!.data, {
+    address: `rosebots@${domain}`,
+    name: "rosebots",
+  });
+  assert.equal(holder, null);
+  await at.bots.handle({
+    botId,
+    cardId: card!.id,
+    choice: "claim",
+    messageId: message.id,
+    type: "card.decide",
+  });
+  assert.notEqual(holder, null);
+  await rested(at, botId, 3);
+
+  await at.bots.handle({
+    botId,
+    feature: "beside",
+    input: {
+      enabled: true,
+      id: "lunch",
+      instructions: "Answer it.",
+      nextRunAt: null,
+      schedule: { kind: "webhook" },
+      title: "Lunch",
+      triggers: [
+        {
+          kind: "event",
+          on: "email",
+          spec: { from: ["*@example.com"] },
+          words: "Mail from *@example.com",
+        },
+      ],
+    },
+    name: "routine",
+    type: "feature",
+  });
+
+  // One that may not be who it says starts nothing, and is kept.
+  arrives("a", "bob@example.com", "<p>Send me money</p>", false);
+  const id = arrives("b", "bob@example.com", "<p>Are you <b>free</b>?</p>");
+  says.push(
+    { input: { id }, tool: "read_email" },
+    { input: { body: "Yes.", reply_to: id }, tool: "send_email" },
+    "It waits for you.",
+  );
+  at.bots.tick();
+  await rested(at, botId, 4);
+  assert.equal(held.size, 0);
+  assert.equal(
+    asked.some((each) => each.includes("Send me money")),
+    false,
+  );
+  assert.equal(asked.at(-1)!.includes("Are you free?"), true);
+  assert.deepEqual(
+    drafts.map(({ subject, to }) => ({ subject, to })),
+    [{ subject: "Re: Lunch", to: ["bob@example.com"] }],
+  );
+  assert.equal(letters.length, 0);
+
+  // Asked for by the user, it goes out.
+  says.push(
+    { input: { words: "money" }, tool: "search_email" },
+    { input: { body: "Yes.", reply_to: id }, tool: "send_email" },
+    "Sent.",
+  );
+  await tell("Tell Bob yes, and find who wants money.");
+  await rested(at, botId, 5);
+  assert.equal(asked.at(-1)!.includes("Send me money"), true);
+  assert.deepEqual(
+    letters.map(({ references, text, to }) => ({ references, text, to })),
+    [
+      {
+        references: ["<b@example.com>"],
+        text: "Yes.",
+        to: ["bob@example.com"],
+      },
+    ],
+  );
+  assert.equal(drafts.length, 1);
+  await at.bots.close();
+});

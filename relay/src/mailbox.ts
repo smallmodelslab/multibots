@@ -182,19 +182,12 @@ export class Mailbox extends DurableObject<Env> {
     // Who surely wrote to it is no stranger.
     if (authenticated)
       sql.exec("INSERT OR IGNORE INTO people (address) VALUES (?)", sender);
-    const told = JSON.stringify({
-      at,
-      authenticated,
-      from: sender,
-      id,
-      size,
-      to,
-    } satisfies Waiting);
-    for (const socket of this.ctx.getWebSockets()) socket.send(told);
+    for (const socket of this.ctx.getWebSockets()) socket.send("mail");
     await this.wakeLater();
   }
 
-  // Its computer's: the mail that waits, over a WebSocket, or one, whole.
+  // Its computer's: one that waits, whole, or word of each that comes, over a
+  // WebSocket.
   override async fetch(request: Request) {
     const { sql } = this.ctx.storage;
     const id = new URL(request.url).pathname.split("/")[3];
@@ -225,53 +218,48 @@ export class Mailbox extends DurableObject<Env> {
       socket.close(1000, "Another listener took over.");
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
-    this.expire();
-    for (const { authenticated, recipients, sender, ...mail } of sql.exec<{
-      id: string;
-      at: number;
-      size: number;
-      sender: string;
-      recipients: string;
-      authenticated: number;
-    }>("SELECT * FROM mail ORDER BY at, id"))
-      server.send(
-        JSON.stringify({
-          ...mail,
-          authenticated: authenticated === 1,
-          from: sender,
-          to: JSON.parse(recipients) as string[],
-        } satisfies Waiting),
-      );
+    if (sql.exec("SELECT 1 FROM mail LIMIT 1").toArray().length)
+      server.send("mail");
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  // A mail its computers keep goes from here.
-  override webSocketMessage(_socket: WebSocket, message: string | ArrayBuffer) {
-    try {
-      const { ack } = JSON.parse(String(message)) as { ack?: unknown };
-      if (typeof ack === "string") this.drop("id = ?", ack);
-    } catch {
-      // Not an answer.
-    }
+  waiting(): Waiting[] {
+    this.expire();
+    return this.ctx.storage.sql
+      .exec<{
+        id: string;
+        at: number;
+        size: number;
+        sender: string;
+        recipients: string;
+        authenticated: number;
+      }>("SELECT * FROM mail ORDER BY at, id")
+      .toArray()
+      .map(({ authenticated, recipients, sender, ...mail }) => ({
+        ...mail,
+        authenticated: authenticated === 1,
+        from: sender,
+        to: JSON.parse(recipients) as string[],
+      }));
   }
 
-  private drop(where: string, value: string | number) {
+  // One its computers keep goes from here.
+  drop(id: string) {
     const { sql } = this.ctx.storage;
     this.ctx.storage.transactionSync(() => {
-      sql.exec(
-        `DELETE FROM pieces WHERE id IN (SELECT id FROM mail WHERE ${where})`,
-        value,
-      );
-      sql.exec(`DELETE FROM mail WHERE ${where}`, value);
+      sql.exec("DELETE FROM pieces WHERE id = ?", id);
+      sql.exec("DELETE FROM mail WHERE id = ?", id);
     });
   }
 
   private expire() {
-    this.drop("at < ?", Date.now() - holdMs);
-    this.ctx.storage.sql.exec(
-      "DELETE FROM letters WHERE at < ?",
-      Date.now() - holdMs,
-    );
+    const { sql } = this.ctx.storage;
+    const since = Date.now() - holdMs;
+    for (const { id } of sql
+      .exec<{ id: string }>("SELECT id FROM mail WHERE at < ?", since)
+      .toArray())
+      this.drop(id);
+    sql.exec("DELETE FROM letters WHERE at < ?", since);
   }
 
   private async wakeLater() {
@@ -529,7 +517,10 @@ export class Mailbox extends DurableObject<Env> {
       body: JSON.stringify({
         attachments: letter.files.map(({ cid, data, name, type }) => ({
           content: data,
-          content_type: type,
+          // Told by its name otherwise.
+          ...(type === "application/octet-stream"
+            ? {}
+            : { content_type: type }),
           filename: name,
           ...(cid === null ? {} : { content_id: cid }),
         })),
