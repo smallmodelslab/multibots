@@ -175,8 +175,14 @@ export const knowsRunsOn = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
   spoken >= 6;
 
 // What a bot is doing, as the server writing it says: what it works on
-// while it runs, and the voice chat it is in, by its call's id.
-export type BotStatus = { working: string | null; call: string | null };
+// while it runs, the voice chat it is in, by its call's id, and, when what it
+// works on answers a feature rather than its conversation, what that is
+// (`Bot.workingOn`).
+export type BotStatus = {
+  working: string | null;
+  call: string | null;
+  workingOn?: string;
+};
 
 // A file sent with a message, kept in the bot's folder.
 export type Attachment = {
@@ -446,6 +452,9 @@ export type Bot = {
   call: string | null;
   // What it is doing while it runs.
   working: string | null;
+  // What that answers when it isn't its conversation: a feature's name and
+  // the feature's own name for it, as `groups:<id>` for a group chat.
+  workingOn?: string;
   last: Message | null;
   // How many of its drafts wait for the user to send them or not; left out
   // by a server of before them.

@@ -573,8 +573,8 @@ export const notesWindow: WindowFeature = {
   `host.bot(botId)` keeps them in the bot's folder, which the server writing
   the bot writes, and `host.shared` in the folder all the bots share, which
   any server writes. Every server keeps both, as it keeps a bot's folder. The
-  newest write of a file wins. For `<name>.json`, `merge` can keep what the
-  newer lacks of the version it replaces: it is asked every time a newer one
+  newest write of a file wins. For its JSON, `merge` can keep what the newer
+  lacks of the version it replaces: it is asked every time a newer one
   comes from another server, not only after two wrote apart, so it builds on
   the newer and answers nothing when the newer has it all, and what was
   removed is marked removed, not left out, or it comes back. Files that are
@@ -612,6 +612,22 @@ export const notesWindow: WindowFeature = {
   In a bot's turn, which a command about it and its cards' `decide` hold,
   `send` settles once the message is on its way rather than there, and to
   that bot it fails: wake it with `host.wake`, or `decide`'s `wake`.
+  `host.ask(name, input, botId)` asks a command of the feature's own about
+  another bot, on the server writing it, as that bot's own `host.wake` is
+  only to be had there; `failed`, its last argument, takes what went wrong,
+  which in a bot's turn is otherwise only logged.
+- **A run whose reply is the feature's** comes of `host.wake(botId, text, {
+  about, id, files })`: `about` is the feature's own name for what it
+  answers, as a group chat's id. Such wakes wait with the bot's others, and
+  one run reads all of the same `about`, in the bot's one context; its tools
+  and prompt find it as `run.about`, `Bot.workingOn` says
+  `<name>:<about>` while it goes, and what it says goes to the feature's
+  `answered` in place of the bot's conversation, with the same message id
+  until that settles. One `id` still waiting is taken once, and `run.reads()`
+  says which a tool's run answers. `wanted` lets go of those a bot need answer
+  no more, as of a group it left. Stop ends only what the bot answers now, so
+  its conversation and each `about` go on apart; `working` draws what its own
+  conversation says meanwhile.
 - **A bot's beginning and end**: `onImport` keeps what the feature takes of a
   Grok Bot recipe in the new bot's folder before the bot is there, and
   `onDelete` removes what it keeps of a deleted bot outside its folder, which
@@ -623,14 +639,19 @@ export const notesWindow: WindowFeature = {
   renders a `Section`; one in Settings a `SettingsSection`, and may open a
   bot's conversation with `onSelect`. `sidebar` is a section above the list of
   bots, `menu` a bot's items in the menu right-clicking it there opens, whose
-  `MenuItem`s take why they can't be used now as `hold`, and `pane` a page with
-  its button at the foot of the sidebar. `mentions` is a hook that lists what
-  `@` offers in a bot's composer, whose name is written in the message as
-  `@Name`; another composer offers a list of its own with `useMentions`
+  `MenuItem`s take why they can't be used now as `hold`, and `pane` a page,
+  with its button at the foot of the sidebar when it has an `Icon`. One with
+  many pages names each by a `place` of its own, which its section in the
+  sidebar is told and goes to with `onPlace`, and may have `Details` beside
+  it; `create` puts its page with no place in the sidebar's New menu.
+  `mentions` is a hook that lists what `@` offers in a bot's composer, whose
+  name is written in the message as `@Name`; another composer offers a list of
+  its own with `useMentions`
   (`src/features/mentions`). `openBot` (`src/features/open.ts`) opens a bot's
   conversation from anywhere. `featureClient<Commands>(name)` asks the feature's
   commands: `use` shows what one answers, asked again when its server says it
-  changed, and `call` asks one now. `compose(botId, text)`
+  changed, and `call` asks one now; `useFeatureHold(name)` is why neither can
+  be, as with no server that has the feature. `compose(botId, text)`
   (`src/features/compose.ts`) starts a message in the bot's composer for the
   user to go on with and send. Load what is more than a few lines with
   React's `lazy`, so the window starts as fast with the feature as without. A

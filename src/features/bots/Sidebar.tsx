@@ -1,5 +1,5 @@
 import { Grid2x2Plus, LogIn, LogOut, Search, Settings } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { UpdateState } from "@wrkrsh/electron-update/state";
 import { cn } from "@/lib/utils";
@@ -28,7 +28,12 @@ import {
   HoverCardLine,
 } from "../shell/HoverCard";
 import { PlusIcon } from "../shell/icons";
-import { BotMenuItems, PaneButtons, SidebarSections } from "../slots";
+import {
+  BotMenuItems,
+  CreateItems,
+  PaneButtons,
+  SidebarSections,
+} from "../slots";
 import { SidebarUpdate } from "../shell/SidebarUpdate";
 import { toastError } from "../shell/Toasts";
 import { UserAvatar } from "../shell/UserAvatar";
@@ -146,7 +151,7 @@ export const Sidebar = ({
   // Null until this computer's are known.
   bots: Bot[] | null;
   hosts: Host[];
-  onPane: (pane: Pane) => void;
+  onPane: (pane: Pane | null) => void;
   onSelect: (bot: Pick<Bot, "id">) => void;
   pane: Pane | null;
   update: UpdateState;
@@ -154,6 +159,9 @@ export const Sidebar = ({
   signedIn: boolean;
 }) => {
   const [search, setSearch] = useState<string | null>(null);
+  const [newBot, setNewBot] = useState(false);
+  // What was picked of the New menu has the focus, not the menu's button.
+  const picked = useRef(false);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -225,22 +233,29 @@ export const Sidebar = ({
                 <Search aria-hidden size={16} strokeWidth={1.5} />
               </button>
             </Hint>
-            <NewBotDialog
-              hues={(bots ?? []).map((bot) => bot.hue)}
-              onMultibot={(botId) => onSelect({ id: botId })}
-              trigger={(props) => (
-                <Hint label="New bot" side="bottom">
-                  <button
-                    {...props}
-                    aria-label="New bot"
-                    className="icon-button sidebar-round"
-                    type="button"
-                  >
-                    <PlusIcon />
-                  </button>
-                </Hint>
-              )}
-            />
+            <Menu
+              onOpenChange={(open) => {
+                if (open) picked.current = false;
+              }}
+            >
+              <Hint label="New" side="bottom">
+                <MenuTrigger
+                  aria-label="New"
+                  className="icon-button sidebar-round"
+                >
+                  <PlusIcon />
+                </MenuTrigger>
+              </Hint>
+              <MenuContent align="end" finalFocus={() => !picked.current}>
+                <MenuItem onClick={() => setNewBot(true)}>New bot</MenuItem>
+                <CreateItems
+                  onPane={(next) => {
+                    picked.current = true;
+                    onPane(next);
+                  }}
+                />
+              </MenuContent>
+            </Menu>
           </>
         ) : (
           <input
@@ -259,6 +274,12 @@ export const Sidebar = ({
           />
         )}
       </div>
+      <NewBotDialog
+        hues={(bots ?? []).map((bot) => bot.hue)}
+        onMultibot={(botId) => onSelect({ id: botId })}
+        onOpenChange={setNewBot}
+        open={newBot}
+      />
       <cards.Cards />
       {pinned.length ? (
         <div className="sidebar-pins">
@@ -309,7 +330,10 @@ export const Sidebar = ({
           active={active}
           bots={bots}
           hosts={hosts}
+          onPane={onPane}
           onSelect={onSelect}
+          pane={pane}
+          query={query}
         />
         <div className="sidebar-chats">
           {failure ? (

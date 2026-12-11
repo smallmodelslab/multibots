@@ -36,8 +36,19 @@ export type CardProps<D = unknown> = {
 // The tabs of a bot's details.
 export type DetailsTab = "computer" | "library" | "details";
 
-// The page of a feature's, in place of a conversation, by the feature's name.
+// The page of a feature's, in place of a conversation, by the feature's name
+// and, for one that has many, such as a group's chat, the feature's own name
+// for the one shown: `feature:groups:<id>`.
 export type FeaturePane = `feature:${string}`;
+
+// What a feature's page, and what is beside it, are given.
+export type PaneProps = {
+  state: AppState;
+  // Which of its pages this is; null for the one it has no name for.
+  place: string | null;
+  // Goes to another of them, or with nothing leaves for the conversation.
+  onPlace: (place?: string | null) => void;
+};
 
 // What a feature's section in the sidebar is given.
 export type SidebarProps = {
@@ -46,6 +57,13 @@ export type SidebarProps = {
   bots: Bot[] | null;
   hosts: Host[];
   onSelect: (bot: Pick<Bot, "id">) => void;
+  // Which of the feature's pages the window shows, as `PaneProps.place`;
+  // undefined while it shows none of them.
+  place: string | null | undefined;
+  onPlace: PaneProps["onPlace"];
+  // What the user searches the sidebar for, in small letters; empty for
+  // nothing.
+  query: string;
 };
 
 // What a feature's section in Settings is given.
@@ -72,6 +90,9 @@ export type WindowFeature = {
     tab: DetailsTab;
     Section: ComponentType<{ bot: Bot; detail: BotDetail; host: Host }>;
   }[];
+  // What a bot is doing while it answers the feature, `about` as
+  // `Run.about`, said in its own conversation.
+  working?: ComponentType<{ about: string; bot: Bot }>;
   // What `@` offers in a bot's composer, such as the user's other bots: a
   // hook, asked as the conversation is drawn.
   mentions?: (bot: Bot) => Mention[];
@@ -83,10 +104,17 @@ export type WindowFeature = {
   // Its items (`MenuItem`) in the menu right-clicking a bot in the sidebar
   // opens, after Pin. Not `lazy`: an open menu doesn't grow.
   menu?: ComponentType<BotMenuProps>;
-  // Its page, opened by a button of its own at the foot of the sidebar.
+  // Its page, opened by a button of its own at the foot of the sidebar, when
+  // it has an icon, or from its section there.
   pane?: {
     label: string;
-    Icon: LucideIcon;
-    Pane: ComponentType<{ state: AppState }>;
+    Icon?: LucideIcon;
+    Pane: ComponentType<PaneProps & { onOpenDetails: () => void }>;
+    // What is beside a page with a place, as a bot's details are beside its
+    // conversation, opened and closed with them.
+    Details?: ComponentType<PaneProps & { onClose: () => void }>;
   };
+  // What it adds to the sidebar's New menu, such as a new group chat: its
+  // page, with no place.
+  create?: string;
 };

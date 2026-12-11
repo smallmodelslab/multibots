@@ -146,7 +146,14 @@ test("a bot's chosen color and accessories survive saving and restarting", async
       replica,
       awaited: () => null,
       servers: () => [
-        { cloud: false, id: "test-host", pins: true, ready: true, running: 0 },
+        {
+          can: [],
+          cloud: false,
+          id: "test-host",
+          pins: true,
+          ready: true,
+          running: 0,
+        },
       ],
       webhooks: { listen: () => {} } as never,
       multiwork: {} as never,

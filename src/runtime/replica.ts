@@ -770,7 +770,7 @@ export class Replica {
     // the file here, never what a link in its place leads to.
     const older =
       data === null ||
-      path.includes("/") ||
+      scans(path) ||
       !this.has(botId, path) ||
       !(await this.disk.lstat(this.file(botId, path)).catch(absent))?.isFile()
         ? null

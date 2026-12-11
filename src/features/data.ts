@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import {
+  can,
   featuresHold,
   type Bot,
   type BotDetail,
@@ -120,6 +121,21 @@ export const useAppState = () =>
     },
     () => state,
   );
+
+// Why what a feature keeps for all the bots can't be asked or changed now;
+// null when it can. Any server that has the feature answers.
+export const useFeatureHold = (feature: string) => {
+  const hosts = useAppState()?.hosts ?? [];
+  const servers = hosts.filter((host) => host.server && host.online);
+  return (
+    featuresHold(hosts) ??
+    (servers.some((server) => can(server, feature))
+      ? null
+      : servers[0]
+        ? `Update Multibots on ${servers[0].name} first.`
+        : "None of your Multibots servers is online.")
+  );
+};
 
 // Every bot, oldest first; null until they are known.
 export const useBots = () => useEntry<Bot[]>(botsKey) ?? null;

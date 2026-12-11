@@ -1,14 +1,7 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type DragEvent,
-} from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { bytes, cn } from "@/lib/utils";
 import {
-  uploadLimits,
   type Attachment,
   type Bot,
   type BotDetail,
@@ -44,6 +37,7 @@ import {
   StretchTime,
   stretchGapMs,
 } from "../messages/MessageGroup";
+import { useFiles } from "../messages/useFiles";
 import { Composer } from "../shell/Composer";
 import { Hint } from "../shell/Hint";
 import {
@@ -55,7 +49,7 @@ import {
 } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { BotAvatar } from "./BotAvatar";
-import { MessageCards, useOffered } from "../slots";
+import { MessageCards, useOffered, WorkingOn } from "../slots";
 import { DraftCard } from "./DraftCard";
 import { botColor } from "./colors";
 import { cue, useAvatarListening, useAvatarTalking } from "./avatars";
@@ -77,7 +71,13 @@ const keep = (key: string, value: string) =>
 type Draft = { mode: "reply" | "edit"; message: Message } | null;
 
 // A file the user sent, as a card that opens it from the bot's folder.
-const SentFile = ({ bot, file }: { bot: Bot; file: Attachment }) => (
+export const SentFile = ({
+  bot,
+  file,
+}: {
+  bot: Pick<Bot, "id">;
+  file: Attachment;
+}) => (
   <button
     className="context-card sent-file glow"
     disabled={!file.path}
@@ -97,11 +97,11 @@ const SentFile = ({ bot, file }: { bot: Bot; file: Attachment }) => (
 );
 
 // What the composer shows of the message replied to or edited.
-const excerpt = (text: string) =>
+export const excerpt = (text: string) =>
   text.length > 80 ? `${text.slice(0, 80)}…` : text;
 
 // When a message was sent, beside it while it is hovered.
-const Sent = ({ at }: { at: number }) => (
+export const Sent = ({ at }: { at: number }) => (
   <time className="message-time" dateTime={new Date(at).toISOString()}>
     {new Date(at).toLocaleTimeString(undefined, {
       hour: "numeric",
@@ -261,7 +261,7 @@ const VoiceControls = ({
 
 // Keeps a chat at its newest message while the reader is there, whatever
 // makes it taller, and opens each chat at its end.
-const useStickToEnd = (key: string) => {
+export const useStickToEnd = (key: string) => {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -275,10 +275,15 @@ const useStickToEnd = (key: string) => {
     observer.observe(content.current!);
     return () => observer.disconnect();
   }, [key]);
+  // Only going up leaves the end: what comes there, before it is gone to,
+  // doesn't.
+  const top = useRef(0);
   const onScroll = () => {
-    const element = scroller.current!;
+    const { clientHeight, scrollHeight, scrollTop } = scroller.current!;
     atEnd.current =
-      element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+      scrollHeight - scrollTop - clientHeight < 48 ||
+      (atEnd.current && scrollTop >= top.current);
+    top.current = scrollTop;
   };
   return { content, onScroll, scroller };
 };
@@ -337,22 +342,7 @@ export const Conversation = ({
     if (draft?.mode === "edit") setText("");
     setDraft(null);
   };
-  // Files picked, pasted or dropped, going out with the next message.
-  const [files, setFiles] = useState<File[]>([]);
-  const [dropping, setDropping] = useState(false);
-  const addFiles = (picked: File[]) => {
-    const fitting = picked.filter((file) => {
-      if (file.size <= uploadLimits.bytes) return true;
-      toastError(`${file.name} is larger than 25 MB.`);
-      return false;
-    });
-    setFiles((current) => {
-      const next = [...current, ...fitting];
-      if (next.length > uploadLimits.count)
-        toastError(`A message carries at most ${uploadLimits.count} files.`);
-      return next.slice(0, uploadLimits.count);
-    });
-  };
+  const { addFiles, chips, dropping, dropTarget, files, setFiles } = useFiles();
   const working = Boolean(bot.working);
   const voice = useVoiceChat();
   const chat = voice?.botId === bot.id ? voice : null;
@@ -437,22 +427,6 @@ export const Conversation = ({
         toastError(messageOf(error));
       });
   };
-  const onDragOver = (event: DragEvent) => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-    setDropping(true);
-  };
-  const onDragLeave = (event: DragEvent) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-      setDropping(false);
-  };
-  const onDrop = (event: DragEvent) => {
-    setDropping(false);
-    if (!event.dataTransfer.files.length) return;
-    event.preventDefault();
-    addFiles(Array.from(event.dataTransfer.files));
-  };
 
   const messages = detail?.messages ?? [];
   const entries = messages.map((message, index) => ({
@@ -485,9 +459,7 @@ export const Conversation = ({
   return (
     <section
       className="pane bot-conversation"
-      onDragLeave={onDragLeave}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
+      {...dropTarget}
       style={
         {
           "--bot-color": botColor(bot.hue),
@@ -550,7 +522,9 @@ export const Conversation = ({
               </MessageGroup>
             </div>
           ))}
-          {working ? (
+          {working && bot.workingOn ? (
+            <WorkingOn bot={bot} />
+          ) : working ? (
             <div className="message flex items-end gap-2">
               <Hint label={bot.working ?? ""}>
                 <div
@@ -600,14 +574,7 @@ export const Conversation = ({
                 },
               ]
             : []),
-          ...files.map((file, index) => ({
-            detail: bytes(file.size),
-            image: file.type.startsWith("image/") ? { blob: file } : undefined,
-            key: `${index}:${file.name}`,
-            name: file.name,
-            onRemove: () =>
-              setFiles((current) => current.filter((other) => other !== file)),
-          })),
+          ...chips,
         ]}
         dropping={dropping}
         label={`Message ${bot.name}`}

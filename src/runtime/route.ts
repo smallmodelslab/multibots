@@ -4,6 +4,7 @@ import {
   knowsDrafts,
   knowsRunsOn,
   type Command,
+  type Upload,
 } from "@wrkrsh/multibots-runtime";
 import type { HostInfo } from "../shared/peer";
 import type { Bots } from "./bots";
@@ -26,14 +27,14 @@ export const reads = new Set<Command["type"]>([
   "whiteboard.image",
 ]);
 
-// A server with little memory takes only so much with a message, files
-// included.
+// A server with little memory takes only so much with a message, a feature's
+// `uploads` too, files included.
 const checkSize = (server: HostInfo, command: Command) => {
-  if (!server.largest || command.type !== "bot.send") return;
-  const bytes = command.uploads.reduce(
-    (sum, { data }) => sum + data.length * 0.75,
-    0,
-  );
+  if (!server.largest) return;
+  const { uploads = [] } = (
+    command.type === "feature" ? (command.input ?? {}) : command
+  ) as { uploads?: Upload[] };
+  const bytes = uploads.reduce((sum, { data }) => sum + data.length * 0.75, 0);
   if (bytes > server.largest) throw tooMuch(server.name, server.largest);
 };
 export const tooMuch = (name: string, largest: number) =>

@@ -10,6 +10,7 @@ import {
   type Commands,
   type FeatureCommands,
   type GrokRecipe,
+  type Message,
   type Routine,
   type Upload,
   type Trigger,
@@ -157,7 +158,17 @@ export type FeatureHost = {
   send: (botId: string, message: Sent) => Promise<unknown>;
   // Wakes a bot this server writes with what happened, as a routine does:
   // from a command about the bot, one of its cards or its tools.
-  wake: (botId: string, text: string) => Promise<void>;
+  wake: (botId: string, text: string, as?: Wake) => Promise<void>;
+  // Asks one of the feature's own commands about a bot, on the server writing
+  // it, as a window does. In a bot's turn it settles once it is asked, as
+  // `bots.send` does. What fails goes to `failed`; with none it fails, or is
+  // logged in a bot's turn.
+  ask: (
+    name: string,
+    input: unknown,
+    botId: string,
+    failed?: (error: unknown) => unknown,
+  ) => Promise<void>;
   // Whether this server writes a bot now.
   writes: (botId: string) => boolean;
   // Changes what is kept of a bot this server writes in the bot's turn, for
@@ -202,9 +213,28 @@ export type FeatureHost = {
   changed: (botId?: string) => void;
 };
 
+// A wake whose reply isn't for the bot's own conversation.
+export type Wake = {
+  // What the run answers, by a name of the feature's own, as a group chat's
+  // id. The run reads only wakes of that name, all that wait, and what it
+  // says goes to the feature's `answered`.
+  about: string;
+  // The wake's own name: one of that name still waiting stands for it.
+  id?: string;
+  // Kept in the bot's folder and shown to its model, as those a message
+  // brings.
+  files?: Upload[];
+};
+
 // A bot's run, as the features see it.
 export type Run = {
   botId: string;
+  // What it answers, for a run one of the feature's own wakes with `about`
+  // began.
+  about?: string;
+  // Which of those wakes it answers, by their own names (`Wake.id`), oldest
+  // first: for its tools, as none is read while they are gathered.
+  reads: () => string[];
   // The bot as a window lists it when the run begins.
   bot: Bot;
   // Its folder on this server, where its shell starts.
@@ -311,6 +341,21 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // anything: the voice answers small things itself, and has none of the
   // bot's instructions but the user's own.
   voice?: (at: { botId: string; host: FeatureHost }) => Promise<string>;
+  // Takes what a bot said in a run one of the feature's wakes with `about`
+  // began, or why it failed (`role`), in the bot's turn. A run that ends with
+  // nothing to say has none. It is asked again, with the same id, until it
+  // settles, so what it does goes by the message's id.
+  answered?: (
+    message: Pick<Message, "at" | "id" | "role" | "text">,
+    at: { about: string; botId: string; host: FeatureHost },
+  ) => Promise<void>;
+  // Whether what such a wake asks is still to be answered, asked before the
+  // run that would: one that isn't is let go.
+  wanted?: (at: {
+    about: string;
+    botId: string;
+    host: FeatureHost;
+  }) => Promise<boolean>;
   // What windows ask of it (`feature`), by name: about a bot, on the server
   // writing it, in the bot's turn; or about none, on any server.
   commands?: {
@@ -353,8 +398,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // whenever it wakes, which it does by when `next` says, if not null.
   tick?: (host: FeatureHost) => Promise<void> | void;
   next?: (host: FeatureHost, now: number) => number | null;
-  // What its `<name>.json`, in a bot's folder or the one they share, holds
-  // once a newer version of it comes from another server over the one here:
+  // What its `<name>.json`, or JSON under `<name>/`, in a bot's folder or the
+  // one they share, holds once a newer version of it comes from another server
+  // over the one here:
   // the newer, with what it lacks of the older, or nothing when the newer has
   // it all. It is asked every time one comes, not only after servers wrote
   // apart, so it builds on the newer and brings nothing back the newer took
@@ -388,6 +434,7 @@ export const featureOf = (path: string) =>
 // What the features need of the server's bots (./bots.ts).
 type Base = Omit<
   FeatureHost,
+  | "ask"
   | "askServer"
   | "bot"
   | "shared"
@@ -397,6 +444,7 @@ type Base = Omit<
   | "routines"
   | "send"
   | "tools"
+  | "wake"
 > & {
   // Asks a server a feature's command about no bot.
   askServer: (
@@ -418,6 +466,10 @@ type Base = Omit<
     botId: string,
     signal: AbortSignal,
   ) => Promise<ToolSet>;
+  ask: (
+    feature: string,
+  ) => (name: string, input: unknown, botId: string) => Promise<void>;
+  wake: (feature: string) => FeatureHost["wake"];
   // What failed in the background for a bot.
   failed: (botId: string, error: unknown) => void;
   dir: string;
@@ -554,6 +606,12 @@ export const featureSet = (features: Feature[], base: Base) => {
           folder: join(base.dir, botId, "files"),
           keep: (uploads) => base.keep(botId, uploads),
         }),
+        ask: (name, input, botId, failed) => {
+          const asked = base.ask(feature)(name, input, botId);
+          return failed
+            ? asked.catch(async (error) => void (await failed(error)))
+            : asked;
+        },
         bots: base.bots,
         cards: base.cards(feature),
         changed: (botId) => base.changed(botId ?? sharedId, feature),
@@ -579,7 +637,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         timeZone: base.timeZone,
         tools: (botId, signal) => base.tools(feature, botId, signal),
         turn: base.turn,
-        wake: base.wake,
+        wake: base.wake(feature),
         writes: base.writes,
         shared: {
           ...kept(base, sharedId, feature, turns),
@@ -605,6 +663,10 @@ export const featureSet = (features: Feature[], base: Base) => {
     };
     return {
       ...whole,
+      ask: async (name, input, about, failed) =>
+        void whole
+          .ask(name, input, about, failed)
+          .catch((error: unknown) => base.failed(about, error)),
       fire: outside("fire"),
       turn: outside("turn"),
       bots: {
@@ -669,6 +731,27 @@ export const featureSet = (features: Feature[], base: Base) => {
       ),
     // What each server says it can do.
     names: features.map(({ name }) => name),
+    // Whether a feature takes what a run of its own says.
+    answers: (name: string) => Boolean(byName.get(name)?.answered),
+    answered: (
+      name: string,
+      about: string,
+      botId: string,
+      message: Message,
+    ) => {
+      const { at, id, role, text } = message;
+      return byName.get(name)!.answered!(
+        { at, id, role, text },
+        { about, botId, host: inTurn(name, botId) },
+      );
+    },
+    wanted: async (
+      { about, feature }: { about: string; feature: string },
+      botId: string,
+    ) =>
+      (await byName
+        .get(feature)!
+        .wanted?.({ about, botId, host: host(feature) })) ?? true,
     // A feature's command, for a bot or for none.
     command: (
       name: string,
@@ -759,8 +842,10 @@ export const featureSet = (features: Feature[], base: Base) => {
     // each tells the bot, and what they make of all its tools. One that fails
     // gives none, and the bot is told so; a run stopped meanwhile fails.
     forRun: async (
-      begun: () => Omit<Run, "host" | "card" | "send" | "told">,
+      begun: () => Omit<Run, "about" | "host" | "card" | "send" | "told">,
       told: { [feature: string]: unknown },
+      // What the run answers, when it is a feature's.
+      answers: { about: string; feature: string } | null,
       card: (feature: string) => Run["card"],
       onError: (error: unknown) => void,
       // One whose tools are left out, and what any tells the bot, as outside
@@ -772,6 +857,9 @@ export const featureSet = (features: Feature[], base: Base) => {
       const run = begun();
       const of = (feature: Feature): Run => ({
         ...run,
+        ...(answers?.feature === feature.name
+          ? { about: answers.about }
+          : { reads: () => [] }),
         card: card(feature.name),
         host: host(feature.name),
         send: async (message) => {

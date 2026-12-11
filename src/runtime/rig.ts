@@ -7,6 +7,7 @@ import type { BotDetail } from "@wrkrsh/multibots-runtime";
 import { Bots } from "./bots";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
+import { features as everyFeature } from "./features/index";
 import { largestFile, Replica } from "./replica";
 import type { Shell } from "./tools";
 import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
@@ -27,15 +28,20 @@ const usage = {
 };
 
 // What the model is asked, each time, and what it answers: the next of
-// `says`, a tool's call or words, then "Done.".
+// `says`, a tool's call or words, then "Done."; or, for bots that run at
+// once, what `says` makes of what it is asked.
 export type Said = string | { tool: string; input: unknown };
-const stubModel = (says: Said[], asked: string[]) => () => ({
+export type Says = Said[] | ((asked: string) => Said | Promise<Said>);
+const stubModel = (says: Says, asked: string[]) => () => ({
   about: "a stub",
   contextWindow: 200_000,
   model: new MockLanguageModelV4({
     doGenerate: async (options) => {
-      asked.push(JSON.stringify([options.prompt, options.tools]));
-      const next = says.shift() ?? "Done.";
+      const ask = JSON.stringify([options.prompt, options.tools]);
+      asked.push(ask);
+      const next = Array.isArray(says)
+        ? (says.shift() ?? "Done.")
+        : await says(ask);
       return typeof next === "string"
         ? {
             content: [{ text: next, type: "text" as const }],
@@ -106,7 +112,7 @@ export const server = ({
   dir: string;
   features?: Feature[];
   hostId?: string;
-  says?: Said[];
+  says?: Says;
   asked?: string[];
   others?: () => Map<string, Server>;
   plugins?: typeof noPlugins;
@@ -193,6 +199,7 @@ export const server = ({
     replica,
     servers: () =>
       [hostId, ...others().keys()].map((id) => ({
+        can: (features ?? everyFeature).map(({ name }) => name),
         cloud: false,
         id,
         pins: true,

@@ -6,15 +6,7 @@ import {
   type UserContent,
 } from "ai";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  basename,
-  dirname,
-  extname,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   boardFileIds,
   pruneBoardFiles,
@@ -46,6 +38,7 @@ import {
 import { grokRecipeSchema } from "../shared/grokBot";
 import { defaultVoice } from "../shared/voice";
 import {
+  can,
   featuresName,
   quickReactions,
   routineLimits,
@@ -120,6 +113,8 @@ import { botTools, type Shell } from "./tools";
 import { startOwnVoiceCall, type VoiceCall } from "./voice";
 import { newHook, type SavedWebhook } from "./webhook";
 import type { Webhooks } from "./webhooks";
+import { imageTypeOf, imageTypes } from "./images";
+import { writeNew } from "./writeNew";
 import { timeIn } from "./zone";
 
 type Saved = Pick<
@@ -156,7 +151,8 @@ type RunState = {
   context: ModelMessage[];
   inbox: { id: string; content: UserContent }[];
   reading: string[] | null;
-  reply: Message | null;
+  // With the feature it goes to, when it isn't for the conversation.
+  reply: (Message & { answers?: Answers }) | null;
   taken: { [routineId: string]: [at: number, id: number] };
   runs: Runs;
   events: Waiting[];
@@ -168,6 +164,9 @@ type RunState = {
 };
 
 type Wake = { account: string; at: number; mail: string | null };
+
+// What a run answers for a feature, by the feature's own name for it.
+type Answers = { feature: string; about: string };
 
 // Its conversation, with the ids of the messages deleted from it, so a
 // copy of it from a server that was away brings none of them back, and the
@@ -190,13 +189,15 @@ const conversationOf = (saved: Partial<Conversation> | Message[]) =>
 
 // The servers online, this one too if it is one, with how many bots each
 // holds, whether it has a model to run them on, whether it is Multibots
-// Cloud, and whether it knows which server the user has a bot run on.
+// Cloud, whether it knows which server the user has a bot run on, and what it
+// can do by name, as a feature (`Host.can`).
 export type Server = {
   id: string;
   running: number;
   ready: boolean;
   cloud: boolean;
   pins: boolean;
+  can: string[];
 };
 
 const files = {
@@ -343,20 +344,21 @@ const rendezvous = (botId: string, servers: string[]) =>
 // folder, read in only for the newest few the model sees.
 // Stored in saved model contexts, including conversations from before the rename.
 const imageMark = "openbots-file:";
-const imageTypes = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-]);
 const shownImages = 4;
-// The type of a file a bot sends another, for an image the other is to see;
-// none for any other.
-const imageTypeOf = (path: string) => {
-  const extension = extname(path).slice(1).toLowerCase();
-  const type = `image/${extension === "jpg" ? "jpeg" : extension}`;
-  return imageTypes.has(type) ? type : "";
-};
+
+// What a message's files are to the model: where they are, and its images.
+const attached = (files: Attachment[]) =>
+  files.length
+    ? `Attached, in your folder: ${files.map((file) => file.path).join(", ")}`
+    : "";
+const imagesOf = (files: Attachment[]) =>
+  files
+    .filter((file) => imageTypes.has(file.type))
+    .map((file) => ({
+      image: `${imageMark}${file.path}`,
+      mediaType: file.type,
+      type: "image" as const,
+    }));
 
 const withImages = async (
   messages: ModelMessage[],
@@ -450,8 +452,25 @@ const multiworkWake = "multiwork-wake:";
 // A message of the user's own in this conversation, by its id in the inbox
 // with the message's after it.
 const ownMessage = "user:";
-const alone = (id: string) =>
-  id.startsWith(importSetup) || id.startsWith(multiworkWake);
+// A feature's wake whose run answers the feature (`Wake`, ./features.ts), by
+// the feature, what it is about and its own name.
+const featureWake = "feature-wake:";
+const featureWakeId = (feature: string, about: string, id: string) =>
+  `${featureWake}${feature}:${encodeURIComponent(about)}:${id}`;
+const answersOf = (id: string | undefined): Answers | null => {
+  if (!id?.startsWith(featureWake)) return null;
+  const [, feature, about] = id.split(":", 3) as [string, string, string];
+  return { about: decodeURIComponent(about), feature };
+};
+// The feature's own name for such a wake.
+const wakeNameOf = (id: string) => id.split(":").slice(3).join(":");
+// What a run reads together: wakes of the same kind. Those that run alone are
+// each of their own.
+const kindOf = (id: string) => {
+  if (id.startsWith(importSetup) || id.startsWith(multiworkWake)) return id;
+  const answers = answersOf(id);
+  return answers ? `${answers.feature}:${answers.about}` : "";
+};
 // Multiwork keeps a wake 30 days, so one sent again is no older.
 const keepWakesMs = 30 * 24 * 3_600_000;
 // The answer of a bot that wrote texts for the user to send and whose run
@@ -678,11 +697,36 @@ export class Bots {
         }),
       writes: (botId) => this.writes(botId),
       failed: (botId, error) => options.onError(botId, error),
-      wake: async (botId, text) => {
+      ask: (feature) => async (name, input, botId) => {
+        await options.ask({ botId, feature, input, name, type: "feature" });
+      },
+      wake: (feature) => async (botId, text, as) => {
         const bot = this.bot(botId);
         if (!this.mine(botId))
           throw new Error("Another server writes this bot now.");
-        await this.wake(botId, bot, text);
+        if (!as) {
+          await this.wake(botId, bot, text);
+          return;
+        }
+        const id = featureWakeId(feature, as.about, as.id ?? randomUUID());
+        if (
+          bot.reading?.includes(id) ||
+          bot.inbox.some((each) => each.id === id)
+        )
+          return;
+        const attachments = await this.keep(botId, as.files ?? []);
+        await this.wake(
+          botId,
+          bot,
+          [
+            {
+              text: [text, attached(attachments)].filter(Boolean).join("\n\n"),
+              type: "text",
+            },
+            ...imagesOf(attachments),
+          ],
+          id,
+        );
       },
       dir: options.dir,
       disk: options.disk,
@@ -1689,19 +1733,39 @@ export class Bots {
   // What the bot is doing: here, or as the server writing it says.
   private status(botId: string, bot: Record): Status {
     const writer = this.writer(botId);
-    if (writer === this.options.hostId)
+    if (writer === this.options.hostId) {
+      const working =
+        bot.working ??
+        (this.waits(botId, bot)
+          ? `Waiting for ${bot.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
+          : null);
+      const answers = working === null ? null : this.answers(bot);
       return {
         call: bot.call?.id ?? null,
-        working:
-          bot.working ??
-          (this.waits(botId, bot)
-            ? `Waiting for ${bot.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
-            : null),
+        working,
+        ...(answers && { workingOn: `${answers.feature}:${answers.about}` }),
       };
+    }
     const heard = this.heard.get(botId)?.get(writer);
     return heard
-      ? { call: heard.call, working: heard.working }
+      ? {
+          call: heard.call,
+          working: heard.working,
+          ...(heard.workingOn && { workingOn: heard.workingOn }),
+        }
       : { call: null, working: null };
+  }
+
+  // The feature whose wake the bot answers now, or will next: null for its
+  // conversation.
+  private nextAnswers(bot: Record) {
+    return answersOf(bot.reading?.[0] ?? bot.inbox[0]?.id);
+  }
+
+  // The same, when this server has that feature.
+  private answers(bot: Record) {
+    const answers = this.nextAnswers(bot);
+    return answers && this.features.answers(answers.feature) ? answers : null;
   }
 
   private view(botId: string, bot: Record): Bot {
@@ -1904,9 +1968,7 @@ export class Bots {
             ? `(Replying to ${replyTo.from ? `${replyTo.from}'s message` : replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
             : "",
           command.text,
-          attachments.length
-            ? `Attached, in your folder: ${attachments.map((file) => file.path).join(", ")}`
-            : "",
+          attached(attachments),
           forwarded
             ? [
                 `Forwarded message from ${forwarded.author}:`,
@@ -1923,16 +1985,7 @@ export class Bots {
         await this.wake(
           command.botId,
           bot,
-          [
-            { text, type: "text" },
-            ...attachments
-              .filter((file) => imageTypes.has(file.type))
-              .map((file) => ({
-                image: `${imageMark}${file.path}`,
-                mediaType: file.type,
-                type: "image" as const,
-              })),
-          ],
+          [{ text, type: "text" }, ...imagesOf(attachments)],
           sender ? undefined : `${ownMessage}${message.id}`,
         );
         return message;
@@ -1940,15 +1993,20 @@ export class Bots {
       // What its run took stays read, not read again after a restart.
       // Not running, as while it waits for a server with a model, or not
       // reading yet, as while its run's model is had, what it would read is
-      // let go, and so is the bot.
+      // let go, and so is the bot when nothing else waits: what is for its
+      // conversation, or for a feature, is stopped apart from the rest.
       case "bot.stop": {
         const bot = this.bot(command.botId);
         bot.abort?.abort();
         const waited = this.preparing.get(bot);
-        const letGo = !bot.working
-          ? bot.inbox
-          : waited && !bot.reading
-            ? bot.inbox.filter(({ id }) => waited.has(id))
+        const first = bot.reading?.[0] ?? bot.inbox[0]?.id;
+        const next = first && kindOf(first);
+        const letGo =
+          !bot.working || (waited && !bot.reading)
+            ? bot.inbox.filter(
+                ({ id }) =>
+                  kindOf(id) === next && (!bot.working || waited?.has(id)),
+              )
             : [];
         if (letGo.length)
           bot.inbox = bot.inbox.filter((each) => !letGo.includes(each));
@@ -1964,7 +2022,9 @@ export class Bots {
           this.changed(command.botId, bot);
           // Let go only once every server has it, so the next writer
           // doesn't run what was let go.
-          if (!bot.working && reached) await this.release(command.botId, bot);
+          if (bot.inbox.length) await this.resume(command.botId, bot);
+          else if (!bot.working && reached)
+            await this.release(command.botId, bot);
         }
         return null;
       }
@@ -2322,27 +2382,7 @@ export class Bots {
         throw new Error(
           `${upload.name} is larger than ${uploadLimits.bytes / (1024 * 1024)} MB.`,
         );
-      const original = basename(upload.name.replaceAll("\\", "/")) || "file";
-      const extension = extname(original);
-      const stem = original.slice(0, original.length - extension.length);
-      // Created only where nothing is, a link included, so two sends at
-      // once each take their own name and nothing is written over.
-      let name = original;
-      for (let copy = 2; ; copy += 1) {
-        const taken = await this.options.disk
-          .writeFile(join(dir, name), data, {
-            flag: "wx",
-          })
-          .then(
-            () => false,
-            (error: NodeJS.ErrnoException) => {
-              if (error.code === "EEXIST") return true;
-              throw error;
-            },
-          );
-        if (!taken) break;
-        name = `${stem} ${copy}${extension}`;
-      }
+      const name = await writeNew(this.options.disk, dir, upload.name, data);
       kept.push({
         name,
         path: `attachments/${name}`,
@@ -2848,6 +2888,7 @@ export class Bots {
       this.features.forRun(
         () => this.begun(botId, bot, signal, () => {}),
         bot.told,
+        null,
         (feature) => (kind, data) => this.showCard(botId, feature, kind, data),
         (error) => this.options.onError(botId, error),
         feature,
@@ -2873,6 +2914,7 @@ export class Bots {
       folder: this.folder(botId, "files"),
       importing: () =>
         Boolean(bot.reading?.some((id) => id.startsWith(importSetup))),
+      reads: (): string[] => [],
       signal,
       working,
     };
@@ -2997,7 +3039,7 @@ export class Bots {
   private async finish(
     botId: string,
     bot: Record,
-    reply: Message | null,
+    reply: RunState["reply"],
     fenced?: () => boolean,
   ) {
     if (fenced?.()) return;
@@ -3011,12 +3053,23 @@ export class Bots {
     bot.reply = reply;
     if (!(await this.save(botId, bot, fenced)).wrote) return;
     if (routines) this.options.onChange(botId);
-    await this.publish(botId, bot, fenced);
+    // It is kept: one that can't be shown yet is shown later, by `resume`.
+    await this.publish(botId, bot, fenced).catch((error: unknown) =>
+      this.options.onError(botId, error),
+    );
   }
 
   private async publish(botId: string, bot: Record, fenced?: () => boolean) {
     if (!bot.reply) return;
-    await this.show(botId, bot, bot.reply);
+    const { answers, ...reply } = bot.reply;
+    if (answers && this.features.answers(answers.feature))
+      await this.features.answered(
+        answers.feature,
+        answers.about,
+        botId,
+        reply,
+      );
+    else await this.show(botId, bot, reply);
     if (fenced?.()) return;
     bot.reply = null;
     await this.save(botId, bot, fenced);
@@ -3096,9 +3149,9 @@ export class Bots {
     }
     // Not to a server copies of the bot wait to reach, which would not
     // hear it holds it.
-    const servers = this.options
-      .servers()
-      .filter(({ id }) => !this.options.replica.behindOn(id, botId));
+    const servers = this.able(bot).filter(
+      ({ id }) => !this.options.replica.behindOn(id, botId),
+    );
     const pin = bot.saved.runsOn?.id;
     const ready = servers.filter((server) => server.ready);
     const [least] = (
@@ -3126,6 +3179,17 @@ export class Bots {
     this.listen();
     this.options.onChange(botId);
     return reached;
+  }
+
+  // The servers online the bot's next run may be on: when it answers a
+  // feature, those that have it, as another would answer in the bot's
+  // conversation.
+  private able(bot: Record) {
+    const servers = this.options.servers();
+    const answers = this.nextAnswers(bot);
+    return answers
+      ? servers.filter((server) => can(server, answers.feature))
+      : servers;
   }
 
   // A server is given the bot, in a new term, so nothing the server that
@@ -3214,13 +3278,16 @@ export class Bots {
   // to run it on, a voice chat holds it here, or no other server has one;
   // there, given to one, when another that copies of the bot reach has;
   // and later, kept waiting, while those with one are still being handed
-  // what they missed of it, or while one is awaited. One the user has run on a server runs only
-  // there, waiting while it is offline.
+  // what they missed of it, or while one is awaited, or while only those
+  // without the feature it answers are online. One the user has run on a
+  // server runs only there, waiting while it is offline.
   private placement(botId: string, bot: Record) {
-    const servers = this.options.servers();
+    const servers = this.able(bot);
+    const answers = this.nextAnswers(bot);
+    const here = !answers || this.knows(answers.feature) ? "here" : "later";
     const pin = bot.saved.runsOn?.id;
     if (pin && !bot.call) {
-      if (pin === this.options.hostId) return "here";
+      if (pin === this.options.hostId) return here;
       return servers.some(({ id }) => id === pin) &&
         !this.options.replica.behindOn(pin, botId)
         ? "there"
@@ -3234,7 +3301,7 @@ export class Bots {
       servers.find(({ id }) => id === this.options.hostId)?.ready ||
       (!ready.length && !this.options.awaited())
     )
-      return "here";
+      return here;
     return ready.some(({ id }) => !this.options.replica.behindOn(id, botId))
       ? "there"
       : "later";
@@ -3302,7 +3369,13 @@ export class Bots {
       this.bots.get(botId) !== bot;
     // A reply a run before saved shows before another run begins.
     await this.publish(botId, bot, fenced);
-    while ((bot.reading || bot.inbox.length) && !fenced() && !this.closed) {
+    // One that couldn't be shown ends the run, which begins again with it.
+    while (
+      (bot.reading || bot.inbox.length) &&
+      !bot.reply &&
+      !fenced() &&
+      !this.closed
+    ) {
       // What it reads, a batch begun included, which its context carries.
       if (this.placement(botId, bot) !== "here") break;
       const abort = new AbortController();
@@ -3345,12 +3418,16 @@ export class Bots {
         // What came since the run began waits for the next one. What a bot
         // brought from Grok Bot sets up in a run of its own, as the routines
         // it sets then stay paused; a wake from Multiwork runs alone too, its
-        // reply being the mail that answers it.
+        // reply being the mail that answers it; and what a feature wakes it
+        // for runs apart, its reply being the feature's.
         let end = bot.inbox.findIndex(({ id }) => !waited.has(id));
         if (end === -1) end = bot.inbox.length;
-        const single = bot.inbox.slice(0, end).findIndex(({ id }) => alone(id));
-        if (single >= 0) end = single || 1;
         if (!end) return;
+        const kind = kindOf(bot.inbox[0]!.id);
+        const other = bot.inbox
+          .slice(0, end)
+          .findIndex(({ id }) => kindOf(id) !== kind);
+        if (other > 0) end = other;
         const read = bot.inbox.splice(
           0,
           batchOf(
@@ -3369,10 +3446,24 @@ export class Bots {
       this.preparing.set(bot, new Set(bot.inbox.map(({ id }) => id)));
       // Where this run's steps go in its context, once it has what it reads.
       let start = bot.context.length;
+      // The feature that takes its reply, if one does: what it reads first
+      // stays first until it reads.
+      const answers = this.answers(bot);
       const { computer, imessage } = this.options;
       // Started by the computer tool, if the run uses it.
       let repls = null as Repls | null;
       try {
+        // What it would answer may be over by now, as a group it has left.
+        const kind = kindOf(bot.inbox[0]?.id ?? "");
+        if (
+          answers &&
+          !bot.reading &&
+          !(await this.features.wanted(answers, botId))
+        ) {
+          bot.inbox = bot.inbox.filter(({ id }) => kindOf(id) !== kind);
+          if (!(await this.save(botId, bot, fenced)).wrote) break;
+          continue;
+        }
         // Only its files are copied: a folder they leave empty is made here.
         await this.options.disk.mkdir(this.folder(botId, "files"), {
           recursive: true,
@@ -3404,8 +3495,10 @@ export class Bots {
                   ? ids.map((id) => id.slice(ownMessage.length)).join(" ")
                   : null;
               },
+              reads: () => bot.reading?.map(wakeNameOf) ?? [],
             }),
             bot.told,
+            answers,
             (feature) => (kind, data) =>
               this.showCard(botId, feature, kind, data, fenced),
             (error) => this.options.onError(botId, error),
@@ -3473,7 +3566,7 @@ export class Bots {
             [plugins.about, multiwork.about, ...features.about]
               .filter(Boolean)
               .join("\n\n"),
-            wake !== null,
+            wake ? "mail" : answers ? "feature" : "chat",
           ),
           tools: withTools(
             features,
@@ -3582,7 +3675,13 @@ export class Bots {
           botId,
           bot,
           text && wakeId === null
-            ? { at: Date.now(), id: randomUUID(), role: "bot", text }
+            ? {
+                ...(answers && { answers }),
+                at: Date.now(),
+                id: randomUUID(),
+                role: "bot",
+                text,
+              }
             : null,
           fenced,
         );
@@ -3608,6 +3707,7 @@ export class Bots {
             botId,
             bot,
             {
+              ...(answers && { answers }),
               at: Date.now(),
               id: randomUUID(),
               role: "error",
@@ -3664,8 +3764,9 @@ export class Bots {
     { call, messages, recap, saved }: Record,
     model: string,
     plugins: string,
-    // The reply is mail to the user in Multiwork, answering a wake.
-    mail = false,
+    // What the reply is: a message in its conversation, mail to the user in
+    // Multiwork, answering a wake, or the feature's to say.
+    reply: "chat" | "feature" | "mail",
   ) {
     const timeZone = this.options.timeZone();
     const drafts = messages.flatMap(({ draft }) => (draft ? [draft] : []));
@@ -3698,11 +3799,13 @@ export class Bots {
         ? `The cards you showed the user last, and what came of them: ${JSON.stringify(cards.slice(-10).map(({ at, kind, state, text }) => ({ at: timeIn(timeZone, at), kind, state, text: excerpt(text) })))}`
         : "",
       plugins,
-      call?.kind === "own"
-        ? `The user is in a voice chat with you, and your reply is read aloud: answer in a few short spoken sentences, without Markdown, lists, links or code.${saved.voice.language ? ` Answer in ${saved.voice.language}.` : ""}`
-        : mail
-          ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
-          : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
+      reply === "feature"
+        ? ""
+        : call?.kind === "own"
+          ? `The user is in a voice chat with you, and your reply is read aloud: answer in a few short spoken sentences, without Markdown, lists, links or code.${saved.voice.language ? ` Answer in ${saved.voice.language}.` : ""}`
+          : reply === "mail"
+            ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
+            : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
       `The user sees the recap you write with write_recap at the end of your conversation, after your replies too. Write one when you start on something that takes more than a few steps, and again whenever what you have in progress changes, so it always says what that is.${recap ? ` Your recap now: ${JSON.stringify(recap)}` : ""}`,
       `Times are in ${timeZone}. It is now ${timeIn(timeZone, Date.now())}.`,
     ]

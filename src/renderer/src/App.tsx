@@ -42,7 +42,11 @@ export const App = () => {
   const [chosen, setChosen] = useState<Chosen | null>(() =>
     remembered("openbots.chosen", null),
   );
-  const [pane, setPane] = useState<Pane | null>(null);
+  // A place of a feature's, such as a group chat, is come back to as a
+  // conversation is.
+  const [pane, setPane] = useState<Pane | null>(() =>
+    remembered("openbots.place", null),
+  );
   const [details, setDetails] = useState(() =>
     remembered("openbots.details", true),
   );
@@ -72,6 +76,14 @@ export const App = () => {
     () => localStorage.setItem("openbots.details", JSON.stringify(details)),
     [details],
   );
+  useEffect(
+    () =>
+      localStorage.setItem(
+        "openbots.place",
+        JSON.stringify(pane?.startsWith("feature:") ? pane : null),
+      ),
+    [pane],
+  );
 
   const self = state?.hosts[0];
   const bot =
@@ -95,7 +107,15 @@ export const App = () => {
   // the connection comes and goes.
   if (!state || !self) return <RuntimeScreen status={runtime} />;
   const mac = window.multibots.platform === "darwin";
-  const shownDetails = Boolean(!pane && details && bot && host);
+  const onFeature = featurePane(pane, state, setPane, {
+    onClose: () => setDetails(false),
+    onOpen: () => setDetails(true),
+  });
+  // A page of a feature's this window no longer has is no page.
+  const conversation = !pane || (!onFeature && pane.startsWith("feature:"));
+  const shownDetails = Boolean(
+    details && (conversation ? bot && host : onFeature?.details),
+  );
   return (
     <div
       className={[
@@ -128,8 +148,8 @@ export const App = () => {
           <Settings onSelect={select} state={state} />
         ) : pane === "plugins" ? (
           <Plugins plugins={state.plugins} />
-        ) : pane ? (
-          featurePane(pane, state)
+        ) : onFeature ? (
+          onFeature.page
         ) : bot ? (
           <Conversation
             bot={bot}
@@ -141,14 +161,15 @@ export const App = () => {
         ) : null}
       </main>
       <div className="details-slot" inert={!shownDetails}>
-        {bot && host ? (
-          <Details
-            bot={bot}
-            host={host}
-            key={bot.id}
-            onClose={() => setDetails(false)}
-          />
-        ) : null}
+        {onFeature?.details ??
+          (bot && host ? (
+            <Details
+              bot={bot}
+              host={host}
+              key={bot.id}
+              onClose={() => setDetails(false)}
+            />
+          ) : null)}
       </div>
       <Confirmations />
       <SidebarResizer

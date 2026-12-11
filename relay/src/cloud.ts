@@ -60,6 +60,8 @@ type Setup = { code: string; key: string; timeZone: string };
 // What it needs to answer for itself: its id and address.
 type Place = { id: string; address: string };
 
+// What it says it can do (`Host.can`).
+const canDo = [featuresName, ...features.map((feature) => feature.name)];
 const home = "/home/user/bots";
 // An object has 128 MB of memory, and a file crosses it several times over,
 // in base64.
@@ -142,7 +144,7 @@ export class Cloud extends DurableObject<Env> {
     const failed = (what: string, error: unknown) =>
       console.error(what, messageOf(error));
     const self = (): HostInfo => ({
-      can: [featuresName, ...features.map((feature) => feature.name)],
+      can: canDo,
       cloud: true,
       id: place.id,
       largest,
@@ -257,6 +259,7 @@ export class Cloud extends DurableObject<Env> {
       awaited: () => null,
       servers: () => [
         {
+          can: canDo,
           cloud: true,
           id: place.id,
           pins: true,
@@ -264,6 +267,7 @@ export class Cloud extends DurableObject<Env> {
           running: bots.running(),
         },
         ...peers.servers().map((server) => ({
+          can: server.can ?? [],
           cloud: false,
           id: server.id,
           pins: (server.protocol ?? 0) >= 6,

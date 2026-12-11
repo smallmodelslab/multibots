@@ -63,7 +63,7 @@ const update = (
 };
 
 // A field that keeps what it says until it loses focus, then saves it.
-const useField = (saved: string, save: (value: string) => void) => {
+export const useField = (saved: string, save: (value: string) => void) => {
   const [draft, setDraft] = useState<string | null>(null);
   return {
     onBlur: () => {

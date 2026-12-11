@@ -688,6 +688,7 @@ export const serve = async (again: string[]) => {
     ...(serving && bots
       ? [
           {
+            can: canDo,
             cloud: false,
             id: hostId,
             pins: true,
@@ -697,6 +698,7 @@ export const serve = async (again: string[]) => {
         ]
       : []),
     ...peers.servers().map((server) => ({
+      can: server.can ?? [],
       cloud: server.cloud ?? false,
       id: server.id,
       pins: knowsRunsOn(server),

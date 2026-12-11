@@ -23,6 +23,7 @@ import type {
   CardProps,
   DetailsTab,
   FeaturePane,
+  PaneProps,
   SettingsProps,
   SidebarProps,
 } from "./feature";
@@ -31,6 +32,7 @@ import { CardAction, CardFrame } from "./bots/CardFrame";
 import { Markdown } from "./messages/Markdown";
 import { Hint } from "./shell/Hint";
 import { toastError } from "./shell/Toasts";
+import { MenuItem } from "./ui/menu";
 
 // The features' places in the window (./feature.ts): each drawn where it
 // belongs, and one that fails left out, with the rest of the window as it
@@ -54,6 +56,8 @@ const withSidebar = features.filter(({ sidebar }) => sidebar);
 const withMenu = features.filter(({ menu }) => menu);
 const withPane = features.filter(({ pane }) => pane);
 const mentioned = features.flatMap(({ mentions }) => mentions ?? []);
+const withButton = withPane.filter(({ pane }) => pane!.Icon);
+const withCreate = withPane.filter(({ create }) => create);
 
 // The runtime hears what this window can do, as it tells windows what it can:
 // one of before features has nowhere to hear it.
@@ -206,17 +210,65 @@ export const SettingsSections = (props: SettingsProps) =>
     <Part key={name}>{Section ? <Section {...props} /> : null}</Part>
   ));
 
-export const SidebarSections = (props: SidebarProps) =>
-  withSidebar.map(({ name, sidebar: Section }) => (
-    <Part key={name}>{Section ? <Section {...props} /> : null}</Part>
-  ));
+// What a bot that answers a feature is doing (`Bot.workingOn`).
+export const WorkingOn = ({ bot }: { bot: Bot }) => {
+  const [feature, ...about] = bot.workingOn?.split(":") ?? [];
+  const Working = features.find(({ name }) => name === feature)?.working;
+  return Working ? (
+    <Part>
+      <Working about={about.join(":")} bot={bot} />
+    </Part>
+  ) : null;
+};
 
 export const BotMenuItems = (props: BotMenuProps) =>
   withMenu.map(({ name, menu: Items }) => (
     <Part key={name}>{Items ? <Items {...props} /> : null}</Part>
   ));
 
-const paneOf = (name: string): FeaturePane => `feature:${name}`;
+// A feature's page, as the window names it, and the feature and place a name
+// says.
+const paneOf = (name: string, place?: string | null): FeaturePane =>
+  `feature:${name}${place ? `:${place}` : ""}`;
+const placeOf = (pane: string | null) => {
+  const [kind, name, ...place] = pane?.split(":") ?? [];
+  return kind === "feature" ? { name, place: place.join(":") || null } : null;
+};
+type OnPane = (pane: FeaturePane | null) => void;
+const goer =
+  (name: string, onPane: OnPane): PaneProps["onPlace"] =>
+  (place) =>
+    onPane(place === undefined ? null : paneOf(name, place));
+
+export const SidebarSections = ({
+  onPane,
+  pane,
+  ...props
+}: Omit<SidebarProps, "onPlace" | "place"> & {
+  onPane: OnPane;
+  pane: string | null;
+}) => {
+  const at = placeOf(pane);
+  return withSidebar.map(({ name, sidebar: Section }) => (
+    <Part key={name}>
+      {Section ? (
+        <Section
+          {...props}
+          onPlace={goer(name, onPane)}
+          place={at?.name === name ? at.place : undefined}
+        />
+      ) : null}
+    </Part>
+  ));
+};
+
+// What the features add to the sidebar's New menu.
+export const CreateItems = ({ onPane }: { onPane: OnPane }) =>
+  withCreate.map(({ create, name }) => (
+    <MenuItem key={name} onClick={() => onPane(paneOf(name))}>
+      {create}
+    </MenuItem>
+  ));
 
 // The buttons that open the features' pages, at the foot of the sidebar.
 export const PaneButtons = ({
@@ -226,11 +278,11 @@ export const PaneButtons = ({
   onPane: (pane: FeaturePane) => void;
   pane: string | null;
 }) =>
-  withPane.map(({ name, pane: page }) =>
-    page ? (
+  withButton.map(({ name, pane: page }) =>
+    page?.Icon ? (
       <Hint key={name} label={page.label}>
         <button
-          aria-current={pane === paneOf(name) ? "page" : undefined}
+          aria-current={placeOf(pane)?.name === name ? "page" : undefined}
           aria-label={page.label}
           className="icon-button sidebar-round"
           onClick={() => onPane(paneOf(name))}
@@ -242,13 +294,30 @@ export const PaneButtons = ({
     ) : null,
   );
 
-// A feature's page, in place of a conversation; null for a page of no
-// feature's.
-export const featurePane = (pane: string | null, state: AppState) => {
-  const Pane = withPane.find(({ name }) => pane === paneOf(name))?.pane?.Pane;
-  return Pane ? (
-    <Part key={pane}>
-      <Pane state={state} />
-    </Part>
-  ) : null;
+// A feature's page, in place of a conversation, and what is beside it; null
+// for a page of no feature's, and for one with nothing beside it.
+export const featurePane = (
+  pane: string | null,
+  state: AppState,
+  onPane: OnPane,
+  details: { onClose: () => void; onOpen: () => void },
+) => {
+  const at = placeOf(pane);
+  const found = withPane.find(({ name }) => name === at?.name);
+  if (!at || !found) return null;
+  const { Details, Pane } = found.pane!;
+  const props = { onPlace: goer(found.name, onPane), place: at.place, state };
+  return {
+    details:
+      Details && at.place ? (
+        <Part key={pane}>
+          <Details {...props} onClose={details.onClose} />
+        </Part>
+      ) : null,
+    page: (
+      <Part key={pane}>
+        <Pane {...props} onOpenDetails={details.onOpen} />
+      </Part>
+    ),
+  };
 };

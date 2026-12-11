@@ -1,4 +1,3 @@
-import type { Dialog } from "@base-ui/react/dialog";
 import {
   cloneElement,
   useEffect,
@@ -533,33 +532,33 @@ const Wizard = ({
   );
 };
 
-// A new bot: named, told what it is for, and greeted, opened from
-// `trigger`. The wizard starts over each time it opens.
+// A new bot: named, told what it is for, and greeted. The wizard starts over
+// each time it opens.
 export const NewBotDialog = ({
   hues,
   onMultibot,
-  trigger,
+  onOpenChange,
+  open,
 }: {
   // The colours the user's bots already wear.
   hues: number[];
   onMultibot: (botId: string) => void;
-  trigger: Dialog.Trigger.Props["render"];
-}) => {
-  const [open, setOpen] = useState(false);
-  return (
-    <WizardDialog
-      onOpenChange={setOpen}
-      open={open}
-      title="New bot"
-      trigger={trigger}
-    >
-      <Wizard
-        hues={hues}
-        onDone={(botId) => {
-          setOpen(false);
-          onMultibot(botId);
-        }}
-      />
-    </WizardDialog>
-  );
-};
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
+}) => (
+  // Opened from a menu, whose item is gone by then.
+  <WizardDialog
+    onOpenChange={onOpenChange}
+    open={open}
+    title="New bot"
+    trigger={<button hidden type="button" />}
+  >
+    <Wizard
+      hues={hues}
+      onDone={(botId) => {
+        onOpenChange(false);
+        onMultibot(botId);
+      }}
+    />
+  </WizardDialog>
+);
