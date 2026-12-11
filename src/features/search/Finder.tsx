@@ -178,46 +178,48 @@ const Field = ({
             : "None"
           : null}
       </span>
-      <Hint
-        label={hold ?? "Older"}
-        shortcut={hold ? undefined : "↩"}
-        side="bottom"
-      >
-        <button
-          aria-disabled={!ids.length || undefined}
-          aria-label="Older"
-          className="icon-button"
-          onClick={() => step(1)}
-          type="button"
+      <div className="finder-steps">
+        <Hint
+          label={hold ?? "Older"}
+          shortcut={hold ? undefined : "↩"}
+          side="bottom"
         >
-          <ChevronUp aria-hidden size={16} strokeWidth={1.5} />
-        </button>
-      </Hint>
-      <Hint
-        label={hold ?? "Newer"}
-        shortcut={hold ? undefined : "⇧↩"}
-        side="bottom"
-      >
-        <button
-          aria-disabled={!ids.length || undefined}
-          aria-label="Newer"
-          className="icon-button"
-          onClick={() => step(-1)}
-          type="button"
+          <button
+            aria-disabled={!ids.length || undefined}
+            aria-label="Older"
+            className="icon-button"
+            onClick={() => step(1)}
+            type="button"
+          >
+            <ChevronUp aria-hidden size={16} strokeWidth={1.5} />
+          </button>
+        </Hint>
+        <Hint
+          label={hold ?? "Newer"}
+          shortcut={hold ? undefined : "⇧↩"}
+          side="bottom"
         >
-          <ChevronDown aria-hidden size={16} strokeWidth={1.5} />
-        </button>
-      </Hint>
-      <Hint label="Close" shortcut="Esc" side="bottom">
-        <button
-          aria-label="Close"
-          className="icon-button"
-          onClick={close}
-          type="button"
-        >
-          <CloseIcon />
-        </button>
-      </Hint>
+          <button
+            aria-disabled={!ids.length || undefined}
+            aria-label="Newer"
+            className="icon-button"
+            onClick={() => step(-1)}
+            type="button"
+          >
+            <ChevronDown aria-hidden size={16} strokeWidth={1.5} />
+          </button>
+        </Hint>
+        <Hint label="Close" shortcut="Esc" side="bottom">
+          <button
+            aria-label="Close"
+            className="icon-button"
+            onClick={close}
+            type="button"
+          >
+            <CloseIcon />
+          </button>
+        </Hint>
+      </div>
     </div>
   );
 };

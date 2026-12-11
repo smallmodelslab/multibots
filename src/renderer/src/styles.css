@@ -298,9 +298,11 @@
     #000 calc(100% - 20px),
     transparent
   );
+  /* To the sidebar's edges, as a line across it is. */
+  margin: 0 -8px;
   min-height: 0;
   overflow-y: auto;
-  padding-bottom: 20px;
+  padding: 0 8px 20px;
 }
 
 .sidebar-scroll > * {
@@ -336,9 +338,11 @@
   opacity: 0;
 }
 
-/* At the foot of the list, under whatever is above it. */
+/* At the foot of the list, set apart from whatever is above it. */
 .sidebar-group.is-foot {
-  margin-top: auto;
+  border-top: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
+  margin: auto -8px 0;
+  padding: 6px 8px 0;
 }
 
 /* Compact: the avatars alone, in a column under the window's controls. */

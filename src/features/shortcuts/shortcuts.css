@@ -19,12 +19,12 @@
 }
 
 .shortcut {
-  align-items: baseline;
+  align-items: center;
   break-inside: avoid;
   display: flex;
   gap: 16px;
   justify-content: space-between;
-  padding: 5px 0;
+  padding: 3px 0;
 }
 
 .shortcut dt {
@@ -35,12 +35,20 @@
   color: var(--text-secondary);
   display: flex;
   flex-shrink: 0;
-  gap: 10px;
+  gap: 6px;
   margin: 0;
 }
 
 .shortcut kbd {
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 6px;
   font-family: var(--font);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
+  line-height: 20px;
+  min-width: 24px;
+  padding: 0 6px;
+  text-align: center;
 }

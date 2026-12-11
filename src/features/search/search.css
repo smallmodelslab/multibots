@@ -46,13 +46,16 @@
 }
 
 .palette .palette-field {
-  background: transparent;
-  border: 0;
+  background: var(--field);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
   color: var(--text);
   flex-shrink: 0;
-  font-size: 16px;
+  font-size: 15px;
+  height: 38px;
+  margin: 8px 8px 4px;
   outline: none;
-  padding: 16px 18px 12px;
+  padding: 0 11px;
 }
 
 .palette-field::placeholder,
@@ -154,8 +157,7 @@
     0 0 0 1px var(--border),
     var(--float-shadow);
   display: flex;
-  gap: 2px;
-  padding: 4px;
+  height: 36px;
   position: absolute;
   right: 14px;
   top: 10px;
@@ -171,15 +173,25 @@
   flex: 1;
   min-width: 0;
   outline: none;
-  padding: 0 4px 0 10px;
+  padding: 0 4px 0 14px;
 }
 
 .finder-count {
   color: var(--text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  padding: 0 4px;
+  padding: 0 10px 0 4px;
   white-space: nowrap;
+}
+
+/* What moves through what was found, set apart from it. */
+.finder-steps {
+  align-items: center;
+  border-left: 1px solid var(--border);
+  display: flex;
+  gap: 2px;
+  height: 100%;
+  padding: 0 4px;
 }
 
 ::highlight(finder) {
