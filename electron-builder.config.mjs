@@ -9,6 +9,8 @@ export default {
   productName: "Multibots",
   artifactName: "multibots-${version}-${os}-${arch}.${ext}",
   files: ["out/**/*", "package.json"],
+  // Links that open the app (src/main/links.ts).
+  protocols: [{ name: "Multibots", schemes: ["multibots"] }],
   publish: {
     provider: "generic",
     url: "https://downloads.wrkrsh.com/multibots/updates",

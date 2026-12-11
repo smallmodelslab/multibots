@@ -17,8 +17,10 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import { serializeError } from "@wrkrsh/client-log";
 import type { AppState } from "../shared/bridge";
+import { readLink } from "../shared/links";
 import { botKey, bridge, call, messageOf, refresh, useAppState } from "./data";
 import type {
+  AlwaysProps,
   BotMenuProps,
   CardProps,
   DetailsTab,
@@ -26,6 +28,7 @@ import type {
   PaneProps,
   SettingsProps,
   SidebarProps,
+  WindowFeature,
 } from "./feature";
 import { features } from "./features";
 import { CardAction, CardFrame } from "./bots/CardFrame";
@@ -59,6 +62,10 @@ const withPane = features.filter(({ pane }) => pane);
 const mentioned = features.flatMap(({ mentions }) => mentions ?? []);
 const withButton = withPane.filter(({ pane }) => pane!.Icon);
 const withCreate = withPane.filter(({ create }) => create);
+const always = features.filter(({ Always }) => Always);
+const links = new Map(
+  features.flatMap(({ links = {} }) => Object.entries(links)),
+);
 
 // The runtime hears what this window can do, as it tells windows what it can:
 // one of before features has nowhere to hear it.
@@ -332,4 +339,21 @@ export const featurePane = (
       </Part>
     ),
   };
+};
+
+// The features' parts with no place of their own.
+export const AlwaysParts = (props: AlwaysProps) =>
+  always.map(({ Always, name }) => (
+    <Part key={name}>{Always ? <Always {...props} /> : null}</Part>
+  ));
+
+// Does what a link opened from outside the app says, as its feature has it.
+export const openLink = (
+  link: string,
+  app: Parameters<NonNullable<WindowFeature["links"]>[string]>[1],
+) => {
+  const asked = readLink(link);
+  const follow = asked && links.get(asked.name);
+  if (follow) follow(asked.params, app);
+  else toastError("Multibots can't open that link. It may take an update.");
 };

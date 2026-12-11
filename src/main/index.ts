@@ -39,6 +39,7 @@ import {
   type AppState,
   type RuntimeStatus,
 } from "../shared/bridge";
+import { linkIn, links, takeLinks } from "./links";
 import appIconPath from "../../build/icon.png?asset";
 
 // The Multibots app: its windows, menu and updates. The bots live in the
@@ -351,7 +352,19 @@ const createWindow = () => {
     return { action: "deny" };
   });
   void load(window);
+  return window;
 };
+
+// The window, in front of every other.
+const show = () => {
+  const window = [...windows][0] ?? createWindow();
+  if (window.isMinimized()) window.restore();
+  if (process.platform === "darwin") app.focus({ steal: true });
+  // One still loading shows once it has drawn.
+  if (window.isVisible()) window.focus();
+  return window;
+};
+const opened = links(show);
 
 const start = () => {
   // An action of the app's own the user took, recorded by name and outcome.
@@ -405,7 +418,10 @@ const start = () => {
     },
   );
   // The window has drawn the app, also after a reload: the release works.
-  ipcMain.on("multibots:ready", () => updates().ready());
+  ipcMain.on("multibots:ready", (event) => {
+    updates().ready();
+    opened.drew(event.sender);
+  });
   ipcMain.on("multibots:error", (_event, error: unknown) =>
     logError("window", "The window hit an error.", { error }),
   );
@@ -449,9 +465,9 @@ const start = () => {
   // A file of a bot opens from this server's copy, or on a client from a
   // copy in the data folder, which only the user reads, kept until the app
   // starts again.
-  const opened = join(home, "opened");
+  const copies = join(home, "opened");
   // A copy an app still holds open, as Windows won't remove, stays.
-  void rm(opened, { force: true, recursive: true }).catch(() => {});
+  void rm(copies, { force: true, recursive: true }).catch(() => {});
   act("open-file", async (botId: string, path: string) => {
     const local = await (await connected()).call("localPath", botId, path);
     if (local) return openPath(local);
@@ -462,8 +478,8 @@ const start = () => {
       path,
       type: "file.read",
     })) as string;
-    const copy = resolve(opened, botId, path);
-    if (!copy.startsWith(opened + sep))
+    const copy = resolve(copies, botId, path);
+    if (!copy.startsWith(copies + sep))
       throw new Error("That file is outside the bot's folder.");
     await mkdir(dirname(copy), { recursive: true });
     await writeFile(copy, Buffer.from(data, "base64"));
@@ -471,8 +487,11 @@ const start = () => {
   });
 
   setMenu();
-  createWindow();
+  if (!windows.size) createWindow();
   void reach();
+  void takeLinks().catch((error: unknown) =>
+    logError("links", "The app's links can't open it.", { error }),
+  );
   updates().start({
     onChange(_state, menuChanged) {
       pushState();
@@ -490,10 +509,18 @@ if (process.argv.slice(process.defaultApp ? 2 : 1)[0] === "render-whiteboard")
   void renderWhiteboard();
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => {
-    const [window] = windows;
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+  // A link opens here: the one it was started with, and any after.
+  const openLink = (link: string | undefined) => {
+    if (link) void app.whenReady().then(() => opened.open(link));
+  };
+  openLink(linkIn(process.argv));
+  app.on("open-url", (event, link) => {
+    event.preventDefault();
+    openLink(link);
+  });
+  app.on("second-instance", (_event, argv) => {
+    void app.whenReady().then(show);
+    openLink(linkIn(argv));
   });
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

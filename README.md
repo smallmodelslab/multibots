@@ -718,8 +718,10 @@ export const notesWindow: WindowFeature = {
   `mentions` is a hook that lists what `@` offers in a bot's composer, whose
   name is written in the message as `@Name`; another composer offers a list of
   its own with `useMentions`
-  (`src/features/mentions`). `openBot` (`src/features/open.ts`) opens a bot's
-  conversation from anywhere. `featureClient<Commands>(name)` asks the feature's
+  (`src/features/mentions`). `Always` is a part with no place of its own, there
+  for as long as the window is, such as a dialog that opens over any of it.
+  `openBot` (`src/features/open.ts`) opens a bot's conversation from anywhere.
+  `featureClient<Commands>(name)` asks the feature's
   commands: `use` shows what one answers, asked again when its server says it
   changed, and `call` asks one now; `useFeatureHold(name)` is why neither can
   be, as with no server that has the feature. `compose(botId, text)`
@@ -729,6 +731,12 @@ export const notesWindow: WindowFeature = {
   part that fails is left out, and the rest of the window stays. The phone
   (`mobile/`) and Multiwork's apps show cards as their text until they are
   given a look.
+- **Links** open the app from a browser, a note or another app:
+  `multibots://app/v1/<name>?<params>`, each name one of a feature's `links`,
+  a function given what the link carries. The app takes it
+  (`src/main/links.ts`), brings its window to the front and hands it over
+  once the bots are known. Anyone can write a link, so one only shows or
+  fills in something for the user to agree to.
 - **Testing and measuring**: `src/runtime/rig.ts` makes servers in folders of
   their own whose model says what a test has it say, as
   `src/runtime/features.test.ts` does for a feature like the one above, with

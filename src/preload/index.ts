@@ -32,6 +32,7 @@ const bridge: Bridge = {
   checkForUpdate: () => ipcRenderer.invoke("multibots:update-check"),
   installUpdate: () => ipcRenderer.invoke("multibots:update-install"),
   onChange: listen<Change>("multibots:change"),
+  onLink: listen<string>("multibots:link"),
   onRuntime: listen<RuntimeStatus>("multibots:runtime-status"),
   onState: listen<AppState>("multibots:state"),
   openFile: (botId, path) =>

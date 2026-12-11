@@ -94,6 +94,8 @@ export type Bridge = Remote<RuntimeMethods> & {
   onState: (listener: (state: AppState) => void) => () => void;
   onChange: (listener: (change: Change) => void) => () => void;
   onRuntime: (listener: (status: RuntimeStatus) => void) => () => void;
+  // A `multibots://` link opened here (./links.ts), once the window is ready.
+  onLink: (listener: (link: string) => void) => () => void;
   // The window has drawn the app: the JavaScript running works.
   ready: () => void;
   // What the window failed at that nothing caught, serialized.

@@ -5,12 +5,12 @@ import { Conversation } from "@/features/bots/Conversation";
 import { Details } from "@/features/bots/Details";
 import { markSeen, type Pane, Sidebar } from "@/features/bots/Sidebar";
 import { followVoiceChat } from "@/features/bots/voiceChat";
-import { useAppState, useBots, useRuntime } from "@/features/data";
+import { bridge, useAppState, useBots, useRuntime } from "@/features/data";
 import { followChannel } from "@/features/flags";
 import { onOpenBot } from "@/features/open";
 import { Plugins } from "@/features/plugins/Plugins";
 import { Settings } from "@/features/settings/Settings";
-import { featurePane } from "@/features/slots";
+import { AlwaysParts, featurePane, openLink } from "@/features/slots";
 import {
   SidebarResizer,
   useSidebarLayout,
@@ -58,6 +58,9 @@ export const App = () => {
   useEffect(() => onOpenBot((id) => select({ id })), []);
 
   useEffect(() => followPointerLight(document), []);
+  // A link opened before the bots are known waits for them.
+  const [link, setLink] = useState<string | null>(null);
+  useEffect(() => bridge.onLink(setLink), []);
   const channel = state?.channel;
   useEffect(() => {
     if (channel) followChannel(channel);
@@ -92,6 +95,11 @@ export const App = () => {
     bots?.[0] ??
     null;
   const host = state?.hosts.find((each) => each.id === bot?.server);
+  useEffect(() => {
+    if (!link || !bots) return;
+    setLink(null);
+    openLink(link, { bot, bots });
+  }, [bot, bots, link]);
 
   // Its conversation on screen, while the window has the user's attention,
   // means its newest message is seen.
@@ -171,6 +179,7 @@ export const App = () => {
             />
           ) : null)}
       </div>
+      <AlwaysParts bots={bots} hosts={state.hosts} shown={pane ? null : bot} />
       <Confirmations />
       <SidebarResizer
         onResize={layout.resize}

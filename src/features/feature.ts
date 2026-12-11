@@ -79,6 +79,15 @@ export type BotMenuProps = {
   onSelect: (bot: Pick<Bot, "id">) => void;
 };
 
+// What a feature's part that is always there is given: every bot, null until
+// they are known, and the one whose conversation is on screen, null while a
+// page is.
+export type AlwaysProps = {
+  bots: Bot[] | null;
+  hosts: Host[];
+  shown: Bot | null;
+};
+
 export type WindowFeature = {
   // The feature's name, as the runtime has it (src/runtime/features.ts),
   // which the window tells the runtime it can do.
@@ -121,4 +130,17 @@ export type WindowFeature = {
   // What it adds to the sidebar's New menu, such as a new group chat: its
   // page, with no place.
   create?: string;
+  // A part with no place of its own, there for as long as the window is: for
+  // what follows the window, or a dialog that opens over any of it.
+  Always?: ComponentType<AlwaysProps>;
+  // What its links do, by name: `multibots://app/v1/<name>?<params>`, opened
+  // from outside the app. `bot` is the one whose conversation the window
+  // shows, or would on leaving its page. Anyone can write a link, so one does
+  // nothing the user hasn't seen and agreed to.
+  links?: {
+    [name: string]: (
+      params: URLSearchParams,
+      app: { bot: Bot | null; bots: Bot[] },
+    ) => void;
+  };
 };
