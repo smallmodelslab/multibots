@@ -150,7 +150,7 @@ const ConnectorForm = ({
       }}
       onSubmit={(event) => void submit(event)}
     >
-      <div>
+      <div className="connector-fields">
         <SettingField id={ids.name} label="Name">
           <Input autoFocus id={ids.name} {...field(name, setName)} />
         </SettingField>
@@ -158,6 +158,7 @@ const ConnectorForm = ({
           <div className="setting-label">Type</div>
           <div className="setting-detail">
             <Tabs
+              className="connector-types"
               onChange={(next) => {
                 if (busy) return;
                 setType(next);
@@ -216,14 +217,13 @@ const ConnectorForm = ({
                   </div>
                 ))}
                 <Button
-                  className="-ml-2.5 text-muted-foreground"
                   disabled={busy}
                   onClick={() =>
                     setHeaders((last) => [...last, { name: "", value: "" }])
                   }
                   size="sm"
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                 >
                   <Plus aria-hidden />
                   Add header
@@ -273,36 +273,36 @@ const ConnectorForm = ({
             </div>
           </>
         )}
-        <div className="connector-foot">
-          {problem ? (
-            <p className="m-0 text-destructive" id={problemId} role="alert">
-              {problem}
-            </p>
-          ) : type === "command" && server ? (
-            <p className="m-0 text-muted-foreground">Runs on {server.name}</p>
-          ) : null}
-          <div className="connector-actions">
+      </div>
+      <div className="connector-foot">
+        {problem ? (
+          <p className="m-0 text-destructive" id={problemId} role="alert">
+            {problem}
+          </p>
+        ) : type === "command" && server ? (
+          <p className="m-0 text-muted-foreground">Runs on {server.name}</p>
+        ) : null}
+        <div className="connector-actions">
+          <Button
+            onClick={cancel}
+            ref={cancelButton}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Cancel
+          </Button>
+          <Hint label={blocked}>
             <Button
-              onClick={cancel}
-              ref={cancelButton}
+              disabled={busy || blocked !== null}
+              focusableWhenDisabled
               size="sm"
-              type="button"
-              variant="ghost"
+              type="submit"
             >
-              Cancel
+              <Spinner spinning={busy} />
+              Add
             </Button>
-            <Hint label={blocked}>
-              <Button
-                disabled={busy || blocked !== null}
-                focusableWhenDisabled
-                size="sm"
-                type="submit"
-              >
-                <Spinner spinning={busy} />
-                Add
-              </Button>
-            </Hint>
-          </div>
+          </Hint>
         </div>
       </div>
     </form>
@@ -325,9 +325,9 @@ export const AddConnector = ({ onAdded }: { onAdded: () => void }) => {
         />
       ) : (
         <Button
-          className="w-full text-muted-foreground"
+          className="w-full"
           onClick={() => setAdding(true)}
-          variant="ghost"
+          variant="outline"
         >
           <Plus aria-hidden />
           Add a custom connector

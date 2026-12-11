@@ -29,10 +29,25 @@
 }
 
 .connector-form {
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
   /* All of it in the window, within what is around it above. */
   max-height: calc(100vh - var(--titlebar) - 44px);
+}
+
+/* The fields scroll over its buttons, which stay. */
+.connector-fields {
+  min-height: 0;
   overflow-y: auto;
-  padding-block: 4px 10px;
+  padding-block: 4px;
+}
+
+.connector-types {
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 2px;
+  width: fit-content;
 }
 
 /* No row has an action, so the fields end where the buttons do. */
@@ -81,7 +96,7 @@
   display: flex;
   gap: 14px;
   justify-content: space-between;
-  padding-top: 4px;
+  padding-block: 10px;
 }
 
 .connector-actions {
