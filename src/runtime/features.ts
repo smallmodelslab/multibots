@@ -33,8 +33,9 @@ import type { Shell } from "./tools";
 // writing the bot writes, or in the folder all the bots share, which any
 // server writes, the newest write of a file winning but for what the
 // feature's `merge` keeps of the older. Every server keeps both. A feature named `memory` keeps
-// `memory.json`, `memory.sealed`, sealed by each server's own key, and files
-// under `memory/`.
+// `memory.json`, files under `memory/`, and `memory.sealed`, sealed by each
+// server's own key, or `memory.<key>.sealed` where each of several changes on
+// its own.
 export type Kept = {
   // What a file holds, or `fallback` when the feature has yet to write it.
   read: <T>(file: string, fallback: T) => Promise<T>;
@@ -509,11 +510,11 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
     const names = file.split("/");
     const own =
       file === `${feature}.json` ||
-      file === `${feature}.sealed` ||
+      new RegExp(`^${feature}(\\.[a-z0-9]+)?\\.sealed$`).test(file) ||
       (names[0] === feature && names.length > 1 && file.endsWith(".json"));
     if (!own || names.some((name) => !name || name === "." || name === ".."))
       throw new Error(
-        `${feature} keeps ${feature}.json, ${feature}.sealed and JSON files under ${feature}/, not ${file}.`,
+        `${feature} keeps ${feature}.json, ${feature}.sealed, ${feature}.<key>.sealed and JSON files under ${feature}/, not ${file}.`,
       );
     return join(base.dir, id, ...names);
   };

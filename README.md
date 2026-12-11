@@ -594,7 +594,8 @@ export const notesWindow: WindowFeature = {
   `MaybeSent` when it can't tell. `with` carries what only it needs, such as
   the thread a message answers.
 - **What it keeps** is JSON named for it: `<name>.json`, `<name>.sealed`,
-  sealed with each server's own key, and files under `<name>/`.
+  sealed with each server's own key, or `<name>.<key>.sealed` where each of
+  several secrets changes on its own, and files under `<name>/`.
   `host.bot(botId)` keeps them in the bot's folder, which the server writing
   the bot writes, and `host.shared` in the folder all the bots share, which
   any server writes. Every server keeps both, as it keeps a bot's folder. The
