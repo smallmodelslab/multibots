@@ -1,0 +1,265 @@
+/* Images and videos in a message: each in its own shape, as large as a
+   message's side of the conversation has room for, and several in rows. */
+.media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.message-group[data-side="end"] .media {
+  justify-content: flex-end;
+}
+
+.media-item {
+  max-width: 100%;
+}
+
+.media-menu {
+  display: block;
+}
+
+.media-thumbnail {
+  background: var(--bubble);
+  border: 0;
+  border-radius: 14px;
+  cursor: zoom-in;
+  display: block;
+  max-height: 340px;
+  max-width: min(100%, 340px);
+  overflow: hidden;
+  padding: 0;
+  position: relative;
+}
+
+.media-thumbnail > :is(img, video) {
+  display: block;
+  height: 100%;
+  max-height: 340px;
+  max-width: 100%;
+  object-fit: cover;
+  width: 100%;
+}
+
+.media.is-many .media-thumbnail {
+  max-height: 160px;
+}
+
+.media.is-many .media-thumbnail > :is(img, video) {
+  max-height: 160px;
+}
+
+.media-play {
+  align-items: center;
+  background: rgb(0 0 0 / 0.5);
+  border-radius: 50%;
+  color: #fff;
+  display: flex;
+  height: 44px;
+  inset: 0;
+  justify-content: center;
+  margin: auto;
+  position: absolute;
+  width: 44px;
+}
+
+/* The viewer, over the whole window and dark in either appearance, as what
+   it shows is the light in it. */
+.viewer {
+  -webkit-app-region: no-drag;
+  background: rgb(18 18 19);
+  color: var(--text);
+  color-scheme: dark;
+  display: flex;
+  flex-direction: column;
+  inset: 0;
+  outline: none;
+  position: fixed;
+  transition: opacity 140ms ease;
+  z-index: 50;
+}
+
+.viewer[data-starting-style],
+.viewer[data-ending-style] {
+  opacity: 0;
+}
+
+.viewer-bar {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  padding: 10px 12px;
+}
+
+.viewer-bar .icon-button {
+  height: 32px;
+  width: 32px;
+}
+
+.viewer-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 24px 24px;
+}
+
+/* In the middle, and from its edge on once larger than the stage. */
+.viewer-item {
+  margin: auto;
+}
+
+.viewer-image {
+  background: none;
+  border: 0;
+  cursor: zoom-in;
+  display: block;
+  padding: 0;
+}
+
+.viewer-image.is-zoomed {
+  cursor: zoom-out;
+}
+
+.viewer-image img,
+.viewer-player video {
+  border-radius: 6px;
+  display: block;
+  max-height: calc(100vh - 52px - 24px - var(--strip, 0px));
+  max-width: calc(100vw - 48px);
+}
+
+.viewer:has(.viewer-strip) {
+  --strip: 60px;
+}
+
+.viewer-stage:has(+ .viewer-strip) {
+  padding-bottom: 0;
+}
+
+.viewer-image.is-zoomed img {
+  border-radius: 0;
+  max-height: none;
+  max-width: none;
+}
+
+.viewer-player {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: auto;
+}
+
+.viewer-player video {
+  max-height: calc(100vh - 52px - 24px - 42px - var(--strip, 0px));
+  min-height: 160px;
+}
+
+.viewer-controls {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  height: 32px;
+}
+
+.viewer-controls .icon-button {
+  height: 32px;
+  width: 32px;
+}
+
+.viewer-time {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-seek {
+  appearance: none;
+  background: linear-gradient(
+      to right,
+      var(--text) calc(var(--played) * 100%),
+      rgb(255 255 255 / 0.24) 0
+    )
+    center / 100% 4px no-repeat;
+  flex: 1;
+  height: 20px;
+  margin: 0;
+  min-width: 80px;
+}
+
+.viewer-seek::-webkit-slider-thumb {
+  appearance: none;
+  background: var(--text);
+  border-radius: 50%;
+  height: 12px;
+  width: 12px;
+}
+
+.viewer-speed {
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  height: 28px;
+  min-width: 40px;
+  padding: 0 8px;
+}
+
+.viewer-speed:hover,
+.viewer-speed[data-popup-open] {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--text);
+}
+
+/* Its menu is apart from it in the page. */
+.viewer-menu {
+  color-scheme: dark;
+}
+
+.viewer-gone {
+  color: var(--text-secondary);
+  margin: auto;
+}
+
+.viewer-strip {
+  display: flex;
+  gap: 6px;
+  height: 84px;
+  overflow-x: auto;
+  padding: 12px 24px 16px;
+  scrollbar-width: none;
+}
+
+.viewer-strip > :first-child {
+  margin-left: auto;
+}
+
+.viewer-strip > :last-child {
+  margin-right: auto;
+}
+
+.viewer-thumbnail {
+  background: rgb(255 255 255 / 0.08);
+  border: 0;
+  border-radius: 6px;
+  flex-shrink: 0;
+  height: 56px;
+  opacity: 0.5;
+  overflow: hidden;
+  padding: 0;
+  transition: opacity 120ms ease;
+  width: 56px;
+}
+
+.viewer-thumbnail:hover,
+.viewer-thumbnail[aria-current] {
+  opacity: 1;
+}
+
+.viewer-thumbnail > * {
+  display: block;
+  height: 100%;
+  object-fit: cover;
+  width: 100%;
+}

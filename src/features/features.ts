@@ -3,6 +3,7 @@ import { draftsWindow } from "./drafts/window";
 import type { WindowFeature } from "./feature";
 import { groupsWindow } from "./groups/window";
 import { handoffsWindow } from "./handoffs/window";
+import { mediaWindow } from "./media/window";
 import { memoryWindow } from "./memory/window";
 import { newbotsWindow } from "./newbots/window";
 import { notificationsWindow } from "./notifications/window";
@@ -25,6 +26,7 @@ export const features: WindowFeature[] = [
   draftsWindow,
   groupsWindow,
   handoffsWindow,
+  mediaWindow,
   memoryWindow,
   newbotsWindow,
   notificationsWindow,

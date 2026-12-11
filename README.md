@@ -371,9 +371,10 @@ detail:
   (a tool's screenshots go to it in a message after the tool's result, and
   ChatGPT's web searches are left out of what it said), and any number of
   a voice's transcription and speech models, as open speech models such as
-  Ming's are served, and models that make the images and videos of its bots. Each list has its own fallback order with ChatGPT in
-  it. Connecting checks the server's `/models` and suggests them, and has a
-  speech model say a word: a bot that picks none of the voices its
+  Ming's are served, and models that make the images and videos of its
+  bots. Each list has its own fallback order with ChatGPT in it, but for
+  videos, which it makes none of. Connecting checks the server's `/models`
+  and suggests them, and has a speech model say a word: a bot that picks none of the voices its
   `/audio/voices` lists speaks in the server's own when it takes a call
   without one, as Ming's does, else in the first it lists or OpenAI's. A
   chat model's context window is the one the user gives it, else the one
@@ -410,6 +411,22 @@ detail:
   the one renewed more often stands. An app only one computer reaches, such as
   its T3 Code or a command, is asked for through it.
 
+- **Images and videos** (`src/runtime/features/media.ts`) are made by bots
+  when asked, from a description, from images in the bot's folder such as
+  those the user attached, or both, in the shapes and lengths Grok Bot
+  offers. Images come from the ChatGPT sign-in (`gpt-image-2`, on the same
+  plan as the bots) or an image model of the user's, videos from a video
+  model of theirs, the first that works of each list. A model served at
+  `api.x.ai` is asked as xAI's API is, and is the only one that takes a last
+  frame and moments between; any other as vLLM-Omni is, OpenAI's fields and
+  the size in pixels. ChatGPT has no field for a shape, so it is told it in
+  words. A bot is given the tool for what its server makes and told why it
+  has none for the rest; Multibots Cloud, on Claude, makes neither. A request
+  a model's content rules turn down goes to no other. Each lands in the
+  library, under `images/` or `videos/`, and in the conversation in its own
+  shape, and opens full screen with the conversation's others
+  (`openViewer` in `src/features/media/viewer.tsx`), to zoom, play, copy and
+  download.
 - **Plugins** (`src/runtime/plugins.ts`) are the apps bots reach through
   [Composio](https://composio.dev), on the user's own Composio API key,
   kept on each server and sealed like the ChatGPT sign-in. The Plugins
