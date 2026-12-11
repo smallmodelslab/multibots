@@ -279,12 +279,10 @@ const quiet = new Set([
   "is_html",
   "link_names",
   "locale",
-  "message_id",
   "mrkdwn",
   "parse",
   "save_to_sent_items",
   "team_id",
-  "thread_id",
   "timezone",
   "to_name",
   "unfurl_links",
@@ -386,7 +384,8 @@ const messageOf = async (
     at[part] = key ?? keys[0]!;
     if (key ? Array.isArray(args[key]) : part === "bcc" || part === "cc")
       lists.push(part);
-    for (const each of keys) delete rest[each];
+    // A tool whose arguments are only guessed at keeps its others, shown.
+    for (const each of shapes[tool] ? keys : [key!]) delete rest[each];
   }
   if (shape.rest) delete rest[shape.rest];
   const text = (part: "body" | "subject") => {
@@ -413,6 +412,7 @@ const messageOf = async (
         )
       : null) ?? {};
   const goesTo = looked.to ?? to;
+  const aboutMail = shape.kind === "email" && Boolean(shape.look);
   const chat = args.chat_id ?? args.channel_id;
   return {
     app: appOf(tool).name,
@@ -430,11 +430,20 @@ const messageOf = async (
         // Whom it goes to, shown as that.
         if (shape === teams && (key === "chat_id" || key === "channel_id"))
           return [];
-        const row = said(key, value);
+        // The email it is about, shown by its subject.
+        if (aboutMail && (key === "message_id" || key === "thread_id"))
+          return [];
+        const row = said(
+          shape === teams && key === "message_id" ? "thread_ts" : key,
+          value,
+        );
         return row ? [row] : [];
       }),
     ],
-    subject: looked.subject ?? text("subject"),
+    subject:
+      looked.subject ??
+      text("subject") ??
+      (aboutMail ? "Couldn't be looked up" : undefined),
     to: goesTo.length
       ? goesTo
       : shape === teams && chat
