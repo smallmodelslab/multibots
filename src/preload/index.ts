@@ -45,8 +45,8 @@ const bridge: Bridge = {
     ipcRenderer.invoke("multibots:open-file", botId, path),
   openFolder: (botId) => ipcRenderer.invoke("multibots:open-folder", botId),
   platform: process.platform,
-  readFile: (botId, path) =>
-    ipcRenderer.invoke("multibots:read-file", botId, path),
+  readFile: (botId, path, most) =>
+    ipcRenderer.invoke("multibots:read-file", botId, path, most),
   ready: () => ipcRenderer.send("multibots:ready"),
   reportError: (error) => ipcRenderer.send("multibots:error", error),
   retryRuntime: () => ipcRenderer.invoke("multibots:retry-runtime"),

@@ -166,10 +166,12 @@ export const botFiles = (
       ),
     // In memory of its own: what goes to the window is all of the memory a
     // view is on, which small buffers share.
-    read: async (botId: string, path: string) =>
-      new Uint8Array(
-        Buffer.concat(await (await find(botId, path)).stream().toArray()),
-      ),
+    read: async (botId: string, path: string, most = Infinity) => {
+      const { size, stream } = await find(botId, path);
+      return new Uint8Array(
+        Buffer.concat(await stream(0, Math.min(size, most)).toArray()),
+      );
+    },
     // Where an app can open it: its copy here, or one in the data folder,
     // which only the user reads, kept until the app starts again.
     toOpen: async (botId: string, path: string) => {

@@ -111,7 +111,11 @@ export type Bridge = Remote<RuntimeMethods> & {
   setChannel: (channel: Channel) => Promise<UpdateState>;
   openFile: (botId: string, path: string) => Promise<void>;
   // A file in a bot's folder as bytes; to only show one, `fileUrl`.
-  readFile: (botId: string, path: string) => Promise<Uint8Array<ArrayBuffer>>;
+  readFile: (
+    botId: string,
+    path: string,
+    most?: number,
+  ) => Promise<Uint8Array<ArrayBuffer>>;
   // Where the page shows it from, such as an image's `src`, in a version, as
   // when it last changed, so one that changed shows anew.
   fileUrl: (botId: string, path: string, version?: number) => string;

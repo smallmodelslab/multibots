@@ -111,6 +111,12 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   // Why an entry's last load failed, what it showed before kept.
   const failure = (key: string) => entries.get(key)?.failure ?? null;
 
+  // Whether an entry has loaded, or failed to.
+  const settled = (key: string) => {
+    const entry = entries.get(key);
+    return Boolean(entry && (entry.loaded || entry.failure));
+  };
+
   // Changes a cached value at once, ahead of what the servers will say.
   const patch = <T>(key: string, change: (value: T) => T) => {
     const entry = entries.get(key);
@@ -150,5 +156,5 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
     }
   };
 
-  return { changed, failure, get, patch, refresh, watch };
+  return { changed, failure, get, patch, refresh, settled, watch };
 };

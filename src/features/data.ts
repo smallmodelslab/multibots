@@ -162,8 +162,8 @@ export const useWhiteboard = (botId: string) =>
 // A feature's commands, as its window asks them, about a bot or about none:
 // `call` asks one now, of the server `hostId` names when given, and `use`
 // shows what one answers, asked again whenever its server says that changed;
-// undefined until it is known. `useFailure` says why it could not be read the
-// last time.
+// undefined until it is known, which `useSettled` says it is, or that it could
+// not be had. `useFailure` says why it could not be read the last time.
 export const featureClient = <C extends FeatureCommands>(feature: string) => ({
   call: <K extends keyof C & string>(
     name: K,
@@ -185,4 +185,16 @@ export const featureClient = <C extends FeatureCommands>(feature: string) => ({
     input: C[K]["input"],
     botId?: string,
   ) => useFailure(featureKey(feature, name, botId ?? null, input)),
+  useSettled: <K extends keyof C & string>(
+    name: K,
+    input: C[K]["input"],
+    botId?: string,
+  ) => {
+    const key = featureKey(feature, name, botId ?? null, input);
+    const subscribe = useCallback(
+      (listener: () => void) => store.watch(key, listener),
+      [key],
+    );
+    return useSyncExternalStore(subscribe, () => store.settled(key));
+  },
 });

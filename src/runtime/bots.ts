@@ -1935,7 +1935,9 @@ export class Bots {
 
   private async files(botId: string): Promise<BotFile[]> {
     const root = this.folder(botId, "files");
-    const found: BotFile[] = [];
+    // What the user sent takes no room from what the bot keeps.
+    const sentIn = this.folder(botId, "files", "attachments") + sep;
+    const found = { kept: [] as BotFile[], sent: [] as BotFile[] };
     const walk = async (dir: string) => {
       for (const entry of await this.options.disk
         .entries(dir)
@@ -1944,9 +1946,11 @@ export class Bots {
           continue;
         const path = join(dir, entry.name);
         if (entry.isDirectory()) await walk(path);
-        else if (entry.isFile() && found.length < 500) {
+        else if (entry.isFile()) {
+          const some = path.startsWith(sentIn) ? found.sent : found.kept;
+          if (some.length >= 500) continue;
           const info = await this.options.disk.lstat(path);
-          found.push({
+          some.push({
             modifiedAt: info.mtimeMs,
             // "/" between folders on every system, as replication sends.
             path: relative(root, path).split(sep).join("/"),
@@ -1956,7 +1960,9 @@ export class Bots {
       }
     };
     await walk(root);
-    return found.sort((a, b) => b.modifiedAt - a.modifiedAt);
+    return [...found.kept, ...found.sent].sort(
+      (a, b) => b.modifiedAt - a.modifiedAt,
+    );
   }
 
   handle<K extends Command["type"]>(

@@ -563,8 +563,10 @@ const start = () => {
   act("open-file", async (botId: string, path: string) =>
     openPath(await files.toOpen(botId, path)),
   );
-  ipcMain.handle("multibots:read-file", (_event, botId: string, path: string) =>
-    files.read(botId, path),
+  ipcMain.handle(
+    "multibots:read-file",
+    (_event, botId: string, path: string, most?: number) =>
+      files.read(botId, path, most),
   );
   act("save-files", files.save);
 
