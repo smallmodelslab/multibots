@@ -17,6 +17,8 @@ const pages = [
   { source: "ai-agent-webhooks/index.html", title: "Routines" },
   { source: "grok-bot-alternative/index.html", title: "vs Grok Bot" },
   { source: "privacy/index.html", title: "Privacy" },
+  // Opens the app, for links to it; not a page to find.
+  { source: "open/index.html", unlisted: true },
 ].map((page) => ({
   ...page,
   path: `/${page.source.replace(/index\.html$/, "")}`,
@@ -26,8 +28,8 @@ const pages = [
 const sitemap: Plugin = {
   name: "sitemap",
   generateBundle() {
-    const urls = pages.map(
-      ({ path }) => `  <url><loc>${origin}${path}</loc></url>`,
+    const urls = pages.flatMap(({ path, unlisted }) =>
+      unlisted ? [] : [`  <url><loc>${origin}${path}</loc></url>`],
     );
     this.emitFile({
       type: "asset",

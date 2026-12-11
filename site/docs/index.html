@@ -151,12 +151,44 @@
           Grok Bot.
         </p>
 
+        <h2 id="notifications">Notifications</h2>
+        <p>
+          Multibots notifies you when a bot answers, or waits for you to decide
+          something, while its chat isn't in front of you. Click the
+          notification to open the bot. With several computers, you are notified
+          on the one you are using. Multibots must be open there; on a Mac, its
+          window can be closed.
+        </p>
+        <p>
+          To silence one bot, turn off Notifications in its Details, or ask the
+          bot to. Your system's settings can silence them all.
+        </p>
+
+        <h2 id="links">Links to a bot</h2>
+        <p>
+          Right-click a bot in the sidebar and choose Copy link. The link opens
+          that bot's chat, on any of your computers with Multibots. Add a
+          message to it, and the message is put in the box for you to send:
+        </p>
+        <pre><code>https://multibots.ca/open/#id=BOT&amp;text=Plan%20my%20day</code></pre>
+        <p>
+          The message is at most 1,000 characters, each space written as %20.
+          What comes after the # stays on your computer. Where an app takes
+          links of other apps, such as Shortcuts, this one skips the browser:
+        </p>
+        <pre><code>multibots://app/v1/prompt?id=BOT&amp;text=Plan%20my%20day</code></pre>
+        <p>Without an id, the link opens the bot you had open last.</p>
+
         <h2 id="permissions">Permissions on macOS</h2>
         <p>macOS asks you to allow these the first time each is needed:</p>
         <ul>
           <li>
             <strong>Local Network</strong>, to reach Multibots on your other
             computers. Until it is allowed, they cannot connect.
+          </li>
+          <li>
+            <strong>Notifications</strong>, so Multibots can tell you when a bot
+            answers or waits for you.
           </li>
           <li>
             <strong>Microphone</strong>, when you start a voice chat with a bot.
@@ -170,8 +202,8 @@
           </li>
         </ul>
         <p>
-          You can change any of them later in System Settings, under Privacy
-          &amp; Security.
+          You can change these later in System Settings: Notifications under its
+          own name, the others under Privacy &amp; Security.
         </p>
 
         <h2 id="computers">Connect your computers</h2>

@@ -1,0 +1,80 @@
+/* One thing to do, in the middle of the page. */
+body {
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  padding: 1.5rem;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+
+main {
+  max-width: 32rem;
+  text-align: center;
+}
+
+h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.2rem, 5vw, 3rem);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+/* What the link puts in the message box. */
+blockquote {
+  max-height: 40svh;
+  margin: 1.5rem 0 0;
+  overflow-y: auto;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+p {
+  margin: 2rem 0 0;
+}
+
+.computer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem 1.75rem;
+}
+
+[data-platform="mobile"] .computer,
+:root:not([data-platform="mobile"]) .phone {
+  display: none;
+}
+
+a {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+a:active {
+  color: var(--muted);
+}
+
+.button {
+  padding: 0.85em 1.5em;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 550;
+  text-decoration: none;
+  transition: background 150ms;
+}
+
+.button:hover,
+.button:active {
+  background: color-mix(in srgb, var(--ink) 85%, var(--paper));
+  color: var(--paper);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
