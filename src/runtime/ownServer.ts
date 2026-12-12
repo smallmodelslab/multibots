@@ -104,9 +104,11 @@ export const request = async (
   if (!response.ok) {
     const body = await response.text();
     throw new Refused(
-      response.status === 401 || response.status === 403
-        ? `${host} turned the key down (${response.status}).`
-        : `${host} answered ${response.status}: ${body.slice(0, 200)}`,
+      response.status === 401
+        ? `${host} turned the key down (401).`
+        : response.status === 403
+          ? `${host} refused that (403): ${body.slice(0, 200)}`
+          : `${host} answered ${response.status}: ${body.slice(0, 200)}`,
       response.status,
       body,
     );
