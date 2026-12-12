@@ -19,6 +19,7 @@ import { daysAgo } from "../../shared/preview";
 import { featureKey } from "../../shared/store";
 import { Section } from "../bots/Section";
 import { bridge, messageOf, patch, refresh, useAppState } from "../data";
+import { useRevealAsked } from "../open";
 import type { LibraryItem } from "../feature";
 import { Hint, Overflowing } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";
@@ -185,6 +186,10 @@ const Group = ({
   title: string;
 } & Omit<Parameters<typeof Row>[0], "item">) => {
   const [shown, setShown] = useState(step);
+  // Down to one searched for, which shows once drawn.
+  const asked = useRevealAsked();
+  const at = items.findIndex(({ id }) => id === asked);
+  if (at >= shown) setShown(Math.ceil((at + 1) / step) * step);
   return (
     <Section title={title}>
       <ul className="library-rows">
@@ -212,6 +217,7 @@ const Listed = ({ bot, items }: { bot: Bot; items: Item[] }) => {
   const kept = library.use("pins", null, bot.id);
   const settled = library.useSettled("pins", null, bot.id);
   const [filter, setFilter] = useState<Filter>("all");
+  const asked = useRevealAsked();
   const isPinned = ({ id }: Item) => kept?.includes(id) ?? false;
   const onPin = (id: string, pinned: boolean) => {
     // Shown at once, ahead of its server.
@@ -247,6 +253,13 @@ const Listed = ({ bot, items }: { bot: Bot; items: Item[] }) => {
         on === "all" || (on === "pinned" ? isPinned(item) : item.type === on),
     )
     .toSorted((a, b) => b.at - a.at);
+  // One searched for, which the filter on hides.
+  if (
+    on !== "all" &&
+    items.some(({ id }) => id === asked) &&
+    !of.some(({ id }) => id === asked)
+  )
+    setFilter("all");
   const now = Date.now();
   const rest = of.filter((item) => !isPinned(item));
   const within = (from: number, to: number) =>
