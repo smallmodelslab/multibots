@@ -350,8 +350,9 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
   // What the chats have is still of the words before: Enter waits for what
   // they have of these.
   const stale = query !== "" && answer?.query !== query;
+  // All but what the chats answer with is known here.
   const isHere = (row: Row | undefined) =>
-    row?.group === "Bots" || row?.group === "Actions";
+    row !== undefined && !(row.group in shownOf);
   const enter = useEffectEvent(() => {
     setEntered(null);
     take(rows[0]);

@@ -18,7 +18,8 @@ export const useFoundGroups: NonNullable<WindowFeature["found"]> = (
     return query.in([name, ...names].join(" "))
       ? [
           {
-            detail: names.join(", "),
+            // One without a name is titled by its members already.
+            detail: group.name ? names.join(", ") : undefined,
             group: "Group chats",
             icon: <GroupAvatar bots={members} size={24} />,
             key: group.id,

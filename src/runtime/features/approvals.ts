@@ -123,7 +123,11 @@ const shown = (value: unknown): string => {
 
 const entries = (given: object) =>
   Object.entries(given)
-    .filter(([, value]) => value !== undefined)
+    // Nor has an empty list a row, such as nobody copied.
+    .filter(
+      ([, value]) =>
+        value !== undefined && !(Array.isArray(value) && !value.length),
+    )
     .map(([key, value]) => ({ label: words(key), value: shown(value) }));
 
 // Tools that run a command, which goes by what the user chose for its
