@@ -20,6 +20,9 @@ export type Listener = {
 const heldLimit = 100;
 const heldBytes = 1024 * 1024;
 const holdMs = 7 * 24 * 60 * 60_000;
+// How long a computer that starts to listen waits for a cloud to take the
+// request it is being handed.
+const handOverWaitMs = 10_000;
 // How long until a cloud that could not take a request is handed it again.
 const againMs = 60_000;
 const idleMs = 30 * 24 * 60 * 60_000;
@@ -232,8 +235,17 @@ export class Hook extends DurableObject<Env> {
     } satisfies Registered);
     await this.ctx.storage.delete("cloud");
     // A request the cloud is being handed now is its own once it takes it,
-    // so it isn't sent here too.
-    await this.handing;
+    // so it isn't sent here too: this waits for that, a while at most, as a
+    // cloud may not answer. A cloud that listened meanwhile came later, and
+    // listens in this one's place.
+    const until = Date.now() + handOverWaitMs;
+    while (this.handing && Date.now() < until)
+      await Promise.race([
+        this.handing,
+        new Promise((done) => setTimeout(done, until - Date.now())),
+      ]);
+    if (await this.ctx.storage.get("cloud"))
+      return new Response("Another listener took over.", { status: 409 });
     for (const socket of this.ctx.getWebSockets())
       socket.close(1000, "Another listener took over.");
     const { 0: client, 1: server } = new WebSocketPair();
