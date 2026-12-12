@@ -8,8 +8,9 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/features/ui/tooltip";
 
 // What a control does, shown when it is hovered or focused; with no label,
-// the control alone. The control still needs a name of its own (its text,
-// or an aria-label), as the hint is only seen.
+// none. The control still needs a name of its own (its text, or an
+// aria-label), as the hint is only seen. It is the same control with a label
+// or without, so one focused keeps its focus as its hint comes and goes.
 export const Hint = ({
   children,
   label,
@@ -20,18 +21,20 @@ export const Hint = ({
   label: ReactNode;
   shortcut?: string;
   side?: "top" | "bottom" | "left" | "right";
-}) =>
-  label === null || label === undefined || label === "" ? (
-    children
-  ) : (
+}) => {
+  const none = label === null || label === undefined || label === "";
+  return (
     <Tooltip>
-      <TooltipTrigger render={children} />
-      <TooltipContent side={side}>
-        {label}
-        {shortcut ? <span className="hint-shortcut">{shortcut}</span> : null}
-      </TooltipContent>
+      <TooltipTrigger disabled={none} render={children} />
+      {none ? null : (
+        <TooltipContent side={side}>
+          {label}
+          {shortcut ? <span className="hint-shortcut">{shortcut}</span> : null}
+        </TooltipContent>
+      )}
     </Tooltip>
   );
+};
 
 // Text that, when cut short to fit (by `className`), shows the whole of
 // itself on hover, and only then.
