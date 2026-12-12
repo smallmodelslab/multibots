@@ -2112,28 +2112,35 @@ export class Bots {
   private async files(botId: string): Promise<BotFile[]> {
     const root = this.folder(botId, "files");
     // The newest 500 the bot keeps, and as many of what the user sent, which
-    // takes no room from them.
+    // takes no room from them, of the first 5,000 files found, so a folder
+    // with a cloned repository in it doesn't slow every look. A file gone
+    // between being listed and looked at is left out.
     const sentIn = this.folder(botId, "files", "attachments") + sep;
     const found = { kept: [] as BotFile[], sent: [] as BotFile[] };
+    let left = 5000;
     const walk = async (dir: string) => {
-      for (const entry of await this.options.disk
-        .entries(dir)
-        .catch(() => [])) {
-        if (entry.name.startsWith(".") || entry.name === "node_modules")
-          continue;
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) await walk(path);
-        else if (entry.isFile()) {
-          const some = path.startsWith(sentIn) ? found.sent : found.kept;
-          const info = await this.options.disk.lstat(path);
-          some.push({
+      const entries = (
+        await this.options.disk.entries(dir).catch(() => [])
+      ).filter(({ name }) => !name.startsWith(".") && name !== "node_modules");
+      const files = entries
+        .filter((entry) => entry.isFile())
+        .slice(0, Math.max(left, 0));
+      left -= files.length;
+      await Promise.all(
+        files.map(async ({ name }) => {
+          const path = join(dir, name);
+          const info = await this.options.disk.lstat(path).catch(() => null);
+          if (!info) return;
+          (path.startsWith(sentIn) ? found.sent : found.kept).push({
             modifiedAt: info.mtimeMs,
             // "/" between folders on every system, as replication sends.
             path: relative(root, path).split(sep).join("/"),
             size: info.size,
           });
-        }
-      }
+        }),
+      );
+      for (const entry of entries)
+        if (left > 0 && entry.isDirectory()) await walk(join(dir, entry.name));
     };
     await walk(root);
     const newest = (files: BotFile[]) =>
