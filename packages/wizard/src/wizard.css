@@ -291,3 +291,32 @@
 .wizard-next {
   min-width: 76px;
 }
+
+/* With less motion, it fades in place: nothing slides, grows or shakes. */
+@media (prefers-reduced-motion: reduce) {
+  .wizard[data-starting-style],
+  .wizard[data-ending-style],
+  .wizard-choice:active,
+  .wizard-choice:has(:checked) .icon {
+    transform: none;
+  }
+
+  .wizard-step {
+    animation-name: wizard-fade;
+  }
+
+  .wizard-error {
+    animation: none;
+  }
+
+  .wizard-step:has(.wizard-name)::after,
+  .wizard-dots span {
+    transition-property: background;
+  }
+}
+
+@keyframes wizard-fade {
+  from {
+    opacity: 0;
+  }
+}

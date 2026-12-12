@@ -106,6 +106,24 @@
   transition: grid-template-columns 280ms var(--ease);
 }
 
+/* With less motion, the details column and what pops up, as dialogs,
+   menus and hints, appear in place: they fade, and nothing grows or
+   slides. */
+@media (prefers-reduced-motion: reduce) {
+  .app {
+    transition: none;
+  }
+
+  * {
+    --tw-enter-scale: 1 !important;
+    --tw-enter-translate-x: 0 !important;
+    --tw-enter-translate-y: 0 !important;
+    --tw-exit-scale: 1 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-exit-translate-y: 0 !important;
+  }
+}
+
 .app.has-details {
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(
       --details-width
