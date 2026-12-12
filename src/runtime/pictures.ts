@@ -106,8 +106,38 @@ const videoSize = (data: Buffer) => {
   return null;
 };
 
+// An SVG's size, as its root says: its width and height in pixels, or its
+// viewBox's, whose shape gives the one left out.
+const svgSize = (data: Buffer) => {
+  const root = /<svg\b[^>]*>/i.exec(data.toString("utf8", 0, 4096))?.[0];
+  if (!root) return null;
+  const attribute = (name: string) =>
+    new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(root)?.[1];
+  const pixels = (value: string | undefined) => {
+    const number = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/.exec(value ?? "")?.[1];
+    return number ? Number(number) : null;
+  };
+  const box = (attribute("viewBox") ?? "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  const [boxWidth, boxHeight] =
+    box.length === 4 && box[2]! > 0 && box[3]! > 0 ? [box[2]!, box[3]!] : [];
+  let width = pixels(attribute("width"));
+  let height = pixels(attribute("height"));
+  if (boxWidth && boxHeight) {
+    if (width && !height) height = (width * boxHeight) / boxWidth;
+    else if (height && !width) width = (height * boxWidth) / boxHeight;
+    else if (!width && !height) [width, height] = [boxWidth, boxHeight];
+  }
+  return width && height
+    ? { height: Math.round(height), width: Math.round(width) }
+    : null;
+};
+
 // How large an image or a video is shown, in pixels, when its bytes say.
 export const sizeOf = (data: Buffer) => {
-  const { height, width } = pictureOf(data) ?? videoSize(data) ?? {};
+  const { height, width } =
+    pictureOf(data) ?? videoSize(data) ?? svgSize(data) ?? {};
   return width && height ? { height, width } : null;
 };
