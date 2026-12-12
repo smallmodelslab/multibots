@@ -139,11 +139,11 @@ const SkillsSection = ({ bot }: { bot: Bot }) => {
   if (!library?.length || !(choices || hold)) return null;
   return (
     <Section title="Skills">
-      <ul className="m-0 -ml-2 flex list-none flex-col gap-1 p-0">
+      <ul className="boxed boxed-switches">
         {library.map((skill) => {
           const on = hasSkill(skill, choices ?? {});
           return (
-            <li className="flex items-center gap-2" key={skill.id}>
+            <li key={skill.id}>
               <SkillDialog skill={skill} />
               <Hint label={hold}>
                 <Switch

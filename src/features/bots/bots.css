@@ -359,6 +359,38 @@ input.details-name:focus {
   border-color: var(--focus);
 }
 
+/* Rows that belong together, in one box with a line between each. */
+.boxed {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  list-style: none;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.boxed > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.boxed > * {
+  padding: 9px 12px;
+}
+
+/* Rows that each open something, as a bot's routines and skills: the row
+   lights as a whole, the switch at its end. */
+.boxed-switches > li {
+  align-items: center;
+  background: var(--background-0);
+  display: flex;
+  padding: 0 12px 0 0;
+}
+
+.boxed-switches .details-row {
+  border-radius: 0;
+  padding: 9px 12px;
+}
+
 .details-row {
   align-items: center;
   background: transparent;

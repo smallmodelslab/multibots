@@ -1,34 +1,3 @@
-/* Rows that belong together, in one box with a line between each. */
-.routine-group {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  list-style: none;
-  margin: 0;
-  overflow: hidden;
-  padding: 0;
-}
-
-.routine-group > * + * {
-  border-top: 1px solid var(--border);
-}
-
-.routine-group > * {
-  padding: 9px 12px;
-}
-
-/* A bot's routines: the row lights as a whole, the switch at its end. */
-.routine-list > li {
-  align-items: center;
-  background: var(--background-0);
-  display: flex;
-  padding: 0 12px 0 0;
-}
-
-.routine-list .details-row {
-  border-radius: 0;
-  padding: 9px 12px;
-}
-
 /* A routine, opened: its name above and what can be done with it below stay
    while the rest scrolls between. */
 .wizard:has(> .routine) {

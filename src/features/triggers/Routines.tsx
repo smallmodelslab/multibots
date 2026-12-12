@@ -148,7 +148,7 @@ const Routines = ({
   if (!detail.routines.length) return null;
   return (
     <Section title="Routines">
-      <ul className="routine-group routine-list">
+      <ul className="boxed boxed-switches">
         {detail.routines.map((routine) => (
           <RoutineRow
             bot={bot}
@@ -268,7 +268,7 @@ const RoutineDialog = ({
             </p>
           </Section>
           <Section title="When to run">
-            <ul className="routine-group">
+            <ul className="boxed">
               {triggersOf(routine).map((trigger, index) => {
                 const { narrowed, text } = describeOne(
                   trigger,
@@ -374,7 +374,7 @@ const RunHistory = ({ runs }: { runs: RoutineRun[] }) => {
   const [whole, setWhole] = useState(false);
   return (
     <Section title="Run history">
-      <ul className="routine-group">
+      <ul className="boxed">
         {(whole ? runs : runs.slice(0, newest)).map((run) => (
           <li className="routine-line" key={run.id}>
             {running(run) ? (
@@ -442,7 +442,7 @@ const WebhookFields = ({
     }).catch((error: unknown) => toastError(messageOf(error)));
   return (
     <>
-      <div className="routine-group routine-fields">
+      <div className="boxed routine-fields">
         <div>
           <span className="text-muted-foreground">Sender</span>
           <Select
