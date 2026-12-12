@@ -199,8 +199,9 @@ detail:
   again.
 - **Routines** are the bot's own instructions with what starts them, up to
   eight triggers each: times, a webhook, what a feature says happened, and a
-  watch, which looks at a page, a tool's answer or a command's output on an
-  interval, with no model, and starts the routine once that changes
+  watch, which looks at a page, the answer of a tool that only reads, or a
+  command's output on an interval, with no model, and starts the routine once
+  that changes
   (`src/runtime/features/triggers.ts`). What is there at the first look counts
   as seen, and so does what changes while the routine is paused. A trigger but
   a time may be narrowed, to what meets conditions on its fields, and to what
