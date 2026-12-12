@@ -106,17 +106,20 @@ const words = (name: string) => {
   return said.charAt(0).toUpperCase() + said.slice(1);
 };
 
-const shown = (value: unknown): string =>
-  typeof value === "string"
-    ? value
-    : value !== null && typeof value === "object" && !Array.isArray(value)
-      ? Object.entries(value)
-          .map(
-            ([key, each]) =>
-              `${words(key)}: ${typeof each === "string" ? each : JSON.stringify(each)}`,
-          )
-          .join("\n")
-      : JSON.stringify(value, null, 2);
+const shown = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  // A list of names, such as whom it goes to.
+  if (Array.isArray(value) && value.every((each) => typeof each === "string"))
+    return value.join(", ");
+  if (value !== null && typeof value === "object" && !Array.isArray(value))
+    return Object.entries(value)
+      .map(
+        ([key, each]) =>
+          `${words(key)}: ${typeof each === "string" ? each : JSON.stringify(each)}`,
+      )
+      .join("\n");
+  return JSON.stringify(value, null, 2);
+};
 
 const entries = (given: object) =>
   Object.entries(given)
