@@ -123,6 +123,10 @@ const entries = (given: object) =>
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => ({ label: words(key), value: shown(value) }));
 
+// Tools that run a command, which goes by what the user chose for its
+// computer. One with secrets runs only on this server.
+const commanding = new Set(["shell", "shell_with_secrets"]);
+
 // What an action is done with, as its card shows it, and what it is in a few
 // words when no review says better.
 const described = (
@@ -135,6 +139,11 @@ const described = (
     return {
       action: `Run a command on ${computer}`,
       inputs: [{ label: "Command", value: String(given.command) }],
+    };
+  if (tool === "shell_with_secrets")
+    return {
+      action: `Run a command with secrets on ${here}`,
+      inputs: entries({ command: given.command, secrets: given.secrets }),
     };
   if (tool === "computer")
     return {
@@ -227,7 +236,7 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
   const { computer } = (action.input ?? {}) as { computer?: string };
   // Another computer is known by its name alone here.
   const at = computer ? { name: computer } : { id: host.id, name: host.name };
-  const may = action.tool === "shell" ? mayOn(settings, at) : "always";
+  const may = commanding.has(action.tool) ? mayOn(settings, at) : "always";
   if (may === "never")
     return {
       refuse: `The user lets no bot run commands on ${at.name}. Don't get around it another way; tell them if it is needed.`,
@@ -275,7 +284,7 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
     const until = run.asked() === null ? Date.now() + backgroundMs : undefined;
     const said = described(action, host.name);
     // The review's words may leave out which computer it is on.
-    const on = approval.action && (action.tool === "shell" || computer);
+    const on = approval.action && (commanding.has(action.tool) || computer);
     const data: Approval = {
       ...said,
       ...approval,

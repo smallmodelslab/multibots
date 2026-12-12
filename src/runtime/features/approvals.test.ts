@@ -632,6 +632,23 @@ test("a computer's own setting comes before the review, and stands without it", 
     await say("Again");
     await rested(one, botId, 4);
     assert.deepEqual(commands, ["ls"]);
+    // Nor with secrets from the vault.
+    await one.bots.handle({
+      feature: "vault",
+      input: { description: "", name: "TOKEN", value: "t0ken" },
+      name: "saveSecret",
+      type: "feature",
+    });
+    said.push(
+      {
+        input: { command: "ls", secrets: ["TOKEN"] },
+        tool: "shell_with_secrets",
+      },
+      "None.",
+    );
+    await say("With the token");
+    await rested(one, botId, 5);
+    assert.deepEqual(commands, ["ls"]);
 
     // Nor as a routine's check, which runs with no review.
     said.push({
@@ -651,7 +668,7 @@ test("a computer's own setting comes before the review, and stands without it", 
       tool: "set_routine",
     });
     await say("Watch the rows");
-    const { routines } = await rested(one, botId, 5);
+    const { routines } = await rested(one, botId, 6);
     assert.deepEqual(routines, []);
     assert.deepEqual(commands, ["ls"]);
 
@@ -664,7 +681,7 @@ test("a computer's own setting comes before the review, and stands without it", 
     });
     said.push(run("rm -r March"));
     await say("Delete March");
-    await rested(one, botId, 6);
+    await rested(one, botId, 7);
     assert.deepEqual(commands, ["ls", "rm -r March"]);
   } finally {
     await one.bots.close();
