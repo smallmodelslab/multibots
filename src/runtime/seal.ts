@@ -15,7 +15,7 @@ import { magic, openWith, sealWith } from "./sealed";
 // its sign-in; one whose keyring is locked or failing is refused instead,
 // and nothing sealed with a key is ever written again without it.
 
-// A file that starts with `{` is unsealed JSON; any other that isn't sealed
+// A file that is JSON, of any value, is unsealed; any other that isn't sealed
 // as ./sealed.ts does was sealed by the Multibots app before the runtime, with
 // Electron's safeStorage, which only that app opens (`handedOver`).
 
@@ -205,7 +205,7 @@ const keySealed = async () => {
   const found: string[] = [];
   for (const path of await sealedFiles(home)) {
     const saved = await readFile(join(home, path)).catch(() => null);
-    if (saved?.subarray(0, magic.length).equals(magic)) found.push(path);
+    if (saved && keySealedBytes(saved)) found.push(path);
   }
   return found;
 };
@@ -248,23 +248,36 @@ const seal = async (file: string, text: string) => {
   const key = await sealingKey();
   if (key) return sealWith(key, text);
   const saved = await readFile(file).catch(() => null);
-  if (saved?.subarray(0, magic.length).equals(magic))
+  if (saved && keySealedBytes(saved))
     throw new Error(`${file} was sealed with a keyring, so it stays sealed.`);
   return Buffer.from(text);
+};
+
+const keySealedBytes = (saved: Buffer) =>
+  saved.subarray(0, magic.length).equals(magic);
+// What unsealed JSON holds, or undefined for bytes that aren't that.
+const plain = (saved: Buffer): { value: unknown } | undefined => {
+  try {
+    return { value: JSON.parse(saved.toString()) };
+  } catch {
+    return undefined;
+  }
 };
 
 // Whether a file's bytes were sealed by the Multibots app before the
 // runtime: neither JSON nor sealed here.
 export const sealedByApp = (saved: Buffer) =>
-  saved[0] !== 0x7b && !saved.subarray(0, magic.length).equals(magic);
+  !keySealedBytes(saved) && !plain(saved);
 
 // What a sealed file holds, from its bytes.
 export const unseal = async <T>(saved: Buffer) => {
-  if (saved[0] === 0x7b) return JSON.parse(saved.toString()) as T;
-  if (sealedByApp(saved))
+  if (!keySealedBytes(saved)) {
+    const json = plain(saved);
+    if (json) return json.value as T;
     throw new Error(
       "This was sealed by the Multibots app. Open Multibots to hand it over.",
     );
+  }
   const key = await sealingKey();
   if (!key) throw new Error("This computer's keychain is gone.");
   return JSON.parse(openWith(key, saved)) as T;
