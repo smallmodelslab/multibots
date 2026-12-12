@@ -166,12 +166,13 @@ const replace = async (host: FeatureHost, botId: string, id: string) => {
 };
 
 const drafts = async (message: Outgoing, run: Run) => {
-  const { files = [], replaces, ...written } = message;
+  const { files = [], replaces, waits, ...written } = message;
   const { botId, host } = run;
   const found = await filesOf(run, files);
   if (replaces) await replace(host, botId, replaces);
   // One the user would be asked about waits for them too.
   if (
+    !waits &&
     (await direct(run)) &&
     (await run.allows("send_message", { ...written, files }))
   ) {

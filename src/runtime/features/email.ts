@@ -286,6 +286,8 @@ const mailTools = (run: Run, address: string) => ({
                 ]
               : []),
           ],
+          // Reviewed once, here: not again as a message with drafts off.
+          waits: true,
         });
       return deliver(host, `${run.botId} ${byUser}`, {
         ...letter,

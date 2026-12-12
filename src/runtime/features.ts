@@ -92,11 +92,14 @@ export type Outgoing = Written & {
   files?: string[];
   // The draft it is written in place of, by its id, dropped if it still waits.
   replaces?: string;
+  // It waits for the user as a draft even where the bot's messages go out at
+  // once: its feature already had it reviewed, and the user is to see it.
+  waits?: true;
 };
 
 // One as it is sent: as the user left it, with its files as they reviewed
 // them, and an id that stays the same however often this one is sent.
-export type Sent = Omit<Outgoing, "files" | "replaces"> & {
+export type Sent = Omit<Outgoing, "files" | "replaces" | "waits"> & {
   id: string;
   files: { data: Buffer; name: string; type: string }[];
 };
@@ -390,7 +393,6 @@ export type Run = {
   show: (files: Attachment[], text: string) => Promise<void>;
 };
 
-// A call of one of a run's tools, before it runs.
 // A call as the user knows it: what it does, in a few words, and what it is
 // done with.
 export type Shown = {
@@ -398,6 +400,7 @@ export type Shown = {
   inputs: { label: string; value: string }[];
 };
 
+// A call of one of a run's tools, before it runs.
 export type Action = {
   tool: string;
   input: unknown;

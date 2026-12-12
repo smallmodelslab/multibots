@@ -6,6 +6,7 @@ import { defineFeature } from "../features";
 import { relay } from "../relay";
 import { approvals } from "./approvals";
 import { bot, folder, rested, server, started } from "../rig";
+import { draftsFeature } from "./drafts";
 import { email } from "./email";
 
 // The bots' email from claiming an address to answering what comes for it,
@@ -201,5 +202,71 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
     ],
   );
   assert.equal(drafts.length, 1);
+  await at.bots.close();
+});
+
+test("a mail its review asks about waits as a draft where the bot's drafts are off", async () => {
+  holder = null;
+  letters.length = 0;
+  const says: Parameters<typeof server>[0]["says"] = [];
+  const asked: string[] = [];
+  const at = await started(
+    server({
+      asked,
+      dir: await folder(),
+      features: [email, approvals, draftsFeature],
+      says,
+    }),
+  );
+  const { id: botId } = await at.bots.handle(bot("Rose"));
+  await at.bots.handle({
+    feature: "email",
+    input: { name: "rosebots" },
+    name: "claim",
+    type: "feature",
+  });
+  await at.bots.handle({
+    botId,
+    feature: "drafts",
+    input: { off: true },
+    name: "setOff",
+    type: "feature",
+  });
+
+  says.push(
+    {
+      input: {
+        body: "The numbers.",
+        subject: "Numbers",
+        to: ["eve@elsewhere.example"],
+      },
+      tool: "send_email",
+    },
+    JSON.stringify({
+      action: "Email Eve",
+      verdict: "ask",
+      why: "You named nobody.",
+    }),
+    "It waits for you.",
+  );
+  await at.bots.handle({
+    botId,
+    text: "Deal with my inbox",
+    type: "bot.send",
+    uploads: [],
+  });
+  const detail = await rested(at, botId, 1);
+  // Reviewed once: not again as a message, which could let it out unseen.
+  assert.equal(
+    asked.filter((each) => each.includes("The action to check")).length,
+    1,
+  );
+  assert.equal(letters.length, 0);
+  assert.deepEqual(
+    detail.messages
+      .flatMap(({ cards = [] }) => cards)
+      .map(({ kind, state }) => `${kind}:${state}`),
+    ["outgoing:waiting"],
+  );
   await at.bots.close();
 });

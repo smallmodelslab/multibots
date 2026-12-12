@@ -875,7 +875,8 @@ export const notesWindow: WindowFeature = {
 - **A message to someone**, such as an email or a chat message, goes out with
   `run.send(message)`, never by a tool of the feature's own: it waits in the
   conversation as a draft the user can change and send, or goes out at once
-  for a bot whose drafts they turned off. The feature says how it is sent
+  for a bot whose drafts they turned off (never one sent with `waits`, which
+  its feature already had reviewed). The feature says how it is sent
   under a name in its `sends`, which is given the message as the user left it,
   the bytes of its files as they reviewed them, and an id that is the same
   however often that message is sent. It settles once the message is sent, and
