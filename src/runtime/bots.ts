@@ -2252,9 +2252,10 @@ export class Bots {
           this.options.webhooks.delete(command.botId, bot.multiwork);
         this.bots.delete(command.botId);
         this.listen();
+        // Gone from the list at once, not once every other server has it.
+        this.options.onChange(null);
         await this.features.deleted(command.botId);
         await this.options.replica.delete(command.botId);
-        this.options.onChange(null);
         return null;
       }
       case "bot.send":
