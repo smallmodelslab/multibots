@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { sharedId, type Bot } from "@wrkrsh/multibots-runtime";
 import { groupName, type GroupMessage } from "../../shared/features/groups";
-import { previewOf } from "../../shared/preview";
+import { previewOf, quoteOf } from "../../shared/preview";
 import { BotAvatar } from "../bots/BotAvatar";
 import { excerpt, Sent } from "../bots/Conversation";
 import { FileCard } from "../bots/FileCard";
@@ -337,7 +337,7 @@ export const GroupChat = ({
           replied
             ? [
                 {
-                  detail: excerpt(previewOf(replied.text)),
+                  detail: excerpt(previewOf(quoteOf(replied))),
                   key: replied.id,
                   name: `Replying to ${replied.from?.name ?? state.user}`,
                   onRemove: () => setReplied(null),
@@ -377,7 +377,7 @@ export const GroupChat = ({
                 from: replied.from,
                 messageId: replied.id,
                 role: replied.role,
-                text: replied.text,
+                text: quoteOf(replied),
               },
             }),
           });

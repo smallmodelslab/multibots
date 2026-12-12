@@ -14,6 +14,19 @@ export const previewOf = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+// What a reply quotes of a message: its words, or for one of files alone,
+// their names.
+export const quoteOf = (message: {
+  text: string;
+  draft?: { text: string };
+  forwarded?: { text: string };
+  attachments?: { name: string }[];
+}) =>
+  message.draft?.text ||
+  message.text ||
+  message.forwarded?.text ||
+  (message.attachments ?? []).map((file) => file.name).join(", ");
+
 // What a bot last said, or what it is for before it said anything.
 export const botPreview = (bot: Bot) =>
   previewOf(
@@ -22,9 +35,7 @@ export const botPreview = (bot: Bot) =>
           `iMessage to ${bot.last.draft.to}: ${bot.last.draft.text}`) ||
           (bot.last.to && `To ${bot.last.to.name}: ${bot.last.text}`) ||
           (bot.last.from && `${bot.last.from.name}: ${bot.last.text}`) ||
-          bot.last.text ||
-          bot.last.forwarded?.text ||
-          (bot.last.attachments ?? []).map((file) => file.name).join(", ")
+          quoteOf(bot.last)
       : bot.instructions,
   );
 

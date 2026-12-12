@@ -17,7 +17,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import { call, messageOf, useAppState, useBotDetail } from "../data";
 import { ChatHead } from "../messages/ChatHead";
-import { previewOf } from "../../shared/preview";
+import { previewOf, quoteOf } from "../../shared/preview";
 import { Markdown } from "../messages/Markdown";
 import { Mentioned } from "../mentions/Mentioned";
 import { useMentions, type Mention } from "../mentions/useMentions";
@@ -27,7 +27,6 @@ import {
   MessageActions,
   QuoteBlock,
   Reactions,
-  textOf,
 } from "../messages/MessageActions";
 import {
   MessageGroup,
@@ -583,7 +582,7 @@ export const Conversation = ({
           ...(draft
             ? [
                 {
-                  detail: excerpt(previewOf(textOf(draft.message))),
+                  detail: excerpt(previewOf(quoteOf(draft.message))),
                   key: `${draft.mode}:${draft.message.id}`,
                   name:
                     draft.mode === "reply"

@@ -21,6 +21,7 @@ import {
   type GroupMessage,
   type GroupsCommands,
 } from "../../shared/features/groups";
+import { quoteOf } from "../../shared/preview";
 import { defineFeature, type FeatureHost, type Run } from "../features";
 import { imageTypeOf } from "../images";
 import { writeNew } from "../writeNew";
@@ -638,7 +639,7 @@ export const groups = defineFeature<GroupsCommands>({
           replyTo: {
             messageId: replied.id,
             role: replied.role,
-            text: excerpt(replied.text, 280),
+            text: excerpt(quoteOf(replied), 280),
             ...(replied.from && { from: replied.from }),
           },
         }),

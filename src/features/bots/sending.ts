@@ -11,7 +11,7 @@ import {
 import { botKey, call, messageOf, patch, refresh } from "../data";
 import type { FilesSender } from "../feature";
 import { upload } from "../files";
-import { textOf } from "../messages/MessageActions";
+import { quoteOf } from "../../shared/preview";
 import { toastError } from "../shell/Toasts";
 import type { Pending } from "./comments";
 
@@ -131,7 +131,7 @@ export const sendMessage = (
         messageId: replied.id,
         role: replied.role,
         from: replied.from?.name,
-        text: textOf(replied),
+        text: quoteOf(replied),
       },
     }),
     ...(attachments.length && { attachments }),

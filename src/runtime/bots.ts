@@ -32,6 +32,7 @@ import {
   withoutPast,
 } from "../shared/routines";
 import { usingScreen } from "../shared/attention";
+import { quoteOf } from "../shared/preview";
 import { nextRun, within } from "../shared/schedule";
 import {
   accessoriesSchema,
@@ -2718,7 +2719,7 @@ export class Bots {
       messageId: replied.id,
       role: replied.role,
       from: replied.from?.name,
-      text: excerpt(replied.text || replied.forwarded?.text || ""),
+      text: excerpt(quoteOf(replied)),
     };
     const { forwarded } = command;
     const comments = command.comments?.length ? command.comments : undefined;
