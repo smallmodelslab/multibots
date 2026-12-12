@@ -546,7 +546,7 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // name things by ids only the bot knows. Null leaves it to the reviewer;
   // what it says is shown, so it holds no value the user keeps from bots.
   shown?: {
-    [tool: string]: (input: never, host: FeatureHost) => Promise<Shown | null>;
+    [tool: string]: (input: never, run: Run) => Promise<Shown | null>;
   };
   // Reviews each call of a run's tools, every feature's and the bot's own,
   // before it runs, those of a step at once. One that fails stops the call.
@@ -1275,8 +1275,7 @@ export const featureSet = (features: Feature[], base: Base) => {
             const plain = feature.harmless?.[name];
             if (plain) harmless.set(name, plain);
             const show = feature.shown?.[name];
-            if (show)
-              shown.set(name, (input) => show(input, host(feature.name)));
+            if (show) shown.set(name, (input) => show(input, of(feature)));
           }
         }
       return {

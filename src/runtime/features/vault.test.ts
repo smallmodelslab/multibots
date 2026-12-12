@@ -415,6 +415,8 @@ test("a fill the user is asked about names the login as they know it, without it
     const { card } = await waiting(one, botId);
     assert.equal(card.kind, "approval");
     assert.match(card.text, /shop\.example, ada/);
+    // And the page it goes into.
+    assert.match(card.text, /shop\.example in Chrome on /);
     // The review was told it too.
     assert.match(asked.at(-1)!, /shop\.example, ada/);
     const kept = JSON.stringify(

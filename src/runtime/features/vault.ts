@@ -607,18 +607,10 @@ export const vault = defineFeature<VaultCommands>({
   },
   name: "vault",
   // A fill names the login or contact info as the user knows it, not by its
-  // id, and never what is in it.
+  // id, and never what is in it, and the site of the page it goes into.
   shown: {
-    fill_from_vault: async (
-      input: {
-        item: string;
-        fields: { kind: FieldKind }[];
-        app?: string;
-        computer?: string;
-        submit?: boolean;
-      },
-      host,
-    ) => {
+    fill_from_vault: async (input: Where & { item: string }, run) => {
+      const { host } = run;
       const item = (await read(host))[input.item];
       if (item?.kind !== "login" && item?.kind !== "contact") return null;
       const name = nameOf({ ...item, id: input.item });
@@ -637,7 +629,7 @@ export const vault = defineFeature<VaultCommands>({
             label: "Where",
             value: input.app
               ? `${input.app} on ${input.computer ?? host.name}`
-              : `Chrome on ${host.name}`,
+              : `${(await placed(run, input)).where} in Chrome on ${host.name}`,
           },
           ...(input.submit
             ? [{ label: "Then", value: "It sends the form" }]
