@@ -135,7 +135,7 @@ type Asked = {
 };
 
 const about = (
-  { conversation, input, messages, tool, woken }: Action,
+  { conversation, input, messages, shown, tool, woken }: Action,
   { rules, computers }: ApprovalSettings,
   at: { computer: string; folder: string; asked: boolean },
   { allowed, denied }: Asked,
@@ -196,7 +196,12 @@ const about = (
           })),
         )
       : "",
-    part("The action to check", { input, tool }),
+    part("The action to check", {
+      input,
+      tool,
+      // What its ids stand for.
+      ...(shown && { shown }),
+    }),
   ]
     .filter(Boolean)
     .join("\n\n");

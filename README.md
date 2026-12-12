@@ -892,6 +892,9 @@ export const notesWindow: WindowFeature = {
   done again by itself. `harmless` names the feature's tools, or what they are
   given, that only read what is the bot's or only show the user a card, so no
   review is spent on them; any other tool needs nothing and is reviewed.
+  `shown` says what a call of one of its tools does in words the user knows,
+  for the card and the review, where its input names things by ids, as the
+  vault's `fill_from_vault` names a login by its website and username.
   What a feature does itself, in a tool's place or otherwise, isn't: ask
   `run.allows(tool, input)` first, which answers whether the reviews let it
   go ahead without the user, as a message sent with no draft does. Outside a

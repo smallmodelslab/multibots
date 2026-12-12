@@ -133,9 +133,11 @@ const commanding = new Set(["shell", "shell_with_secrets"]);
 // What an action is done with, as its card shows it, and what it is in a few
 // words when no review says better.
 const described = (
-  { input, messages, tool }: Action,
+  { input, messages, shown: told, tool }: Action,
   here: string,
 ): Pick<Approval, "action" | "again" | "inputs"> => {
+  // The feature whose tool it is says it best.
+  if (told) return told;
   const given = (input ?? {}) as { [key: string]: unknown };
   const computer = String(given.computer ?? here);
   if (tool === "shell")

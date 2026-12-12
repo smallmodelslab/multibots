@@ -391,9 +391,19 @@ export type Run = {
 };
 
 // A call of one of a run's tools, before it runs.
+// A call as the user knows it: what it does, in a few words, and what it is
+// done with.
+export type Shown = {
+  action: string;
+  inputs: { label: string; value: string }[];
+};
+
 export type Action = {
   tool: string;
   input: unknown;
+  // What it is in the user's words, from the feature whose tool it is
+  // (`Feature.shown`).
+  shown?: Shown;
   // The feature whose tool it is says it is harmless (`Feature.harmless`).
   harmless: boolean;
   // What the model read before it, the run's own steps included, newest last.
@@ -528,6 +538,13 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // is the bot's, or only shows the user a card. Any other is reviewed as
   // whatever else the bot does.
   harmless?: { [tool: string]: true | ((input: never) => boolean) };
+  // What a call of one of its tools does, in words the user knows, for a
+  // card that asks them about it and the review that decides: its input may
+  // name things by ids only the bot knows. Null leaves it to the reviewer;
+  // what it says is shown, so it holds no value the user keeps from bots.
+  shown?: {
+    [tool: string]: (input: never, host: FeatureHost) => Promise<Shown | null>;
+  };
   // Reviews each call of a run's tools, every feature's and the bot's own,
   // before it runs, those of a step at once. One that fails stops the call.
   // Tools the model's provider runs, such as web search, never come here, nor
@@ -1240,6 +1257,7 @@ export const featureSet = (features: Feature[], base: Base) => {
       ]);
       const tools: ToolSet = {};
       const harmless = new Map<string, true | ((input: never) => boolean)>();
+      const shown = new Map<string, (input: never) => Promise<Shown | null>>();
       for (const { feature, tools: own } of gave)
         for (const [name, tool] of Object.entries(own)) {
           if (run.looks && !feature.looksWith?.includes(name)) continue;
@@ -1253,6 +1271,9 @@ export const featureSet = (features: Feature[], base: Base) => {
             tools[name] = tool;
             const plain = feature.harmless?.[name];
             if (plain) harmless.set(name, plain);
+            const show = feature.shown?.[name];
+            if (show)
+              shown.set(name, (input) => show(input, host(feature.name)));
           }
         }
       return {
@@ -1263,10 +1284,14 @@ export const featureSet = (features: Feature[], base: Base) => {
         review: reviewers.length
           ? async (call) => {
               const plain = harmless.get(call.tool);
+              const said = await shown
+                .get(call.tool)?.(call.input as never)
+                .catch(() => null);
               const action = {
                 ...call,
                 harmless:
                   plain === true || Boolean(plain?.(call.input as never)),
+                ...(said && { shown: said }),
               };
               for (const feature of reviewers) {
                 const verdict = await feature.review!(action, of(feature));
