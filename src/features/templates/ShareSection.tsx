@@ -17,9 +17,10 @@ const templates = featureClient<TemplatesCommands>("templates");
 export default function ShareSection({ bot }: { bot: Bot }) {
   const hosts = useAppState()?.hosts ?? [];
   const shared = templates.use("shared", null, bot.id);
+  const failure = templates.useFailure("shared", null, bot.id);
   const hold =
     cardHold("templates", bot, hosts) ??
-    (shared === undefined ? "Checking if it's shared" : null);
+    (shared === undefined ? (failure ?? "Checking if it's shared") : null);
   const [asking, setAsking] = useState(false);
   const ask = async (name: "build" | "remove") => {
     setAsking(true);

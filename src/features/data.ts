@@ -163,8 +163,14 @@ export const useWhiteboard = (botId: string) =>
 // `call` asks one now, of the server `hostId` names when given, and `use`
 // shows what one answers, asked again whenever its server says that changed;
 // undefined until it is known, which `useSettled` says it is, or that it could
-// not be had. `useFailure` says why it could not be read the last time.
+// not be had. `useFailure` says why it could not be read the last time, and
+// `refresh` asks again.
 export const featureClient = <C extends FeatureCommands>(feature: string) => ({
+  refresh: <K extends keyof C & string>(
+    name: K,
+    input: C[K]["input"],
+    botId?: string,
+  ) => refresh(featureKey(feature, name, botId ?? null, input)),
   call: <K extends keyof C & string>(
     name: K,
     input: C[K]["input"],

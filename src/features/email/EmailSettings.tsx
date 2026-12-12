@@ -102,6 +102,7 @@ const ClaimForm = ({
 // The email address of the user's bots, once they claimed one.
 export default function EmailSettings() {
   const state = email.use("state", null);
+  const failure = email.useFailure("state", null);
   const address = state?.address;
   return (
     <SettingsSection
@@ -122,8 +123,8 @@ export default function EmailSettings() {
         <ClaimForm
           closed={state?.closed ?? null}
           domain={state?.domain ?? null}
-          loading={!state}
-          unreached={state?.error ?? null}
+          loading={!state && !failure}
+          unreached={state?.error ?? (state ? null : failure)}
         />
       )}
     </SettingsSection>

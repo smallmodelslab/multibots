@@ -441,6 +441,11 @@
 .sidebar-failure .failure-actions {
   justify-content: flex-start;
 }
+/* A feature's rows that couldn't load have no room for why in a compact
+   sidebar. */
+.is-compact .sidebar-failure {
+  display: none;
+}
 
 .chat-row {
   align-items: center;

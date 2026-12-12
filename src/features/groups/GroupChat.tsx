@@ -195,6 +195,7 @@ export const GroupChat = ({
   onOpenDetails: () => void;
 } & Pick<PaneProps, "onPlace" | "state">) => {
   const opened = groups.use("get", { groupId });
+  const failure = groups.useFailure("get", { groupId });
   const listed = groups.use("list", null)?.find(({ id }) => id === groupId);
   const bots = useBots();
   const files = useFiles();
@@ -315,6 +316,17 @@ export const GroupChat = ({
           ))}
         </div>
       </div>
+      {opened === undefined && failure ? (
+        <p className="conversation-notice">
+          Couldn't load this chat: {failure}{" "}
+          <button
+            onClick={() => void groups.refresh("get", { groupId })}
+            type="button"
+          >
+            Try again
+          </button>
+        </p>
+      ) : null}
       {offline ? (
         <p className="conversation-notice">
           Sign in to ChatGPT in Settings so they can answer.

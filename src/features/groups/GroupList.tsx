@@ -4,6 +4,7 @@ import { groupName, type Group } from "../../shared/features/groups";
 import { listTime, previewOf } from "../../shared/preview";
 import { avatarSize, ChatRow, ChatRowPlaceholders } from "../bots/ChatRow";
 import { useFeatureHold } from "../data";
+import { Failure } from "../shell/Failure";
 import type { SidebarProps } from "../feature";
 import {
   createHoverCard,
@@ -40,6 +41,7 @@ export default function GroupList({
   query,
 }: SidebarProps) {
   const list = groups.use("list", null);
+  const failure = groups.useFailure("list", null);
   const seen = useSeen();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -52,6 +54,16 @@ export default function GroupList({
   }, [count]);
   const hold = useFeatureHold("groups");
 
+  if (!list && failure && !hold)
+    return (
+      <div className="sidebar-failure">
+        <strong>Couldn't load your group chats</strong>
+        <Failure
+          message={failure}
+          onRetry={() => groups.refresh("list", null)}
+        />
+      </div>
+    );
   if (!list || !bots) {
     const held = Number(localStorage.getItem(countKey) ?? 0);
     return held && !hold && !query ? (

@@ -12,6 +12,7 @@ import { featureKey } from "../../shared/store";
 import { Section } from "../bots/Section";
 import { featureClient, messageOf, patch, refresh, useAppState } from "../data";
 import { Markdown } from "../messages/Markdown";
+import { Failure } from "../shell/Failure";
 import { Hint } from "../shell/Hint";
 import { toastError } from "../shell/Toasts";
 import { WizardTop } from "../shell/WizardTop";
@@ -57,7 +58,13 @@ const closing = 160;
 // What a skill says, once it is opened.
 const Says = ({ skill }: { skill: Skill }) => {
   const says = skills.use("read", { id: skill.id });
-  return says === undefined ? (
+  const failure = skills.useFailure("read", { id: skill.id });
+  return says === undefined && failure ? (
+    <Failure
+      message={failure}
+      onRetry={() => skills.refresh("read", { id: skill.id })}
+    />
+  ) : says === undefined ? (
     <div className="flex flex-col gap-2.5">
       {["100%", "86%", "94%", "60%"].map((width, row) => (
         <PlaceholderBar height={12} key={width} row={row} width={width} />

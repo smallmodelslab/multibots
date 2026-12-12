@@ -5,6 +5,7 @@ import { Section } from "../bots/Section";
 import { useBots } from "../data";
 import type { PaneProps } from "../feature";
 import { openBot } from "../open";
+import { Failure } from "../shell/Failure";
 import { Hint } from "../shell/Hint";
 import { CloseIcon } from "../shell/icons";
 import { Button } from "../ui/button";
@@ -19,6 +20,7 @@ export default function GroupDetails({
 }: PaneProps & { onClose: () => void }) {
   const groupId = place!;
   const group = groups.use("get", { groupId })?.group;
+  const failure = groups.useFailure("get", { groupId });
   const bots = useBots();
   const name = useField(group?.name ?? "", (value) =>
     change(groupId, { name: value.trim() }),
@@ -138,6 +140,13 @@ export default function GroupDetails({
               </MenuContent>
             </Menu>
           </Section>
+        </div>
+      ) : failure ? (
+        <div className="details-scroll">
+          <Failure
+            message={failure}
+            onRetry={() => groups.refresh("get", { groupId })}
+          />
         </div>
       ) : null}
     </aside>

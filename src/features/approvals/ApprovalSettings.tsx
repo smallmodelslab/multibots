@@ -332,21 +332,23 @@ const withMay = (
 // user's rules for that, and whether they run commands on each computer.
 const ApprovalSettings = ({ state }: { state: AppState }) => {
   const settings = approvals.use("settings", null);
+  const failure = approvals.useFailure("settings", null);
   const hold = settingsHold(state.hosts);
+  // Why they can't be had, once that is known.
+  const missing = settings ? null : (hold ?? failure);
   // Until they are known, their controls keep their places.
   const look = settings
     ? "aria-disabled:cursor-default aria-disabled:opacity-50"
     : "invisible";
   const review = settings?.review ?? false;
   // In a control's place when what it is set to can't be had.
-  const unknown =
-    hold && !settings ? (
-      <Hint label={hold}>
-        <span className="text-muted-foreground" tabIndex={0}>
-          Unavailable
-        </span>
-      </Hint>
-    ) : null;
+  const unknown = missing ? (
+    <Hint label={missing}>
+      <span className="text-muted-foreground" tabIndex={0}>
+        Unavailable
+      </span>
+    </Hint>
+  ) : null;
   const computers = computersOf(state);
   return (
     <>
