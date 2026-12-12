@@ -12,6 +12,7 @@ import {
   nativeTheme,
   protocol,
   safeStorage,
+  session,
   shell,
   type MenuItemConstructorOptions,
 } from "electron";
@@ -390,6 +391,38 @@ const setMenu = () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 };
 
+// What the app's own pages may use of the computer: the microphone, the
+// clipboard and full screen, and nothing else. What a feature or a site
+// shows in a frame of them gets none of it.
+const allowed = new Set([
+  "clipboard-read",
+  "clipboard-sanitized-write",
+  "fullscreen",
+  "media",
+]);
+const ownPage = (url: string) => {
+  const dev = process.env.ELECTRON_RENDERER_URL;
+  return url.startsWith("file:") || Boolean(dev && url.startsWith(dev));
+};
+const limitPermissions = () => {
+  session.defaultSession.setPermissionRequestHandler(
+    (_contents, permission, done, details) =>
+      done(
+        allowed.has(permission) &&
+          details.isMainFrame &&
+          ownPage(details.requestingUrl) &&
+          !("mediaTypes" in details && details.mediaTypes?.includes("video")),
+      ),
+  );
+  session.defaultSession.setPermissionCheckHandler(
+    (_contents, permission, origin, details) =>
+      allowed.has(permission) &&
+      details.isMainFrame &&
+      ownPage(details.requestingUrl ?? origin) &&
+      details.mediaType !== "video",
+  );
+};
+
 const createWindow = () => {
   const background = () =>
     nativeTheme.shouldUseDarkColors ? "#18181b" : "#ffffff";
@@ -441,6 +474,7 @@ const show = () => {
 const opened = links(show);
 
 const start = () => {
+  limitPermissions();
   // An action of the app's own the user took, recorded by name and outcome.
   const act = <A extends unknown[], R>(
     name: string,
