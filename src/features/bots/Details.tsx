@@ -20,6 +20,7 @@ import {
   call,
   messageOf,
   patch,
+  refresh,
   useAppState,
   useBotDetail,
 } from "../data";
@@ -64,8 +65,12 @@ const update = (
   patch<BotDetail | null>(botKey(bot.id), (current) =>
     current ? { ...current, bot: { ...current.bot, ...change } } : current,
   );
+  // One that fails is taken back.
   call({ botId: bot.id, type: "bot.update", ...change }).catch(
-    (error: unknown) => toastError(messageOf(error)),
+    (error: unknown) => {
+      void refresh(botKey(bot.id));
+      toastError(messageOf(error));
+    },
   );
 };
 
