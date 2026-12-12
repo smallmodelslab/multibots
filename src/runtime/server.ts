@@ -103,7 +103,8 @@ const extensionFolder = (again: string[]) =>
 // The Multidesktop client through which bots use the screen, likewise;
 // MULTIBOTS_MULTIDESKTOP names a build of one's own instead.
 const multidesktopFolder = (again: string[]) =>
-  process.env.MULTIBOTS_MULTIDESKTOP ||
+  (process.env.MULTIBOTS_MULTIDESKTOP &&
+    resolve(process.env.MULTIBOTS_MULTIDESKTOP)) ||
   (again.length > 1
     ? resolve(here, "../../node_modules/.cache/multidesktop", target ?? "")
     : join(dirname(process.execPath), "multidesktop"));
@@ -341,12 +342,13 @@ export const serve = async (again: string[]) => {
     for (const client of clients)
       if (!client.limited) send(client.socket, { event, value });
   };
-  const openUrl = (url: string) => {
+  const openFor = (client: Client | null) => (url: string) => {
     const full = [...clients].filter((client) => !client.limited);
-    const to = asking && full.includes(asking) ? asking : full.at(-1);
+    const to = client && full.includes(client) ? client : full.at(-1);
     if (to) send(to.socket, { event: "open", value: url });
     else openInBrowser(url);
   };
+  const openUrl = (url: string) => openFor(asking)(url);
 
   // Everything else waits for the runtime to start. It starts only once the
   // Multibots app from before it is closed and holds nothing more: until
@@ -1190,8 +1192,13 @@ export const serve = async (again: string[]) => {
     allowImessage: () =>
       tracked("allow-imessage", () => imessage?.allow()) as never,
     setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()) as never,
-    signInMultidesktop: () =>
-      tracked("sign-in-multidesktop", () => computer?.signIn()) as never,
+    signInMultidesktop: () => {
+      // The link comes later, when another may have asked since.
+      const open = openFor(asking);
+      return tracked("sign-in-multidesktop", () =>
+        computer?.signIn(open),
+      ) as never;
+    },
     linkMultiwork: (to) =>
       tracked("link-multiwork", () => multiwork.link(to)) as never,
     unlinkMultiwork: () =>

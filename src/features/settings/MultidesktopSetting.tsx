@@ -15,17 +15,21 @@ export const MultidesktopSetting = ({
   multidesktop: MultidesktopState;
 }) => {
   const [error, setError] = useState<string | null>(null);
+  // From the click, before the runtime says it is signing in.
+  const [asked, setAsked] = useState(false);
   const signIn = () => {
     setError(null);
+    setAsked(true);
     bridge
       .signInMultidesktop()
-      .catch((failure: unknown) => setError(messageOf(failure)));
+      .catch((failure: unknown) => setError(messageOf(failure)))
+      .finally(() => setAsked(false));
   };
   const detailId = useId();
   return (
     <SettingRow
       action={
-        signingIn ? (
+        signingIn || asked ? (
           <span className="login-wait">
             <Spinner className="size-3" />
             Signing in

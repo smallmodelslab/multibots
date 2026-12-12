@@ -327,7 +327,7 @@ export class Computer {
   }
 
   // Which of the user's computers m11 reaches through the cloud, this one
-  // left out, looked at every few minutes.
+  // left out, looked at every minute.
   private async lookAround() {
     if (this.closed) return;
     const found = await this.cloudDesktops();
@@ -337,11 +337,12 @@ export class Computer {
       this.onChange();
     }
     if (this.cloudTimer) clearTimeout(this.cloudTimer);
-    this.cloudTimer = setTimeout(() => void this.lookAround(), 180_000);
+    this.cloudTimer = setTimeout(() => void this.lookAround(), 60_000);
   }
 
-  // Signs m11 in to Multidesktop's cloud in the browser.
-  async signIn() {
+  // Signs m11 in to Multidesktop's cloud in the browser, which `open` opens
+  // for the app that asked.
+  async signIn(open = this.openUrl) {
     if (this.signingIn || this.version === null) return;
     this.signingIn = true;
     this.onChange();
@@ -356,7 +357,7 @@ export class Computer {
           said += chunk.toString();
           const link = /Open (\S+) and confirm/.exec(said)?.[1];
           if (link) {
-            this.openUrl(link);
+            open(link);
             said = "";
           }
         });
@@ -370,8 +371,11 @@ export class Computer {
         );
       });
     } finally {
-      this.signingIn = false;
+      // Signing in until the computers are known, and told also when it
+      // failed and they are as they were.
       await this.lookAround();
+      this.signingIn = false;
+      this.onChange();
     }
   }
 

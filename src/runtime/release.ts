@@ -148,6 +148,21 @@ const point = async (version: string) => {
   await rename(staged, name);
 };
 
+// Moves an unpacked release into place. Windows refuses for a moment while
+// its antivirus reads programs it has not seen, so it is tried for a while.
+const inPlace = async (from: string, to: string) => {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (tries >= 30 || !["EACCES", "EBUSY", "EPERM"].includes(code ?? ""))
+        throw error;
+      await delay(1000);
+    }
+  }
+};
+
 // Installs release `version`, unpacking `archive` unless it is installed
 // already, and points the command at it unless that leads to a newer one.
 // The release appears in versions/ only once every check has passed, and
@@ -165,7 +180,7 @@ export const install = async (version: string, archive?: string) => {
       try {
         await unpackRelease(archive, partial, version);
         await verifyRelease(partial, version, RELEASE);
-        await rename(partial, release);
+        await inPlace(partial, release);
       } finally {
         await rm(partial, { force: true, recursive: true });
       }
