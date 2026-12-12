@@ -36,6 +36,7 @@ import {
   SidebarResizer,
   useSidebarLayout,
 } from "@/features/shell/SidebarControls";
+import { Contained } from "@/features/shell/Contained";
 import { RuntimeNotice, RuntimeScreen } from "@/features/shell/RuntimeScreen";
 import { Toasts } from "@/features/shell/Toasts";
 import { Confirmations } from "@/features/ui/confirm";
@@ -159,65 +160,71 @@ export const App = () => {
       style={{ "--sidebar-width": `${layout.width}px` } as CSSProperties}
     >
       <div className="sidebar-slot">
-        <Sidebar
-          active={bot}
-          arranged={arranged}
-          at={at}
-          bots={bots}
-          compact={layout.compact}
-          hosts={state.hosts}
-          listed={others.bots}
-          pane={pane}
-          signedIn={state.chatgpt.signedIn}
-          update={state.update}
-          user={state.user}
-        />
+        <Contained>
+          <Sidebar
+            active={bot}
+            arranged={arranged}
+            at={at}
+            bots={bots}
+            compact={layout.compact}
+            hosts={state.hosts}
+            listed={others.bots}
+            pane={pane}
+            signedIn={state.chatgpt.signedIn}
+            update={state.update}
+            user={state.user}
+          />
+        </Contained>
       </div>
       <main className="main">
         <Toasts />
         <RuntimeNotice status={runtime} />
-        {pane === "settings" ? (
-          <Settings onSelect={({ id }) => openBot(id)} state={state} />
-        ) : pane === "plugins" ? (
-          <Plugins state={state} />
-        ) : onFeature ? (
-          onFeature.page
-        ) : bot ? (
-          <Conversation
-            bot={bot}
-            host={host}
-            key={bot.id}
-            onOpenDetails={() => {
-              showBeside(bot.id, null);
-              openDetails();
-            }}
-            onSettings={() => openPane("settings")}
-            other={other}
-          />
-        ) : null}
-      </main>
-      <div className="details-slot" inert={!shownDetails && !shownBeside}>
-        {onFeature?.details ??
-          (panel && bot ? (
-            <BesidePanel
-              beside={panel}
-              bot={bot}
-              onClose={() => showBeside(bot.id, null)}
-            />
-          ) : other ? (
-            <FeatureBotDetails
-              bot={other}
-              key={other.bot.id}
-              onClose={closeDetails}
-            />
-          ) : bot && host ? (
-            <Details
+        <Contained key={pane ?? bot?.id ?? ""}>
+          {pane === "settings" ? (
+            <Settings onSelect={({ id }) => openBot(id)} state={state} />
+          ) : pane === "plugins" ? (
+            <Plugins state={state} />
+          ) : onFeature ? (
+            onFeature.page
+          ) : bot ? (
+            <Conversation
               bot={bot}
               host={host}
               key={bot.id}
-              onClose={closeDetails}
+              onOpenDetails={() => {
+                showBeside(bot.id, null);
+                openDetails();
+              }}
+              onSettings={() => openPane("settings")}
+              other={other}
             />
-          ) : null)}
+          ) : null}
+        </Contained>
+      </main>
+      <div className="details-slot" inert={!shownDetails && !shownBeside}>
+        <Contained key={pane ?? bot?.id ?? ""}>
+          {onFeature?.details ??
+            (panel && bot ? (
+              <BesidePanel
+                beside={panel}
+                bot={bot}
+                onClose={() => showBeside(bot.id, null)}
+              />
+            ) : other ? (
+              <FeatureBotDetails
+                bot={other}
+                key={other.bot.id}
+                onClose={closeDetails}
+              />
+            ) : bot && host ? (
+              <Details
+                bot={bot}
+                host={host}
+                key={bot.id}
+                onClose={closeDetails}
+              />
+            ) : null)}
+        </Contained>
       </div>
       <AlwaysParts at={at} bots={bots} hosts={state.hosts} shown={shown} />
       <Confirmations />

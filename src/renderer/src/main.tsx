@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 
 import { serializeError } from "@wrkrsh/client-log";
 
+import { Contained } from "@/features/shell/Contained";
 import { ToastProvider } from "@/features/shell/Toasts";
 import { TooltipProvider } from "@/features/ui/tooltip";
 import { App } from "./App";
@@ -24,7 +25,9 @@ createRoot(root).render(
   <StrictMode>
     <TooltipProvider delay={400}>
       <ToastProvider>
-        <App />
+        <Contained>
+          <App />
+        </Contained>
       </ToastProvider>
     </TooltipProvider>
   </StrictMode>,
