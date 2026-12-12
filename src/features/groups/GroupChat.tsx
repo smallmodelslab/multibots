@@ -9,7 +9,7 @@ import { BotAvatar } from "../bots/BotAvatar";
 import { excerpt, Sent } from "../bots/Conversation";
 import { FileCard } from "../bots/FileCard";
 import { useReading } from "../bots/reading";
-import { call, useBots } from "../data";
+import { call, useBotDetail, useBots } from "../data";
 import type { PaneProps } from "../feature";
 import { Mentioned } from "../mentions/Mentioned";
 import type { Mention } from "../mentions/useMentions";
@@ -23,6 +23,7 @@ import {
 } from "../messages/MessageGroup";
 import { useFiles } from "../messages/useFiles";
 import { openBot } from "../open";
+import { MessageCards } from "../slots";
 import { Hint } from "../shell/Hint";
 import { ReplyIcon } from "../shell/icons";
 import { GroupAvatar } from "./GroupAvatar";
@@ -93,6 +94,24 @@ const Acted = ({
 );
 
 // The bot beside what it wrote, whose own conversation it opens.
+// The cards a member's run for the group waits on, which its conversation
+// shows too, under its picture.
+const Asking = ({ bot, cards }: { bot: Bot; cards: string[] }) => {
+  const detail = useBotDetail(bot.id);
+  return (detail?.messages ?? []).flatMap((message) =>
+    (message.cards ?? [])
+      .filter(({ id }) => cards.includes(id))
+      .map((card) => (
+        <div className="message flex items-end gap-2" key={card.id}>
+          <Writer bot={bot} />
+          <div className="min-w-0 flex-1">
+            <MessageCards bot={bot} cards={[card]} message={message} />
+          </div>
+        </div>
+      )),
+  );
+};
+
 const Writer = ({ bot }: { bot: Bot | undefined }) => (
   <span className="group-writer">
     {bot ? (
@@ -298,6 +317,13 @@ export const GroupChat = ({
               )}
             </div>
           ))}
+          {(to === null ? members : []).flatMap((bot) =>
+            (bot.asking ?? [])
+              .filter(({ on }) => on === `groups:${groupId}`)
+              .map(({ cards }) => (
+                <Asking bot={bot} cards={cards} key={`${bot.id} ${cards[0]}`} />
+              )),
+          )}
           {(to === null ? busy : []).map((bot) => (
             <div className="message flex items-end gap-2" key={bot.id}>
               <Writer bot={bot} />

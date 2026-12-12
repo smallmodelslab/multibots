@@ -8,6 +8,7 @@ import type {
   GroupMessage,
   GroupsCommands,
 } from "../../shared/features/groups";
+import { approvals } from "./approvals";
 import { groups } from "./groups";
 import { bot, folder, server, started, type Said, type Server } from "../rig";
 
@@ -390,5 +391,43 @@ test(
     await one.replica.meet("two");
     await two.replica.meet("one");
     await both(["Together", "From one", "From two"]);
+  },
+);
+
+test(
+  "a card a bot's run for the group waits on is named for the group",
+  slow,
+  async () => {
+    const { one } = await start({
+      features: [approvals, groups],
+      says: [
+        { input: { command: "rm -r March" }, tool: "shell" },
+        JSON.stringify({
+          action: "Delete the March folder",
+          verdict: "ask",
+          why: "You didn't ask for this folder to go.",
+        }),
+      ],
+      shell: async () => ({ exitCode: 0, output: "" }),
+    });
+    await started(one);
+    const ada = (await one.bots.handle(bot("Ada"))).id;
+    const bo = (await one.bots.handle(bot("Bo"))).id;
+    const { id: groupId } = await ask(one, "create", { members: [ada, bo] });
+    await ask(one, "send", {
+      groupId,
+      text: "@Ada tidy up my invoices",
+      uploads: [],
+    });
+    let asking: { on: string; cards: string[] }[] | undefined;
+    await until(async () => {
+      const bots = await one.bots.handle({ type: "bots.list" });
+      asking = bots.find(({ id }) => id === ada)?.asking;
+      return Boolean(asking);
+    });
+    const detail = await one.bots.handle({ botId: ada, type: "bot.get" });
+    const card = detail!.messages.flatMap(({ cards }) => cards ?? [])[0]!;
+    assert.deepEqual(asking, [{ cards: [card.id], on: `groups:${groupId}` }]);
+    assert.equal(card.state, "waiting");
   },
 );

@@ -2082,6 +2082,15 @@ export class Bots {
       if (undecided(message.draft)) drafts += 1;
       if (message.cards) waiting += waitingCards(message);
     }
+    const asking = bot.paused.flatMap(({ calls, closed, reading }) => {
+      const answers = answersOf(this.behind(bot, reading.slice(0, 1))[0]);
+      const cards = calls
+        .map(({ cardId }) => cardId)
+        .filter((id) => this.card(bot, id)?.state === "waiting");
+      return !closed && answers && cards.length
+        ? [{ cards, on: `${answers.feature}:${answers.about}` }]
+        : [];
+    });
     return {
       ...bot.saved,
       ...this.status(botId, bot),
@@ -2089,6 +2098,7 @@ export class Bots {
       last: bot.messages.at(-1) ?? null,
       server: this.writer(botId),
       ...(waiting ? { waiting } : {}),
+      ...(asking.length ? { asking } : {}),
     };
   }
 

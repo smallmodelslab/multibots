@@ -544,6 +544,10 @@ export type Bot = {
   // How many of its cards wait for the user to decide them; left out by a
   // server of before them, and with none.
   waiting?: number;
+  // The cards, by id, that its runs answering a feature wait on, with what
+  // each answers as `workingOn` says it, so the feature's place shows them
+  // too; left out with none.
+  asking?: { on: string; cards: string[] }[];
 };
 
 export type Routine = {
