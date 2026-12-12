@@ -601,6 +601,46 @@ export const vault = defineFeature<VaultCommands>({
   // with secrets are checked.
   harmless: { ask_for_secret: true, ask_to_fill: true, list_vault: true },
   name: "vault",
+  // A fill names the login or contact info as the user knows it, not by its
+  // id, and never what is in it.
+  shown: {
+    fill_from_vault: async (
+      input: {
+        item: string;
+        fields: { kind: FieldKind }[];
+        app?: string;
+        computer?: string;
+        submit?: boolean;
+      },
+      host,
+    ) => {
+      const item = (await read(host))[input.item];
+      if (item?.kind !== "login" && item?.kind !== "contact") return null;
+      const name = nameOf({ ...item, id: input.item });
+      return {
+        action: `Fill in ${name} from your vault`,
+        inputs: [
+          {
+            label: item.kind === "login" ? "Login" : "Contact info",
+            value: name,
+          },
+          {
+            label: "Fields",
+            value: input.fields.map(({ kind }) => labels[kind]).join(", "),
+          },
+          {
+            label: "Where",
+            value: input.app
+              ? `${input.app} on ${input.computer ?? host.name}`
+              : `Chrome on ${host.name}`,
+          },
+          ...(input.submit
+            ? [{ label: "Then", value: "It sends the form" }]
+            : []),
+        ],
+      };
+    },
+  },
   prompt: ({ host }) =>
     [
       "Never ask the user to send a password, a one-time code or an API key in your conversation, and never type or print one yourself.",

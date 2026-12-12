@@ -17,6 +17,7 @@ import {
   type Server,
 } from "../rig";
 import { localShell } from "../tools";
+import { approvals } from "./approvals";
 import { vault } from "./vault";
 
 // The vault on servers of ../rig.ts; filling a page in Chrome itself is in
@@ -350,6 +351,70 @@ test("a saved login goes into an app only once the user lets it, and a password 
     ]);
     await rested(one, botId, 4);
     assert.ok(!asked.join("\n").includes("hunter22"));
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a fill the user is asked about names the login as they know it, without its id or its password", async () => {
+  const dir = await folder();
+  const asked: string[] = [];
+  const says: Said[] = [];
+  const one = await started(
+    server({
+      asked,
+      browser: {
+        send: (async () => ({
+          origin: "https://shop.example",
+          tab: 1,
+          title: "Shop",
+          url: "https://shop.example/",
+        })) as never,
+        state: () => ({ connected: true, setUp: true }),
+      },
+      dir,
+      features: [approvals, vault],
+      says,
+    }),
+  );
+  try {
+    const password = "hunter2-horse-battery";
+    await ask(one, "saveLogin", {
+      hint: "",
+      password,
+      username: "ada",
+      website: "https://shop.example",
+    });
+    const [login] = (await ask(one, "list", null)).logins;
+    const { id: botId } = await one.bots.handle(bot("Ada"));
+    says.push(
+      {
+        input: {
+          fields: [
+            { kind: "username", ref: 3 },
+            { kind: "password", ref: 4 },
+          ],
+          item: login!.id,
+          tab: 1,
+        },
+        tool: "fill_from_vault",
+      },
+      JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
+    );
+    await send(one, botId, "Sign in to the shop");
+    await rested(one, botId, 1);
+    const { card } = await waiting(one, botId);
+    assert.equal(card.kind, "approval");
+    assert.match(card.text, /shop\.example, ada/);
+    // The review was told it too.
+    assert.match(asked.at(-1)!, /shop\.example, ada/);
+    const kept = JSON.stringify(
+      await one.bots.handle({ botId, type: "bot.get" }),
+    );
+    assert.ok(!card.text.includes(login!.id));
+    for (const said of [asked.join("\n"), kept])
+      assert.ok(!said.includes(password));
   } finally {
     await one.bots.close();
     await rm(dir, { force: true, recursive: true });
