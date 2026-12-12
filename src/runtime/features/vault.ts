@@ -597,9 +597,14 @@ const contactFrom = (
 };
 
 export const vault = defineFeature<VaultCommands>({
-  // Names only, and cards that ask the user; filling a page and a command
-  // with secrets are checked.
-  harmless: { ask_for_secret: true, ask_to_fill: true, list_vault: true },
+  // Names only, and cards that ask the user, as a fill into an app is; filling
+  // a page and a command with secrets are checked.
+  harmless: {
+    ask_for_secret: true,
+    ask_to_fill: true,
+    fill_from_vault: ({ app }: { app?: string }) => app !== undefined,
+    list_vault: true,
+  },
   name: "vault",
   // A fill names the login or contact info as the user knows it, not by its
   // id, and never what is in it.
