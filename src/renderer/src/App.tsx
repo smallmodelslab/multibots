@@ -98,6 +98,14 @@ export const App = () => {
   }>({ beside: null, botId: undefined });
   if (beside && (closing.beside !== beside || closing.botId !== bot?.id))
     setClosing({ beside, botId: bot?.id });
+  // With less motion the column doesn't move, so no transition ends to let
+  // go of it: it goes at once.
+  else if (
+    !beside &&
+    closing.beside &&
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    setClosing({ beside: null, botId: undefined });
 
   useEffect(() => {
     if (!link || !bots) return;
