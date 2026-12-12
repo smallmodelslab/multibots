@@ -189,12 +189,10 @@ export const isAt = (origin: string, website: string) => {
 export const fullName = (contact: Pick<Contact, "first_name" | "last_name">) =>
   [contact.first_name, contact.last_name].filter(Boolean).join(" ");
 
+// What bots know a contact by: its name, never what else it says, as an
+// email or an address.
 export const contactName = (contact: Contact) =>
-  contact.nickname ||
-  fullName(contact) ||
-  contact.email ||
-  contact.address_line_1 ||
-  "Contact info";
+  contact.nickname || fullName(contact) || "Contact info";
 
 export const loginName = ({
   username,
