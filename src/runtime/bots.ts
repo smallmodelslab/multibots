@@ -2309,11 +2309,11 @@ export class Bots {
             Boolean(bot.reading?.includes(key)),
         );
         if (bot.reading || letGo.length) {
-          const stopped = [
+          const stopped = this.behind(bot, [
             ...(bot.reading ?? []),
             ...letGo.map(({ id }) => id),
-          ];
-          ended(bot.runs, this.behind(bot, stopped), Date.now(), "Stopped.");
+          ]);
+          ended(bot.runs, stopped, Date.now(), "Stopped.");
           // Multiwork is answered that it stopped, unless texts it wrote are
           // sent as the answer.
           for (const id of stopped) {
