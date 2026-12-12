@@ -3327,16 +3327,20 @@ export class Bots {
   }
 
   // The tools a bot has from its plugins and the features but one, outside a
-  // run, as the features wrap them: one that sends is then a draft there too.
+  // run, as the features wrap them: only those a run that only looks has,
+  // which read, and nobody is asked anything by them, as no card shows. So no
+  // computer's setting or approval is passed by.
   private async tools(feature: string, botId: string, signal: AbortSignal) {
     const bot = this.bot(botId);
     const [plugins, features] = await Promise.all([
-      this.options.plugins.forBots(signal, false),
+      this.options.plugins.forBots(signal, true),
       this.features.forRun(
-        () => this.begun(botId, bot, signal, () => {}),
+        () => this.begun(botId, bot, signal, () => {}, true),
         bot.told,
         null,
-        (feature) => (kind, data) => this.showCard(botId, feature, kind, data),
+        () => async () => {
+          throw new Error("Nobody is asked anything outside a run.");
+        },
         (error) => this.options.onError(botId, error),
         feature,
       ),

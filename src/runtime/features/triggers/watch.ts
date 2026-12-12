@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { asSchema } from "ai";
 import { z } from "zod";
 
 import type { Routine } from "@wrkrsh/multibots-runtime";
@@ -30,7 +31,7 @@ const source = z.discriminatedUnion("kind", [
     name: z
       .string()
       .describe(
-        "One of your tools, from a plugin or connector, that only reads",
+        "One of your tools that only reads, such as a plugin's: not run_code, nor one that changes anything or asks the user",
       ),
     input: z.record(z.string(), z.unknown()),
   }),
@@ -206,10 +207,15 @@ const looked = async (
   const tool = Object.hasOwn(tools, source.name) && tools[source.name];
   if (!tool || !tool.execute)
     throw new Error(
-      `There is no tool ${source.name} to check with, only: ${Object.keys(tools).join(", ") || "none"}.`,
+      `There is no tool ${source.name} that only reads to check with, only: ${Object.keys(tools).join(", ") || "none"}.`,
+    );
+  const parsed = await asSchema(tool.inputSchema).validate?.(source.input);
+  if (parsed && !parsed.success)
+    throw new Error(
+      `${source.name} doesn't take that: ${parsed.error.message}`,
     );
   return answerOf(
-    await tool.execute(source.input, {
+    await tool.execute(parsed ? parsed.value : source.input, {
       abortSignal: signal,
       context: undefined,
       messages: [],

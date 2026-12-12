@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
+import type { ToolSet } from "ai";
 import { z } from "zod";
 
 import {
@@ -295,6 +296,81 @@ test("a routine watches what a command prints and what a tool answers", async ()
       ["event", "Succeeded"],
     ]);
     assert.ok(asked.at(-1)!.includes("A-2"));
+  } finally {
+    await bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a routine's watch runs only a tool that reads, with what it takes", async () => {
+  const done: string[] = [];
+  const doing = (name: string) => ({
+    description: `Does ${name}.`,
+    execute: async () => {
+      done.push(name);
+      return { content: [{ text: "[]", type: "text" }] };
+    },
+    inputSchema: z.object({ to: z.string() }),
+  });
+  const watching = (name: string, input: unknown) =>
+    set({
+      instructions: "Say what changed.",
+      title: name,
+      triggers: [
+        {
+          kind: "watch",
+          spec: { source: { input, kind: "tool", name }, what: name },
+        },
+      ],
+    });
+  const asked: string[] = [];
+  const dir = await folder();
+  const one = await started(
+    server({
+      asked,
+      dir,
+      features: [
+        triggers,
+        defineFeature({
+          looksWith: ["find_rows"],
+          name: "rows",
+          tools: () => ({
+            delete_rows: doing("delete_rows"),
+            find_rows: doing("find_rows"),
+          }),
+        }),
+      ],
+      says: [
+        watching("delete_rows", { to: "all" }),
+        watching("send_mail", { to: "all" }),
+        watching("find_rows", { to: 1 }),
+      ],
+      plugins: {
+        ...noPlugins,
+        // Only a run that doesn't only look has the tool that sends.
+        forBots: async (_signal, looks) => ({
+          about: "",
+          tools: looks ? ({} as ToolSet) : { send_mail: doing("send_mail") },
+        }),
+      },
+    }),
+  );
+  const { bots } = one;
+  try {
+    const { id: botId } = await bots.handle(bot("Ada"));
+    for (const turn of [1, 2, 3]) {
+      await say(one, botId);
+      await rested(one, botId, turn);
+    }
+    ahead += 10 * minute;
+    bots.tick();
+    await idle(one);
+    assert.deepEqual(done, []);
+    assert.equal((await seen(one, botId, () => true)).routines.length, 0);
+    const told = asked.join("\n");
+    assert.match(told, /no tool delete_rows that only reads/);
+    assert.match(told, /no tool send_mail that only reads/);
+    assert.match(told, /find_rows doesn't take that/);
   } finally {
     await bots.close();
     await rm(dir, { force: true, recursive: true });

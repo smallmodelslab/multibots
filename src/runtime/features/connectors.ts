@@ -156,8 +156,8 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
   // What starts routines when it happens in an app, such as mail that came,
   // goes here: a kind in `triggers` for each, and `host.fire` from a `start`
   // that listens to the app or a `tick` that asks it, by `Connectors.call`.
-  // Until then a routine's watch asks an app now and then with run_code
-  // (./triggers/watch.ts).
+  // A routine's watch (./triggers/watch.ts) can't ask with run_code, which
+  // may change things.
   prompt: async ({ host }) => {
     const all = await Connectors.of(host).list();
     const connected = await Connectors.of(host).connected();
