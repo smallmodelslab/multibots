@@ -44,6 +44,7 @@ import {
   tokenPath,
   type Hello,
 } from "@wrkrsh/multibots-runtime/connect";
+import { target } from "@wrkrsh/multibots-runtime/install";
 import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 
 import {
@@ -99,6 +100,13 @@ const extensionFolder = (again: string[]) =>
   again.length > 1
     ? resolve(here, "../../out/extension")
     : join(dirname(process.execPath), "extension");
+// The Multidesktop client through which bots use the screen, likewise;
+// MULTIBOTS_MULTIDESKTOP names a build of one's own instead.
+const multidesktopFolder = (again: string[]) =>
+  process.env.MULTIBOTS_MULTIDESKTOP ||
+  (again.length > 1
+    ? resolve(here, "../../node_modules/.cache/multidesktop", target ?? "")
+    : join(dirname(process.execPath), "multidesktop"));
 // The folder with the app that reads and sends the user's texts, likewise.
 const messagesFolder = (again: string[]) =>
   again.length > 1
@@ -378,14 +386,7 @@ export const serve = async (again: string[]) => {
     pairing: { code: "", unpaired: [] },
     cloud: "off",
     tailscale: "stopped",
-    multidesktop: {
-      computers: null,
-      current: false,
-      installing: false,
-      signingIn: false,
-      usable: false,
-      version: null,
-    },
+    multidesktop: { computers: null, signingIn: false, version: null },
     chrome: { connected: false, setUp: false },
     imessage: "none",
     multiwork: { error: null, linked: null, linking: null, unlinking: false },
@@ -874,7 +875,13 @@ export const serve = async (again: string[]) => {
   // Becomes a server: takes every bot the servers online have, then runs
   // what it writes. The first server makes a bot to start with, pinned.
   const startServer = async (resumed = false) => {
-    computer = new Computer(home, name, hostChanged, openUrl);
+    computer = new Computer(
+      home,
+      multidesktopFolder(again),
+      name,
+      hostChanged,
+      openUrl,
+    );
     imessage = new Imessage(
       home,
       messagesFolder(again),
@@ -902,7 +909,7 @@ export const serve = async (again: string[]) => {
         ),
       reach:
         "You may use the rest of the user's computers as the user would; ask before anything destructive or irreversible outside your folder.",
-      shell: localShell,
+      shell: localShell((...args) => computer!.remoteShell(...args)),
       system: process.platform,
       timeZone: localZone,
       timers: true,
@@ -1095,10 +1102,7 @@ export const serve = async (again: string[]) => {
     ],
     multidesktop: computer?.multidesktop() ?? {
       computers: null,
-      current: false,
-      installing: false,
       signingIn: false,
-      usable: false,
       version: null,
     },
     chrome: browser.state(),
@@ -1183,8 +1187,6 @@ export const serve = async (again: string[]) => {
       tracked("disconnect-plugin", () => plugins.disconnect(slug)) as never,
     allowScreen: () =>
       tracked("allow-screen", () => computer?.allow()) as never,
-    installMultidesktop: () =>
-      tracked("install-multidesktop", () => computer?.install()) as never,
     allowImessage: () =>
       tracked("allow-imessage", () => imessage?.allow()) as never,
     setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()) as never,

@@ -187,10 +187,8 @@ export const server = ({
       voiceCall: no("no voice"),
     },
     computer: {
-      edits: () => false,
       others: () => [],
       reads: () => false,
-      regions: () => false,
       repls: () => {
         throw new Error("no screen");
       },

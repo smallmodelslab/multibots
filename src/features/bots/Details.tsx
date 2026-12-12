@@ -383,7 +383,9 @@ const ScreenSection = ({
     <Section title="Screen">
       <p className="m-0 text-muted-foreground">
         {host.self
-          ? "Bots here can use this screen once Multidesktop Bridge is allowed to record and control it."
+          ? bridge.platform === "linux"
+            ? "Bots here can use this screen once you share it."
+            : "Bots here can use this screen once Multidesktop Bridge is allowed to record and control it."
           : `Bots on ${host.name} can use its screen once it is allowed there.`}
       </p>
       {host.self ? (

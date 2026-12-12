@@ -36,7 +36,7 @@ queued requests. These are persistent identities, not public branding.
 ## Download and install
 
 Multibots runs on Apple silicon Macs, x64 Windows and x86-64 Linux. There is
-no Intel Mac version yet. On Windows, bots can't use Chrome or the screen yet.
+no Intel Mac version yet. On Windows, bots can't use Chrome yet.
 
 - [macOS, Apple silicon](https://wrkrsh.com/download/multibots/mac): open the
   disk image and drag Multibots to Applications.
@@ -65,7 +65,7 @@ detail:
    on your other computers (until it is allowed, they cannot connect);
    the microphone, when you start a voice chat or dictate; and, for bots to see and use
    the screen, Screen Recording and Accessibility for Multidesktop Bridge,
-   which Settings installs and the Computer tab asks for. For bots to read
+   which the Computer tab asks for. For bots to read
    and write your iMessages, Allow under Messages in Settings opens Full Disk
    Access, where you turn on Multibots Messages; macOS then asks whether it may
    use Messages.
@@ -185,8 +185,8 @@ detail:
   call goes to the first that answers (`src/runtime/fallback.ts`), so a run that loses ChatGPT
   midway carries on with the next. A model further down is had only when a
   call reaches it, and gets as much of the conversation as fits its own
-  window. It has a shell on its server, and, from a Mac or Linux, through
-  Multidesktop on the user's other computers, and web search on ChatGPT
+  window. It has a shell on its server, and, through
+  Multidesktop, on the user's other computers, and web search on ChatGPT
   (`src/runtime/tools.ts`). A run sends the
   newest turns that fit, at most about half the first model's window, and
   leaves out its oldest tools' results once its own steps would not;
@@ -291,15 +291,19 @@ detail:
   change it or take it down, and one taken down stays down. Where a change
   can't reach the relay, the link shows the page before it, and the Share menu
   has it sent again; a deleted bot's links are taken down once it is reached.
-- **The screen** of a bot's server on a Mac or Linux is its own to see and
-  use, as Grok Bot's bots have theirs (`src/runtime/computer.ts`), through the
-  server's own
-  [Multidesktop](https://wrkrsh.com/multidesktop), so one copy of its bridge holds
-  the screen's permissions. When Multidesktop runs as the user's service,
-  Multibots uses that desktop through its local socket; otherwise it runs the
-  installed release itself, without a cloud (`multidesktop --local`). Settings
-  installs it with Multidesktop's own installer when it is missing or older
-  than 0.4.8, and moves an older service onto it with `multidesktop up`.
+- **The screen** of a bot's server is its own to see and use, as Grok Bot's
+  bots have theirs (`src/runtime/computer.ts`), through the
+  [Multidesktop](https://wrkrsh.com/multidesktop) client the runtime's release
+  carries beside it on a Mac, Windows and Linux: the release
+  `scripts/runtime.ts` names, as Multidesktop's own release signed it, without
+  its cloud and its setup app, checked with the runtime's signature before a
+  release is used. So a server needs nothing but the runtime for its bots to
+  use its screen. The runtime runs it without a cloud
+  (`multidesktop --local`), a desktop that serves only this user's programs
+  on a local socket and ends with the runtime. On Linux it needs a glibc as
+  recent as Ubuntu 24.04's and a desktop session with libva, PipeWire,
+  PulseAudio and xkbcommon; for apps' elements `python3-gi`,
+  `gir1.2-atspi-2.0` and `at-spi2-core`; and to paste, `xclip`.
   Reading the screen's text and scroll-capturing need macOS's Vision, so a
   bot is offered them for a Mac's own screen, and for the user's other
   computers with a note that they work only on a Mac's. A bot's computer tool runs
@@ -308,8 +312,9 @@ detail:
   none are kept after. Once Settings signs m11 in to Multidesktop's cloud,
   the bot also reaches the user's other computers there: its shell and
   computer tools name the one they act on, and run on its server otherwise.
-  On macOS, Multidesktop Bridge needs Screen Recording and Accessibility,
-  which the Computer tab asks for. A window on another of the user's
+  On macOS, Multidesktop Bridge, a process of its own, needs Screen Recording
+  and Accessibility, which the Computer tab asks for; when macOS has it
+  start again for a grant, the runtime and its bots go on. A window on another of the user's
   computers watches the server's screen live there, over WebRTC, its offer
   handed to the desktop by that server's Multibots. A bot on this computer
   uses the screen the user sees, so nothing streams.
@@ -1154,9 +1159,11 @@ of multiwork.app.
 MCP server, and `T3CODE_HOME` T3 Code's at another T3's folder, as T3 itself
 reads it. `MULTIBOTS_OAUTH_CLIENT` is another document to sign in to apps as.
 
-`MULTIBOTS_MULTIDESKTOP` points at a Multidesktop build of one's own, such as
-a `cargo build` directory after `./bundle-macos.sh` on macOS, which Multibots
-then runs in place of the installed one or the service.
+A runtime run from source uses the Multidesktop client `bun scripts/runtime.ts
+multidesktop` fetches into `node_modules/.cache/multidesktop`, as `bun run dev`
+does first.
+`MULTIBOTS_MULTIDESKTOP` points at a Multidesktop build of one's own instead,
+such as a `cargo build` directory after `./bundle-macos.sh` on macOS.
 
 `MULTIBOTS_MESSAGES` names a program that answers in place of Multibots
 Messages: one request as JSON on its input, one line of JSON on its output.

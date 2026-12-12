@@ -182,15 +182,15 @@ const toolsOf = (bot: string) =>
   botTools({
     browser: { bot, name: `Bot ${bot}`, onUse: () => {}, send: browser.send },
     folder,
-    shell: localShell,
+    shell: localShell(() => {
+      throw new Error("No other computers here.");
+    }),
     here: "this computer",
     messages: null,
     onCommand: () => {},
     onRecap: async () => {},
     others: [],
-    regions: false,
     reads: false,
-    edits: false,
     repls: () => {
       throw new Error("No screen here.");
     },

@@ -19,7 +19,7 @@
   },
   "scripts": {
     "postinstall": "install-electron",
-    "dev": "bun src/extension/build.ts && electron-update launcher && MULTIBOTS_RUNTIME='bun src/runtime/main.ts' electron-vite dev",
+    "dev": "bun src/extension/build.ts && bun scripts/runtime.ts multidesktop && electron-update launcher && MULTIBOTS_RUNTIME='bun src/runtime/main.ts' electron-vite dev",
     "build": "electron-vite build && bun src/extension/build.ts && electron-update launcher && bun scripts/runtime.ts build",
     "package": "bun run build && electron-builder --config electron-builder.config.mjs --publish never",
     "start": "electron-vite preview",

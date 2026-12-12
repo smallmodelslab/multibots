@@ -1,16 +1,18 @@
 import { $ } from "bun";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 // The runtime's release, run as a user's computer runs it: two releases of
 // this commit built and archived, the first installed from a folder whose
 // path has a space, `run` keeping `serve` going (killed, it comes back), a
 // GUI's connection, a second `run` joining the first, a sealed credential
-// kept across a restart, and an update to the second from a local catalog.
+// kept across a restart, the Multidesktop client the release carries
+// running from it, and an update to the second from a local catalog.
 // The login service (`up`) is left out: Windows starts it at logon only,
 // so there the smoke runs the logon task's command line itself.
 
@@ -72,7 +74,6 @@ Object.assign(process.env, {
   MULTIBOTS_DOWNLOADS: catalog.url.origin,
   MULTIBOTS_HOME: join(work, "data folder"),
   MULTIBOTS_INSTALL: join(work, "install folder"),
-  MULTIBOTS_MULTIDESKTOP: join(work, "no multidesktop"),
   MULTIBOTS_PORT: "47382",
   MULTIBOTS_RELAY: "http://127.0.0.1:9",
 });
@@ -267,6 +268,28 @@ try {
     fail("The model connected before the restart is gone.");
   await sealedOnDisk();
 
+  // Where the platform has one: an Intel Mac's release carries none.
+  if (existsSync(join(work, `build ${first}`, "release", "multidesktop"))) {
+    step("The Multidesktop client the release carries runs");
+    const client = await until("the client's version", async () => {
+      const { multidesktop } = (await connection.call("state")) as {
+        multidesktop: { version: string | null };
+      };
+      return multidesktop.version;
+    });
+    console.log(`  Multidesktop ${client}`);
+    // Its desktop answers for the screen on Windows. Not on a Mac or Linux:
+    // its socket's path, under this folder in the system's temporary one, is
+    // longer than a Unix socket's may be, and Linux needs a display.
+    if (process.platform === "win32")
+      await until("the desktop to answer", async () => {
+        const { hosts } = (await connection.call("state")) as {
+          hosts: { screen: string | null }[];
+        };
+        return hosts[0]?.screen;
+      });
+  }
+
   step(`Update to ${second} from the catalog`);
   served.set("archive", await readFile(archives[second]!));
   served.set("name", Buffer.from(archives[second]!.split(/[\\/]/).pop()!));
@@ -309,8 +332,23 @@ try {
   console.log(
     `-- versions: ${(await readdir(versions).catch(() => [])).join(", ")}`,
   );
-  for (const child of runs) if (child.exitCode === null) child.kill();
   const newest = await commandTarget();
+  // What the desktop of the client it carries says of itself.
+  const client =
+    newest &&
+    join(
+      dirname(newest),
+      "multidesktop",
+      process.platform === "win32" ? "multidesktop.exe" : "multidesktop",
+    );
+  if (client && existsSync(client)) {
+    const config = join(dataFolder(), "multidesktop.toml");
+    const said = await $`${client} --config ${config} status --json`
+      .nothrow()
+      .quiet();
+    console.log(`-- multidesktop status\n${said.stdout}${said.stderr}`);
+  }
+  for (const child of runs) if (child.exitCode === null) child.kill();
   if (newest) {
     console.log(`-- ${newest} serve, alone`);
     const alone = spawn(newest, ["serve"], {

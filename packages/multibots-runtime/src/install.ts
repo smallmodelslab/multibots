@@ -376,9 +376,10 @@ export const unpackRelease = async (
 };
 
 // Checks a release unpacked in `dir` before it is used, whether it was just
-// unpacked or kept from before: only plain files and folders, the runtime
-// and a Mac's Multibots Messages carrying our signatures when `signed`, and
-// running here as `version`. Releases of before that app have none.
+// unpacked or kept from before: only plain files and folders, the runtime,
+// a Mac's Multibots Messages and the Multidesktop client carrying our
+// signatures when `signed`, the client whole, and running here as
+// `version`. Releases of before either have none.
 export const verifyRelease = async (
   dir: string,
   version: string,
@@ -398,6 +399,8 @@ export const verifyRelease = async (
     if (process.platform === "darwin" && existsSync(messages))
       await verifyMessagesApp(messages);
   }
+  const client = join(dir, "multidesktop");
+  if (existsSync(client)) await verifyClient(client, signed);
   const reported = await run(file, ["--version"], {
     timeout: 60_000,
     windowsHide: true,
@@ -409,6 +412,39 @@ export const verifyRelease = async (
     throw new Error(
       `Multibots' runtime ${version} cannot run here: ${reported}`,
     );
+};
+
+// That the Multidesktop client a release carries, through which bots use the
+// screen, is whole, and when `signed`, ours: its programs, its bridge and
+// the libraries they load. The runtime checks it again before it runs it,
+// as a runtime of before the client came with it installed this release
+// without looking.
+export const verifyClient = async (dir: string, signed: boolean) => {
+  const exe = process.platform === "win32" ? ".exe" : "";
+  for (const name of [
+    `multidesktop${exe}`,
+    `m11${exe}`,
+    process.platform === "darwin"
+      ? "multidesktop-bridge.app"
+      : `multidesktop-bridge${exe}`,
+  ])
+    if (!existsSync(join(dir, name)))
+      throw new Error(`The Multidesktop client has no ${name}.`);
+  if (!signed || process.platform === "linux") return;
+  const names = await readdir(dir);
+  const code =
+    process.platform === "darwin"
+      ? [
+          ...names.filter(
+            (name) =>
+              name === "multidesktop" ||
+              name === "m11" ||
+              name.endsWith(".app"),
+          ),
+          ...(await readdir(join(dir, "lib"))).map((name) => join("lib", name)),
+        ]
+      : names.filter((name) => /\.(exe|dll)$/.test(name));
+  await Promise.all(code.map((name) => verifySignature(join(dir, name))));
 };
 
 // That an app is Multibots Messages, whole, as our Developer ID signed it.
@@ -432,12 +468,16 @@ export const verifySignature = async (file: string) => {
     "The downloaded runtime does not carry Multibots' signature.",
   );
   if (process.platform === "darwin")
-    await run("codesign", [
-      "--verify",
-      "--strict",
-      '-R=anchor apple generic and certificate leaf[subject.OU] = "XXNRV4ZNU8"',
-      file,
-    ]).catch(() => {
+    await run(
+      "codesign",
+      [
+        "--verify",
+        "--strict",
+        '-R=anchor apple generic and certificate leaf[subject.OU] = "XXNRV4ZNU8"',
+        file,
+      ],
+      { timeout: 120_000 },
+    ).catch(() => {
       throw unsigned;
     });
   else if (process.platform === "win32") {
@@ -460,6 +500,7 @@ export const verifySignature = async (file: string) => {
           MULTIBOTS_SIGNED: file,
           MULTIBOTS_SIGNER: process.execPath,
         },
+        timeout: 120_000,
         windowsHide: true,
       },
     ).catch(() => ({ stdout: "" }));

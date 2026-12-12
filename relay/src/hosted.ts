@@ -43,10 +43,8 @@ export const hosted = {
       Promise.reject(new Error("Voice chats run on your computers.")),
   },
   computer: {
-    edits: () => false,
     others: () => [],
     reads: () => false,
-    regions: () => false,
     repls: () => {
       throw new Error("There is no screen here.");
     },

@@ -22,7 +22,7 @@ import { z } from "zod";
 import type { BrowserTab } from "../shared/browser";
 import { concealing, formsOf } from "../shared/conceal";
 import type { Browser } from "./browser";
-import { remoteShell, type Repls } from "./computer";
+import type { Computer, Repls } from "./computer";
 import type { Conversation, Imessage, Text } from "./imessage";
 
 // What a shell command's output keeps: its start and its end, each half
@@ -174,19 +174,19 @@ export type Shell = {
     },
   ) => Promise<Ran>;
 };
-export const localShell: Shell = {
+export const localShell = (remote: Computer["remoteShell"]): Shell => ({
   name: shell.name,
   run: (command, { computer, folder, secrets, signal, timeoutSeconds }) =>
     runShell(
       computer
-        ? remoteShell(computer, command)
+        ? remote(computer, command)
         : { args: [...shell.args, command], file: shell.path },
       folder,
       timeoutSeconds,
       signal,
       computer ? undefined : secrets,
     ),
-};
+});
 
 // A tool's input, with the computer it acts on among the user's others
 // when there are any: one of them, or this server when left out unless
@@ -483,9 +483,7 @@ export const botTools = ({
   onCommand,
   onRecap,
   others,
-  regions,
   reads,
-  edits,
   repls,
   screen,
   shell,
@@ -502,13 +500,10 @@ export const botTools = ({
   others: string[];
   // The user's Messages, where bots may read them.
   messages: BotMessages | null;
-  // Whether this server's screen can be used, and whether its Multidesktop
-  // shows a region up close, reads text and scrolls through long lists for
-  // the bot, and pastes and selects text.
+  // Whether this server's screen can be used, and whether Multidesktop
+  // reads text and scrolls through long lists for the bot on any of them.
   screen: boolean;
-  regions: boolean;
   reads: boolean;
-  edits: boolean;
   onCommand: (command: string) => void;
   onRecap: (recap: string) => Promise<void>;
   // Its REPLs, started at the computer tool's first use.
@@ -547,8 +542,11 @@ export const botTools = ({
     ...((screen || others.length > 0) && {
       computer: tool({
         description: `Run JavaScript that sees and uses a computer's screen: \`computer\` is the main display of ${screen ? `this server, ${here}` : "the computer you name"}${screen && others.length ? ", or of the computer you name" : ""}, with these methods. Await each.
-${screenText}${edits ? `\n${pasteText}` : ""}
-${appsText}${edits ? `\n${selectionText}` : ""}${regions ? `\n${regionText}` : ""}${reads ? `\n${ocrText}\n${scrollText}${process.platform === "darwin" && !others.length ? "" : "\ntext() and scrollCapture read with macOS's Vision, so they work only on a Mac's screen."}` : ""}
+${screenText}
+${pasteText}
+${appsText}
+${selectionText}
+${regionText}${reads ? `\n${ocrText}\n${scrollText}${process.platform === "darwin" && !others.length ? "" : "\ntext() and scrollCapture read with macOS's Vision, so they work only on a Mac's screen."}` : ""}
 Top-level await; variables last until your run ends. console.log(value) adds text to the result. The user may be using the screen.
 ${usageText}`,
         inputSchema: onComputer(

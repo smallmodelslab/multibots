@@ -817,15 +817,12 @@ export type OwnModelInput = {
   window: string;
 };
 
-// This server's Multidesktop, through which its bots use its screen: the
-// version installed, none without one, whether bots can use that version,
-// and whether it has all they use; and the user's other computers they
-// reach through Multidesktop's cloud, null until m11 is signed in to it.
+// The Multidesktop client this server's runtime carries, through which its
+// bots use its screen: its version, null in a runtime without one; and the
+// user's other computers they reach through Multidesktop's cloud, null until
+// m11 is signed in to it.
 export type MultidesktopState = {
   version: string | null;
-  usable: boolean;
-  current: boolean;
-  installing: boolean;
   computers: string[] | null;
   signingIn: boolean;
 };
@@ -977,7 +974,6 @@ export type Runtime = {
   disconnectPlugin: (slug: string) => void;
   // Asks the system to let bots see and use this computer's screen.
   allowScreen: () => void;
-  installMultidesktop: () => void;
   // Lets bots read the user's Messages and write texts for them to send, or
   // shows what macOS still needs told: opens the setting, or has it ask.
   allowImessage: () => void;

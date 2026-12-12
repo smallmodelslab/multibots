@@ -1,78 +1,55 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import type { MultidesktopState, Screen } from "@wrkrsh/multibots-runtime";
+import { verifyClient } from "@wrkrsh/multibots-runtime/install";
+
+import { RELEASE } from "./release";
 import { Turns } from "./turns";
 
 // This server's screen, for the bots it runs and the windows that watch
-// them, through the computer's own Multidesktop, so its bridge is the one
-// copy macOS allows to record the screen and control it. When Multidesktop
-// runs as the user's service, Multibots signals through that desktop's local
-// socket. Otherwise Multibots runs the installed release itself, without a
-// cloud (`multidesktop --local`), until the app quits. Settings installs it
-// with Multidesktop's own installer when it is missing or too old. Bots use
-// the screen through m11's computer-use REPL, the one every wrkrsh product
-// shares, and a window on another of the user's computers watches it over
-// WebRTC, its offer handed to the desktop here. Once m11 is signed in to
-// Multidesktop's cloud, bots also reach the user's other computers there,
-// their screens and their shells, naming each in their tools.
+// them, through the Multidesktop client the runtime's release carries
+// (scripts/runtime.ts), on a Mac, Windows and Linux. Multibots runs it
+// without a cloud (`multidesktop --local`) until the runtime ends: a desktop
+// that serves only this user's programs on a local socket. Its bridge is a
+// process of its own, and on a Mac the one macOS asks the user to allow, so
+// what macOS restarts for a permission is the bridge, never the runtime or
+// its bots. Bots use the screen through m11's computer-use REPL, the one
+// every wrkrsh product shares, and a window on another of the user's
+// computers watches it over WebRTC, its offer handed to the desktop here.
+// Once m11 is signed in to Multidesktop's cloud, bots also reach the user's
+// other computers there, their screens and their shells, naming each in
+// their tools.
 
-const mac = process.platform === "darwin";
-// Where Multidesktop's installer puts `multidesktop` and `m11`.
-// MULTIBOTS_MULTIDESKTOP names a build of one's own instead, for development:
-// Multibots then neither installs Multidesktop nor uses the service.
-const override = process.env.MULTIBOTS_MULTIDESKTOP;
-const bin = override ?? join(homedir(), ".local", "bin");
-const m11 = join(bin, "m11");
+const windows = process.platform === "win32";
 const cloud = "https://multidesktop.cloud";
-// The desktop `multidesktop up` set up as the user's service.
-const serviceConfig = join(
-  mac
-    ? join(homedir(), "Library", "Application Support")
-    : (process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config")),
-  "multidesktop",
-  "client.toml",
-);
-// Multidesktop's installer, from its cloud: the newest release, checked and
-// put where Multidesktop keeps its releases. Without arguments it joins no
-// cloud and sets nothing else up.
-const installer = "curl -fsSL https://multidesktop.cloud/install.sh | sh";
 
-// Whether a release is the one given or later; development builds are
-// 0.0.0, and every later.
-const atLeast = (version: string, since: number[]) => {
-  const parts = version.split(".").map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return false;
-  if (parts.every((part) => part === 0)) return true;
-  const first = parts.findIndex((part, index) => part !== since[index]);
-  return first === -1 || parts[first]! > since[first]!;
+// Where a desktop listens for its config, as Multidesktop names it
+// (multidesktop/peer/src/local.rs): a socket beside the config, or on
+// Windows a pipe named after its whole path.
+const endpoint = (config: string) =>
+  windows
+    ? `\\\\.\\pipe\\multidesktop-${config.replace(/[^A-Za-z0-9.]/gu, "-")}`
+    : config.replace(/\.toml$/, ".sock");
+
+// A Linux graphical session's variables, which a desktop needs to see and
+// use the screen.
+type Session = {
+  DISPLAY?: string;
+  WAYLAND_DISPLAY?: string;
+  XAUTHORITY?: string;
 };
-// The first release whose local socket signals.
-const signals = (version: string) => atLeast(version, [0, 4, 7]);
-// The first release with all bots use of a desktop on this platform yet:
-// region screenshots, and on macOS its text read and long lists scrolled.
-const newest = (version: string) => atLeast(version, [0, 4, 8]);
-
-// What a program says when it fails, or null when it does not.
-const failureOf = (file: string, args: string[]) =>
-  new Promise<string | null>((done) =>
-    execFile(file, args, (error, _stdout, stderr) =>
-      done(error ? stderr.trim().split("\n").at(-1) || error.message : null),
-    ),
-  );
-
-// The installed release's version, or null with none.
-const installedVersion = () =>
-  new Promise<string | null>((done) =>
-    execFile(join(bin, "multidesktop"), ["--version"], (error, stdout) =>
-      done(error ? null : stdout.trim().split(" ").at(-1)!),
-    ),
-  );
+const sessionOf = (env: Record<string, string | undefined>): Session => ({
+  ...(env.DISPLAY && { DISPLAY: env.DISPLAY }),
+  ...(env.WAYLAND_DISPLAY && { WAYLAND_DISPLAY: env.WAYLAND_DISPLAY }),
+  ...(env.XAUTHORITY && { XAUTHORITY: env.XAUTHORITY }),
+});
 
 type Status = { version: string; starting: boolean; missing: string[] };
 
@@ -113,7 +90,10 @@ class Repl {
   private next: (() => Promise<string | null>) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly args: string[]) {}
+  constructor(
+    private readonly m11: string,
+    private readonly args: string[],
+  ) {}
 
   run(code: string, timeoutMs: number, signal?: AbortSignal) {
     const result = this.queue.then(() => this.cell(code, timeoutMs, signal));
@@ -124,8 +104,9 @@ class Repl {
   private async cell(code: string, timeoutMs: number, signal?: AbortSignal) {
     signal?.throwIfAborted();
     if (!this.child) {
-      const child = spawn(m11, this.args, {
+      const child = spawn(this.m11, this.args, {
         stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
       });
       // One that fails to start ends its cell like one that exits.
       child.on("error", () => {});
@@ -166,6 +147,7 @@ export class Repls {
   private others: Repl | null = null;
 
   constructor(
+    private readonly m11: string,
     private readonly config: string | null,
     private readonly turn: ReturnType<Turns["forRun"]>,
   ) {}
@@ -179,7 +161,10 @@ export class Repls {
   ) {
     if (computer === null) {
       if (!this.config) throw new Error("This server's screen can't be used.");
-      const here = (this.here ??= new Repl([`--local=${this.config}`, "repl"]));
+      const here = (this.here ??= new Repl(this.m11, [
+        `--local=${this.config}`,
+        "repl",
+      ]));
       return this.turn(
         (mine) =>
           here.run(
@@ -200,7 +185,7 @@ export class Repls {
         { signal },
       );
     }
-    this.others ??= new Repl(["repl"]);
+    this.others ??= new Repl(this.m11, ["repl"]);
     return this.others.run(
       `globalThis.machines ??= {};\nglobalThis.computer = machines[${JSON.stringify(computer)}] ??= await md.getMachine(${JSON.stringify(computer)});\n${code}`,
       timeoutMs,
@@ -214,37 +199,31 @@ export class Repls {
   }
 }
 
-// How a command runs in another computer's shell, through Multidesktop.
-export const remoteShell = (computer: string, command: string) => ({
-  args: ["ssh", computer, command],
-  file: m11,
-});
-
-// The desktops m11 reaches through Multidesktop's cloud, by name, null when
-// it is not signed in there.
-const cloudDesktops = () =>
-  new Promise<string[] | null>((done) =>
-    execFile(m11, ["ls"], { timeout: 20_000 }, (error, stdout) => {
-      if (error) return done(null);
-      done(
-        stdout
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => (JSON.parse(line) as { name: string }).name),
-      );
-    }),
-  );
-
 export class Computer {
-  // The config of the desktop in use: the service's, or Multibots' own.
-  private config: string | null = null;
-  private readonly own: string;
+  // The client's programs, where the release carries them.
+  private readonly program: string;
+  private readonly m11: string;
+  // The desktop's config, which names its local socket.
+  private readonly config: string;
+  // On Wayland, the desktop asks the person at the computer to share the
+  // screen as it starts, until the portal lets it share again without
+  // asking, which Multidesktop notes in a file
+  // (multidesktop/bridge/src/capture/linux/wayland.rs). Until then the
+  // desktop starts only when the user allows the screen, so a server never
+  // asks by itself.
+  private readonly shared = join(
+    process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+    "multidesktop/portal-token",
+  );
   private desktop: ChildProcess | null = null;
   private started = 0;
-  // The version bots use: the service's when it runs, else the installed one.
+  // The graphical session on Linux, and the one the desktop started in.
+  private session: Session = {};
+  private startedIn = "";
+  // The client's version, null when this runtime carries none: one built
+  // from source without it, or for a platform Multidesktop has no release
+  // for.
   private version: string | null = null;
-  private service = false;
-  private installing = false;
   private timer: NodeJS.Timeout | null = null;
   private state: Screen = null;
   private readonly views = new Map<string, Socket>();
@@ -257,12 +236,25 @@ export class Computer {
 
   constructor(
     home: string,
+    // The folder of the Multidesktop client.
+    private readonly folder: string,
     private readonly name: string,
     private readonly onChange: () => void,
     // Opens the cloud's sign-in in the browser.
     private readonly openUrl: (url: string) => void,
   ) {
-    this.own = join(home, "multidesktop.toml");
+    const exe = windows ? ".exe" : "";
+    this.program = join(folder, `multidesktop${exe}`);
+    this.m11 = join(folder, `m11${exe}`);
+    this.config = resolve(home, "multidesktop.toml");
+  }
+
+  private waits() {
+    return (
+      process.platform === "linux" &&
+      Boolean(this.session.WAYLAND_DISPLAY) &&
+      !existsSync(this.shared)
+    );
   }
 
   screen() {
@@ -270,34 +262,15 @@ export class Computer {
   }
 
   multidesktop(): MultidesktopState {
-    const { computers, installing, signingIn, version } = this;
-    return {
-      computers,
-      current: newest(version ?? ""),
-      installing,
-      signingIn,
-      usable: signals(version ?? ""),
-      version,
-    };
+    const { computers, signingIn, version } = this;
+    return { computers, signingIn, version };
   }
 
-  // Whether the Multidesktop bots use shows a region of the screen up
-  // close, as 0.4.8 began to.
-  regions() {
-    return newest(this.version ?? "");
-  }
-
-  // Whether it reads the screen's text and reads a long list or page whole,
-  // as 0.4.8 began to with macOS's Vision, which no other system has: on
-  // this server when it is a Mac, and on the user's other computers, which
-  // may be.
+  // Whether bots read the screen's text and read a long list or page
+  // whole, which Multidesktop does with macOS's Vision: on this server when
+  // it is a Mac, and on the user's other computers, which may be.
   reads() {
-    return newest(this.version ?? "") && (mac || this.others().length > 0);
-  }
-
-  // Whether it pastes and selects text in apps' elements, as 0.4.10 began to.
-  edits() {
-    return atLeast(this.version ?? "", [0, 4, 10]);
+    return process.platform === "darwin" || this.others().length > 0;
   }
 
   // The user's other computers bots reach, by name.
@@ -308,6 +281,7 @@ export class Computer {
   // A bot's REPLs for a run, `onWait` told while the user has the screen.
   repls(onWait?: (waiting: boolean) => void) {
     return new Repls(
+      this.m11,
       this.state === "ready" ? this.config : null,
       this.turns.forRun(onWait),
     );
@@ -326,11 +300,37 @@ export class Computer {
     this.turns.take(session);
   }
 
+  // How a command runs in another computer's shell, through Multidesktop.
+  remoteShell(computer: string, command: string) {
+    return { args: ["ssh", computer, command], file: this.m11 };
+  }
+
+  // The desktops m11 reaches through Multidesktop's cloud, by name, null
+  // when it is not signed in there.
+  private cloudDesktops() {
+    return new Promise<string[] | null>((done) =>
+      execFile(
+        this.m11,
+        ["ls"],
+        { timeout: 20_000, windowsHide: true },
+        (error, stdout) => {
+          if (error) return done(null);
+          done(
+            stdout
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => (JSON.parse(line) as { name: string }).name),
+          );
+        },
+      ),
+    );
+  }
+
   // Which of the user's computers m11 reaches through the cloud, this one
   // left out, looked at every few minutes.
   private async lookAround() {
     if (this.closed) return;
-    const found = await cloudDesktops();
+    const found = await this.cloudDesktops();
     const others = found && found.filter((name) => name !== this.name);
     if (JSON.stringify(others) !== JSON.stringify(this.computers)) {
       this.computers = others;
@@ -342,13 +342,14 @@ export class Computer {
 
   // Signs m11 in to Multidesktop's cloud in the browser.
   async signIn() {
-    if (this.signingIn) return;
+    if (this.signingIn || this.version === null) return;
     this.signingIn = true;
     this.onChange();
     try {
       await new Promise<void>((done, fail) => {
-        const child = spawn(m11, ["login", "--cloud", cloud], {
+        const child = spawn(this.m11, ["login", "--cloud", cloud], {
           stdio: ["ignore", "ignore", "pipe"],
+          windowsHide: true,
         });
         let said = "";
         child.stderr!.on("data", (chunk: Buffer) => {
@@ -375,10 +376,24 @@ export class Computer {
   }
 
   async start() {
-    if (!mac && process.platform !== "linux") return;
+    this.version = await verifyClient(this.folder, RELEASE).then(
+      () =>
+        new Promise<string | null>((done) =>
+          execFile(
+            this.program,
+            ["--version"],
+            { timeout: 20_000, windowsHide: true },
+            (error, stdout) =>
+              done(error ? null : stdout.trim().split(" ").at(-1)!),
+          ),
+        ),
+      () => null,
+    );
+    if (this.version === null) return;
+    this.onChange();
     // Bots have a shell of their own.
     await writeFile(
-      this.own,
+      this.config,
       `name = ${JSON.stringify(this.name)}\nshell = false\n`,
     );
     void this.poll();
@@ -404,127 +419,112 @@ export class Computer {
     );
   }
 
-  private versionIs(version: string | null) {
-    if (version === this.version) return;
-    this.version = version;
-    this.onChange();
-  }
-
-  // The version is the running desktop's, which until Multibots' own
-  // starts again after an update lags the release installed.
+  // The desktop, started when none runs, and again half a minute after one
+  // ended. Only this runtime's own is asked, and not as it starts: one that
+  // finds another's socket or pipe there, as another user of a Windows
+  // computer could put one, ends at once.
   private async check(): Promise<Screen> {
-    const service = override
-      ? null
-      : await this.ask<Status>(serviceConfig, { type: "status" }).catch(
-          () => null,
-        );
-    this.service = Boolean(service);
-    if (service) {
-      this.versionIs(service.version);
-      if (!signals(service.version)) return null;
-      this.stop();
-      this.config = serviceConfig;
-      return screenOf(service);
-    }
-    const installed = await installedVersion();
-    if (!signals(installed ?? "")) {
-      this.versionIs(installed);
+    this.session = await this.lookForSession();
+    if (!this.desktop) {
+      if (this.waits()) return "blocked";
+      if (Date.now() - this.started > 30_000) this.run();
       return null;
     }
-    this.config = this.own;
-    if (!this.desktop && Date.now() - this.started > 30_000) this.run();
-    const status = await this.ask<Status>(this.own, { type: "status" }).catch(
-      () => null,
-    );
-    this.versionIs(status?.version ?? installed);
+    // A desktop from before the user's session began starts again in it.
+    if (JSON.stringify(this.session) !== this.startedIn) {
+      this.stop();
+      this.started = 0;
+      return null;
+    }
+    const status = await this.ask<Status>({ type: "status" }).catch(() => null);
     return status && screenOf(status);
   }
 
-  // Installs the newest release, as the user asks in Settings, and looks
-  // again at once. A service runs the release it was moved to, so `up`, from
-  // the one just installed, moves it there with its sign-in.
-  async install() {
-    if (this.installing || override) return;
-    this.installing = true;
-    this.onChange();
-    let failure = await failureOf("/bin/sh", ["-c", installer]);
-    if (!failure && this.service && !newest(this.version ?? ""))
-      failure = await failureOf(join(bin, "multidesktop"), [
-        "up",
-        "--wait",
-        "0s",
-      ]);
-    // Multibots' own desktop goes on running the release it started with:
-    // ended, and once it has, a look starts the new one at once.
-    const old = this.desktop;
-    if (!failure && !this.service && old) {
-      if (old.exitCode === null && old.signalCode === null) {
-        const ended = new Promise<void>((done) =>
-          old.once("close", () => {
-            this.started = 0;
-            done();
-            void this.poll();
-          }),
-        );
-        this.stop();
-        await Promise.race([
-          ended,
-          new Promise((done) => setTimeout(done, 10_000)),
-        ]);
-      } else this.started = 0;
-    }
-    this.installing = false;
-    this.onChange();
-    await this.poll();
-    // Installed is what counts; the screen is ready once the new desktop
-    // answers.
-    if (failure || !newest((await installedVersion()) ?? ""))
-      throw new Error(failure ?? "Multidesktop could not be installed.");
+  // The graphical session on Linux: the runtime's own, or for a runtime
+  // its login service runs, which outlasts the user's sessions and may
+  // start before one, the one the session told systemd of last. What it
+  // knew stands while systemd does not answer.
+  private async lookForSession(): Promise<Session> {
+    if (process.platform !== "linux") return {};
+    const own = sessionOf(process.env);
+    if (!process.env.INVOCATION_ID) return own;
+    const said = await new Promise<string | null>((done) =>
+      execFile(
+        "systemctl",
+        ["--user", "show-environment"],
+        { timeout: 10_000 },
+        (error, stdout) => done(error ? null : stdout),
+      ),
+    );
+    if (said === null) return this.startedIn ? this.session : own;
+    const told = sessionOf(
+      Object.fromEntries(
+        said
+          .split("\n")
+          .map((line) => /^(\w+)=(.*)$/.exec(line)?.slice(1) ?? [])
+          .filter((pair) => pair.length),
+      ) as Record<string, string>,
+    );
+    return told.DISPLAY || told.WAYLAND_DISPLAY ? told : own;
   }
 
   private run() {
     this.started = Date.now();
-    const desktop = spawn(
-      join(bin, "multidesktop"),
-      ["--config", this.own, "--local"],
-      { stdio: ["pipe", "ignore", "ignore"] },
-    );
+    this.startedIn = JSON.stringify(this.session);
+    const desktop = spawn(this.program, ["--config", this.config, "--local"], {
+      // The session's alone: not what the runtime had from one before it.
+      env: {
+        ...process.env,
+        DISPLAY: undefined,
+        WAYLAND_DISPLAY: undefined,
+        XAUTHORITY: undefined,
+        ...this.session,
+      },
+      stdio: ["pipe", "ignore", "ignore"],
+      windowsHide: true,
+    });
     this.desktop = desktop;
     desktop.on("error", () => {});
     desktop.stdin!.on("error", () => {});
     desktop.on("close", () => {
-      if (this.desktop === desktop) this.desktop = null;
+      if (this.desktop !== desktop) return;
+      this.desktop = null;
+      if (!this.closed) this.set(null);
     });
   }
 
-  // Ends Multibots' own desktop, which closing its stdin does.
-  // Kept as the desktop until it has ended, so no other starts meanwhile.
+  // Ends the desktop, which closing its stdin does.
   private stop() {
     this.desktop?.stdin?.end();
   }
 
-  private socket(config: string) {
+  private socket() {
     return new Promise<Socket>((done, fail) => {
-      const socket = connect(config.replace(/\.toml$/, ".sock"));
+      const socket = connect(endpoint(this.config));
       socket.once("connect", () => done(socket));
       socket.once("error", fail);
     });
   }
 
-  private async ask<T>(config: string, question: object) {
-    const socket = await this.socket(config);
-    socket.end(`${JSON.stringify(question)}\n`);
+  private async ask<T>(question: object) {
+    const socket = await this.socket();
+    socket.write(`${JSON.stringify(question)}\n`);
     const answer = await lines(socket)();
     socket.destroy();
     if (!answer) throw new Error("Multidesktop did not answer.");
     return JSON.parse(answer) as T;
   }
 
-  // Asks System Settings to let the bridge record the screen and control it.
-  allow() {
-    if (!this.config) return;
-    spawn(join(bin, "multidesktop"), ["--config", this.config, "permissions"], {
+  // Asks System Settings to let the bridge record the screen and control
+  // it; on Wayland, starts the desktop, which asks to share the screen.
+  async allow() {
+    if (!this.desktop && this.waits()) {
+      this.run();
+      return this.poll();
+    }
+    spawn(this.program, ["--config", this.config, "permissions"], {
       stdio: "ignore",
+      windowsHide: true,
     })
       .on("error", () => {})
       .unref();
@@ -534,9 +534,9 @@ export class Computer {
   // lasts until the window closes it or the desktop ends it. The desktop's
   // own addresses are in its answer; the window's, it learns from its checks.
   async view(sdp: string) {
-    if (this.state !== "ready" || !this.config)
+    if (this.state !== "ready" || !this.desktop)
       throw new Error("This screen can't be shown.");
-    const socket = await this.socket(this.config);
+    const socket = await this.socket();
     socket.write('{"type":"signal"}\n');
     const next = lines(socket);
     const session = randomUUID();

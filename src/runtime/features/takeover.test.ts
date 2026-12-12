@@ -28,10 +28,8 @@ const screen = () => {
   return {
     beginning,
     computer: {
-      edits: () => false,
       others: () => [],
       reads: () => false,
-      regions: () => false,
       repls: (onWait?: (waiting: boolean) => void) => {
         const turn = turns.forRun(onWait);
         return {

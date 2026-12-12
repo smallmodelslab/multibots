@@ -685,14 +685,7 @@ export class Bots {
       voice?: ServerVoice;
       computer: Pick<
         Computer,
-        | "edits"
-        | "others"
-        | "reads"
-        | "regions"
-        | "repls"
-        | "screen"
-        | "take"
-        | "turn"
+        "others" | "reads" | "repls" | "screen" | "take" | "turn"
       >;
       imessage: Pick<
         Imessage,
@@ -4148,9 +4141,7 @@ export class Bots {
                 ));
               },
               screen: computer.screen() === "ready",
-              regions: computer.regions(),
               reads: computer.reads(),
-              edits: computer.edits(),
               onCommand: (command) => runs(bot, command, setWorking),
               onRecap: async (recap) => {
                 await this.saveConversation(botId, bot, () => ({ recap }));

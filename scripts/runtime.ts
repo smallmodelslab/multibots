@@ -1,16 +1,18 @@
 import { $ } from "bun";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   cp,
   lstat,
   mkdir,
   readdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { join, sep } from "node:path";
-import { gzipSync } from "node:zlib";
+import { dirname, join, sep } from "node:path";
+import { gzipSync, inflateRawSync } from "node:zlib";
 
 import {
   executable,
@@ -21,9 +23,11 @@ import {
 
 // The runtime's release for this computer's platform, as the release
 // workflow makes it: `build` compiles `multibots` with Bun into
-// dist-runtime/release, with the Chrome extension beside it, and on a Mac
-// the app its bots read and send texts through, for the workflow to sign;
-// `pack` archives that folder as the release's
+// dist-runtime/release, with the Chrome extension and the Multidesktop
+// client beside it, and on a Mac the app its bots read and send texts
+// through, for the workflow to sign; `multidesktop` alone fetches that
+// client into node_modules/.cache/multidesktop, where a runtime run from
+// source looks for it; `pack` archives the release folder as the release's
 // `multibots-runtime-<version>-<target>.tar.gz` beside its checksum.
 // MULTIBOTS_VERSION stamps the version (0.0.0 without),
 // MULTIBOTS_RUNTIME_OUT puts both in another folder, and
@@ -48,6 +52,110 @@ const bunTarget = {
 }[target];
 if (!bunTarget)
   throw new Error(`Multibots' runtime has no release for ${target}.`);
+
+// The Multidesktop client bots use the screen through
+// (src/runtime/computer.ts): the release named here, by each platform's
+// archive, as Multidesktop's own release signed it. Multidesktop has none
+// for an Intel Mac, whose runtime goes without.
+const multidesktop = {
+  version: "0.4.10",
+  sha256: {
+    "aarch64-apple-darwin":
+      "ff0c2f0c7cc06a77ca936d226fca6946c8c48098368bb92e48c7db1df00faf68",
+    "x86_64-pc-windows-msvc":
+      "fe22a7aa5dadee38eaffbabbe1dc896191f9b3250e5d9195636fb02a5142f353",
+    "x86_64-unknown-linux-gnu":
+      "6bf2c11fb6359059ef72517fa0726729aa34fc2dba677b548543710b381f992c",
+  } as Record<string, string | undefined>,
+};
+// What a desktop that joins no cloud never runs: the cloud, and the app
+// that sets a computer up on one.
+const unused =
+  /^(multidesktop-cloud(\.exe)?|multidesktop-gui\.exe|Multidesktop\.app\/.*)$/;
+// Outside out/, which the app's installers pack whole, and each platform's
+// apart.
+const client = join(root, "node_modules/.cache/multidesktop", target);
+
+// Unpacks a ZIP's files and folders into `into`, leaving out the names
+// `skip` matches. A file keeps only whether it runs, and a link is refused.
+const unzip = async (archive: Buffer, into: string, skip: RegExp) => {
+  const end = archive.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0) throw new Error("The archive is not a ZIP.");
+  let at = archive.readUInt32LE(end + 16);
+  for (let left = archive.readUInt16LE(end + 10); left > 0; left--) {
+    if (archive.readUInt32LE(at) !== 0x02014b50)
+      throw new Error("The ZIP's directory is damaged.");
+    const method = archive.readUInt16LE(at + 10);
+    const size = archive.readUInt32LE(at + 20);
+    const mode = archive.readUInt32LE(at + 38) >>> 16;
+    const local = archive.readUInt32LE(at + 42);
+    const name = archive.toString(
+      "utf8",
+      at + 46,
+      at + 46 + archive.readUInt16LE(at + 28),
+    );
+    at +=
+      46 +
+      archive.readUInt16LE(at + 28) +
+      archive.readUInt16LE(at + 30) +
+      archive.readUInt16LE(at + 32);
+    if (skip.test(name)) continue;
+    if (name.startsWith("/") || name.split("/").includes(".."))
+      throw new Error(`${name} in the ZIP leads outside it.`);
+    if (name.endsWith("/")) {
+      await mkdir(join(into, name), { recursive: true });
+      continue;
+    }
+    if ((mode & 0o170000) === 0o120000)
+      throw new Error(`${name} in the ZIP is a link.`);
+    const data =
+      local +
+      30 +
+      archive.readUInt16LE(local + 26) +
+      archive.readUInt16LE(local + 28);
+    const packed = archive.subarray(data, data + size);
+    if (method !== 0 && method !== 8)
+      throw new Error(`${name} in the ZIP is packed another way.`);
+    await mkdir(dirname(join(into, name)), { recursive: true });
+    await writeFile(
+      join(into, name),
+      method === 8 ? inflateRawSync(packed) : packed,
+      { mode: mode & 0o111 ? 0o755 : 0o644 },
+    );
+  }
+};
+
+// Fetches the Multidesktop client for `target`, once: a note beside it,
+// written once it is whole, says which release it is. Answers whether there
+// is one.
+const fetchClient = async () => {
+  const sha256 = multidesktop.sha256[target];
+  if (!sha256) return false;
+  const fetched = `${client}.json`;
+  if (
+    existsSync(client) &&
+    (await readFile(fetched, "utf8").catch(() => null)) === sha256
+  )
+    return true;
+  const name = `multidesktop-${target}.zip`;
+  const answer = await fetch(
+    `https://downloads.wrkrsh.com/multidesktop/releases/${multidesktop.version}/${name}`,
+  );
+  if (!answer.ok)
+    throw new Error(`${name} could not be fetched: ${answer.status}.`);
+  const archive = Buffer.from(await answer.arrayBuffer());
+  if (createHash("sha256").update(archive).digest("hex") !== sha256)
+    throw new Error(`${name} is not the release named here.`);
+  // Whole before it is in place, also beside another fetch of it.
+  const staged = `${client}.${process.pid}`;
+  await rm(staged, { force: true, recursive: true });
+  await unzip(archive, staged, unused);
+  await rm(fetched, { force: true });
+  await rm(client, { force: true, recursive: true });
+  await rename(staged, client);
+  await writeFile(fetched, sha256);
+  return true;
+};
 
 // Multibots Messages (src/messages-app), signed only for this computer until
 // the workflow signs it.
@@ -82,6 +190,8 @@ const build = async () => {
   await cp(join(root, "out/extension"), join(release, "extension"), {
     recursive: true,
   });
+  if (await fetchClient())
+    await cp(client, join(release, "multidesktop"), { recursive: true });
   if (target.endsWith("apple-darwin")) await messagesApp();
   // An Intel build runs on Apple silicon only through Rosetta.
   if (
@@ -176,5 +286,8 @@ const pack = async () => {
 
 const step = process.argv[2];
 if (step === "build") await build();
-else if (step === "pack") await pack();
-else throw new Error("Usage: bun scripts/runtime.ts build|pack");
+// Not for a runtime that runs a Multidesktop build of one's own.
+else if (step === "multidesktop") {
+  if (!process.env.MULTIBOTS_MULTIDESKTOP) await fetchClient();
+} else if (step === "pack") await pack();
+else throw new Error("Usage: bun scripts/runtime.ts build|multidesktop|pack");

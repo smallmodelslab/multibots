@@ -58,7 +58,6 @@ export const runtimeMethods = [
   "disconnectModel",
   "disconnectPlugin",
   "grokBots",
-  "installMultidesktop",
   "linkMultiwork",
   "orderModels",
   "pair",

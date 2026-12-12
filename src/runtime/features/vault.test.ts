@@ -79,7 +79,15 @@ test("a secret the user types into a card is in a command's environment, and not
     },
   ];
   const one = await started(
-    server({ asked, dir, features: [vault], says, shell: localShell.run }),
+    server({
+      asked,
+      dir,
+      features: [vault],
+      says,
+      shell: localShell(() => {
+        throw new Error("No other computers here.");
+      }).run,
+    }),
   );
   const value = "-----BEGIN KEY-----\nghp_ab+cd/ef==\n-----END KEY-----";
   try {
