@@ -696,14 +696,24 @@ export class Peers {
     ]);
   }
 
+  // A request to a server that ends when the server goes away, saying so.
+  private untilGone(hostId: string, path: string, body: unknown) {
+    const { stop } = this.peer(hostId);
+    return this.ask(hostId, path, body, stop.signal).catch((error: unknown) => {
+      throw stop.signal.aborted
+        ? new Error("That computer went offline.")
+        : error;
+    });
+  }
+
   // Asks a server, which hands it to the one writing the bot.
   call(hostId: string, command: Command) {
-    return this.ask(hostId, "/call", command);
+    return this.untilGone(hostId, "/call", command);
   }
 
   // Hands a command to the server writing its bot, to be handled there.
   handOn(hostId: string, command: Command) {
-    return this.ask(hostId, "/here", command);
+    return this.untilGone(hostId, "/here", command);
   }
 
   manifest(hostId: string) {
