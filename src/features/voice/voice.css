@@ -45,8 +45,9 @@
 }
 
 /* A voice memo or a voice chat in a conversation: one line, opening on its
-   transcript in a box of its own, both as wide. */
-.voice-card {
+   transcript in a box of its own, both as wide; over a bubble's own size,
+   whichever of the two sheets comes first. */
+.agent-bubble.voice-card {
   border: 1px solid var(--border-strong);
   container-type: inline-size;
   max-width: 100%;
