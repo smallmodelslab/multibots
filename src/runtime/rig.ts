@@ -128,6 +128,7 @@ export const server = ({
   features,
   hostId = "one",
   makers = {},
+  multiwork = {},
   others = () => new Map(),
   own = { voice: () => [] },
   plugins = noPlugins,
@@ -147,6 +148,8 @@ export const server = ({
   asked?: string[];
   // The models it makes images and videos with: none, unless given.
   makers?: Partial<Record<"images" | "videos", OwnModel[]>>;
+  // What it has of Multiwork, when a test is about it.
+  multiwork?: Partial<ConstructorParameters<typeof Bots>[0]["multiwork"]>;
   others?: () => Map<string, Server>;
   own?: Pick<ConstructorParameters<typeof Bots>[0]["own"], "voice">;
   voice?: ServerVoice;
@@ -220,6 +223,7 @@ export const server = ({
       answers: () => false,
       forBot: async () => ({ about: "", tools: {} }),
       showDrafts: no("no Multiwork"),
+      ...multiwork,
     },
     onChange: (botId, extra) => {
       changes.push({ botId, ...extra });

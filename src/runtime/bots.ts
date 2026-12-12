@@ -539,6 +539,8 @@ const keepWakesMs = 30 * 24 * 3_600_000;
 // The answer of a bot that wrote texts for the user to send and whose run
 // ended with no reply.
 const wroteTexts = "Here’s what I wrote for you to send.";
+// A wake's answer when the user stopped the bot reading it.
+const stoppedAnswer = "You stopped me before I answered this.";
 // How long a question on the side may take.
 const quickMs = 60_000;
 // How much of what a run began with is kept of it, in characters.
@@ -2289,18 +2291,29 @@ export class Bots {
             Boolean(bot.reading?.includes(key)),
         );
         if (bot.reading || letGo.length) {
-          ended(
-            bot.runs,
-            this.behind(bot, [
-              ...(bot.reading ?? []),
-              ...letGo.map(({ id }) => id),
-            ]),
-            Date.now(),
-            "Stopped.",
-          );
+          const stopped = [
+            ...(bot.reading ?? []),
+            ...letGo.map(({ id }) => id),
+          ];
+          ended(bot.runs, this.behind(bot, stopped), Date.now(), "Stopped.");
+          // Multiwork is answered that it stopped, unless texts it wrote are
+          // sent as the answer.
+          for (const id of stopped) {
+            if (!id.startsWith(multiworkWake)) continue;
+            const wakeId = id.slice(multiworkWake.length);
+            const wake = bot.wakes[wakeId];
+            if (
+              wake?.mail === null &&
+              !bot.messages.some(
+                ({ draft }) => draft?.multiwork?.wake === wakeId,
+              )
+            )
+              wake.mail = stoppedAnswer;
+          }
           bot.reading = null;
           const { reached } = await this.save(command.botId, bot);
           this.changed(command.botId, bot);
+          this.sendMail();
           // Let go only once every server has it, so the next writer
           // doesn't run what was let go.
           if (bot.inbox.length) await this.resume(command.botId, bot);
