@@ -335,7 +335,12 @@ test("a window hears of what changes, and of being removed", async () => {
   const { id: person } = members!.find(({ name }) => name === "Ben")!;
   await ada.of(id, "/owner/remove", { id: person });
   await settled(async () => (await ben.list())[0]!.gone);
-  // Told once, so a window that asks then isn't told to ask again.
+  // What the removal tells it may come in more than one change: once it is
+  // all there, a window that asks then isn't told to ask again.
+  for (let heard = -1; heard !== ben.changes.length;) {
+    heard = ben.changes.length;
+    await new Promise((wait) => setTimeout(wait, 300));
+  }
   ben.changes.length = 0;
   await assert.rejects(ben.chat(id), /no longer in this team bot/);
   assert.deepEqual(ben.changes, []);
