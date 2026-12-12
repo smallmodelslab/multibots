@@ -88,17 +88,26 @@ const ask = (
     method,
     signal: AbortSignal.timeout(120_000),
   });
+// The fields of an answer, none for one that isn't a JSON object.
+const fieldsOf = async (got: Response): Promise<Record<string, unknown>> => {
+  const body: unknown = await got.json().catch(() => null);
+  return body && typeof body === "object"
+    ? (body as Record<string, unknown>)
+    : {};
+};
+// Why the relay turned something down.
+const refusal = (body: Record<string, unknown>, status: number) =>
+  typeof body.error === "string"
+    ? body.error
+    : `Multibots' mail service answered ${status}.`;
 // What the relay says, or why not.
 const said = async <T>(answer: Promise<Response>) => {
   const got = await answer.catch(() => {
     throw new Error(unreached);
   });
-  const body = (await got.json().catch(() => ({}))) as T & { error?: string };
-  if (!got.ok)
-    throw new Error(
-      body.error ?? `Multibots' mail service answered ${got.status}.`,
-    );
-  return body;
+  const body = await fieldsOf(got);
+  if (!got.ok) throw new Error(refusal(body, got.status));
+  return body as T;
 };
 
 // Where a new address would be, null until there is such a place, and why the
@@ -544,17 +553,15 @@ export const deliver = async (
   } catch {
     throw new MaybeSent(unreached);
   }
-  const { error, failed, sent, skipped, why } = (await answer
-    .json()
-    .catch(() => ({}))) as {
-    error?: string;
+  const body = await fieldsOf(answer);
+  const { failed, sent, skipped, why } = body as {
     failed?: string[];
     sent?: string[];
     skipped?: string[];
     why?: string;
   };
-  if (!answer.ok || !sent) {
-    const said = error ?? `Multibots' mail service answered ${answer.status}.`;
+  if (!answer.ok || !Array.isArray(sent)) {
+    const said = refusal(body, answer.status);
     throw answer.status >= 500 ? new MaybeSent(said) : new Error(said);
   }
   const now = Date.now();
