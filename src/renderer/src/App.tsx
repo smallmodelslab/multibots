@@ -8,7 +8,13 @@ import { markRead } from "@/features/bots/seen";
 import { Sidebar } from "@/features/bots/Sidebar";
 import { followVoiceChat } from "@/features/bots/voiceChat";
 import { showBeside, useBeside } from "@/features/beside";
-import { bridge, useAppState, useBots, useRuntime } from "@/features/data";
+import {
+  bridge,
+  useAppState,
+  useBots,
+  useBotsFailure,
+  useRuntime,
+} from "@/features/data";
 import type { ActionAt } from "@/features/feature";
 import { followChannel } from "@/features/flags";
 import {
@@ -36,7 +42,7 @@ import {
   SidebarResizer,
   useSidebarLayout,
 } from "@/features/shell/SidebarControls";
-import { Contained } from "@/features/shell/Contained";
+import { Contained, failedToShow } from "@/features/shell/Contained";
 import { RuntimeNotice, RuntimeScreen } from "@/features/shell/RuntimeScreen";
 import { Toasts } from "@/features/shell/Toasts";
 import { Confirmations } from "@/features/ui/confirm";
@@ -62,11 +68,14 @@ export const App = () => {
   useEffect(() => {
     if (channel) followChannel(channel);
   }, [channel]);
-  // The release works once it shows the runtime's state. What keeps the
-  // runtime from answering is outside it, and says nothing of it.
-  const drawn = Boolean(state);
+  // The release works once it shows the runtime's state and the bots, or why
+  // they couldn't be had, all of it: a part that failed to show then is
+  // caught before this runs. What keeps the runtime from answering is
+  // outside it, and says nothing of it.
+  const botsFailure = useBotsFailure();
+  const drawn = Boolean(state) && (bots !== null || botsFailure !== null);
   useEffect(() => {
-    if (drawn) window.multibots.ready();
+    if (drawn && !failedToShow()) window.multibots.ready();
   }, [drawn]);
 
   const self = state?.hosts[0];

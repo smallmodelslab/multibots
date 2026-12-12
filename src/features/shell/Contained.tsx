@@ -5,6 +5,11 @@ import { serializeError } from "@wrkrsh/client-log";
 import { bridge, messageOf } from "../data";
 import { Failure } from "./Failure";
 
+// Whether a part failed to show since the window opened: a release that
+// can't show all of itself is not one that works (`multibots.ready`).
+let failed = false;
+export const failedToShow = () => failed;
+
 // A part of the window that fails to show says why in its place, with Try
 // again, and leaves the rest of the window as it was.
 export class Contained extends Component<
@@ -16,6 +21,7 @@ export class Contained extends Component<
     failure: messageOf(error),
   });
   override componentDidCatch(error: unknown) {
+    failed = true;
     bridge.reportError(serializeError(error));
   }
   override render() {
