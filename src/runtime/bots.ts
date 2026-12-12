@@ -2098,7 +2098,8 @@ export class Bots {
 
   private async files(botId: string): Promise<BotFile[]> {
     const root = this.folder(botId, "files");
-    // What the user sent takes no room from what the bot keeps.
+    // The newest 500 the bot keeps, and as many of what the user sent, which
+    // takes no room from them.
     const sentIn = this.folder(botId, "files", "attachments") + sep;
     const found = { kept: [] as BotFile[], sent: [] as BotFile[] };
     const walk = async (dir: string) => {
@@ -2111,7 +2112,6 @@ export class Bots {
         if (entry.isDirectory()) await walk(path);
         else if (entry.isFile()) {
           const some = path.startsWith(sentIn) ? found.sent : found.kept;
-          if (some.length >= 500) continue;
           const info = await this.options.disk.lstat(path);
           some.push({
             modifiedAt: info.mtimeMs,
@@ -2123,7 +2123,9 @@ export class Bots {
       }
     };
     await walk(root);
-    return [...found.kept, ...found.sent].sort(
+    const newest = (files: BotFile[]) =>
+      files.sort((a, b) => b.modifiedAt - a.modifiedAt).slice(0, 500);
+    return [...newest(found.kept), ...newest(found.sent)].sort(
       (a, b) => b.modifiedAt - a.modifiedAt,
     );
   }
