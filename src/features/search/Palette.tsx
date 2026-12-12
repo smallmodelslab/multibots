@@ -32,7 +32,7 @@ import type { ActionAt } from "../feature";
 import { openBot } from "../open";
 import { FileIcon } from "../shell/icons";
 import { keysLabel } from "../shell/shortcuts";
-import { actions } from "../slots";
+import { actions, useFound } from "../slots";
 import { searching } from "./open";
 
 const client = featureClient<SearchCommands>("search");
@@ -165,6 +165,8 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
         .filter(({ name }) => found.in(name))
         .sort((a, b) => starts(b) - starts(a))
     : at.order;
+  // And what the features have beside them, such as group chats.
+  const featured = useFound(found, at);
 
   const inChat = (
     group: "Files" | "Links" | "Messages" | "Routines",
@@ -223,6 +225,14 @@ const PaletteList = ({ at }: { at: ActionAt }) => {
       key: `bot:${bot.id}`,
       run: () => openBot(bot.id),
       title: <Marked found={found} text={bot.name} />,
+    })),
+    ...featured.map(({ detail, group, icon, key, name, run }): Row => ({
+      detail,
+      group,
+      icon,
+      key: `${group}:${key}`,
+      run,
+      title: <Marked found={found} text={name} />,
     })),
     ...actions
       .filter(({ label, palette, run }) =>

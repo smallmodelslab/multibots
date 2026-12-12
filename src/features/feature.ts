@@ -10,6 +10,7 @@ import type {
   Message,
 } from "@wrkrsh/multibots-runtime";
 import type { AppState } from "../shared/bridge";
+import type { Matcher } from "../shared/features/search";
 import type { Mention } from "./mentions/useMentions";
 import type { LinkLook } from "./messages/Markdown";
 
@@ -108,6 +109,17 @@ export type PaneProps = {
   place: string | null;
   // Goes to another of them, or with nothing leaves for the conversation.
   onPlace: (place?: string | null) => void;
+};
+
+// A row the search palette shows of a feature's, under its `group`, with
+// `name` marked where it has what was typed.
+export type FoundRow = {
+  key: string;
+  group: string;
+  icon: ReactNode;
+  name: string;
+  detail?: string;
+  run: () => void;
 };
 
 // What a feature's section in the sidebar is given.
@@ -272,6 +284,9 @@ export type WindowFeature = {
   // What `@` offers in a bot's composer, such as the user's other bots: a
   // hook, asked as the conversation is drawn.
   mentions?: (bot: Bot) => Mention[];
+  // What the search palette finds of its own below the bots, such as group
+  // chats, for what was typed: a hook, asked as the palette is drawn.
+  found?: (query: Matcher | null, at: ActionAt) => FoundRow[];
   // Its panel beside a bot's conversation, in place of the bot's details,
   // opened with `showBeside` (./beside.ts).
   beside?: ComponentType<{

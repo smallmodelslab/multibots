@@ -2,6 +2,7 @@ import { lazy } from "react";
 
 import type { WindowFeature } from "../feature";
 import { openPane } from "../open";
+import { useFoundGroups } from "./found";
 
 // Group chats (src/shared/features/groups.ts): the user's groups above their
 // bots in the sidebar, each a page, with its details beside it; the page with
@@ -17,6 +18,7 @@ export const groupsWindow: WindowFeature = {
     },
   ],
   create: "New group chat",
+  found: useFoundGroups,
   name: "groups",
   pane: {
     Details: lazy(() => import("./GroupDetails")),

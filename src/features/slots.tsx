@@ -81,6 +81,7 @@ const withMark = features.filter(({ mark }) => mark);
 const withMenu = features.filter(({ menu }) => menu);
 const withPane = features.filter(({ pane }) => pane);
 const mentioned = features.flatMap(({ mentions }) => mentions ?? []);
+const finders = features.flatMap(({ found }) => found ?? []);
 const withButton = withPane.filter(({ pane }) => pane!.Icon);
 const withCreate = withPane.filter(({ create }) => create);
 const always = features.filter(({ Always }) => Always);
@@ -229,6 +230,11 @@ export const MessageCards = ({
 // the same for as long as the window is open, and so do their hooks.
 export const useOffered = (bot: Bot) =>
   mentioned.flatMap((mentions) => mentions(bot));
+
+// What the search palette finds of the features' own, of every feature; as
+// `useOffered`, their hooks stay the same.
+export const useFound: NonNullable<WindowFeature["found"]> = (query, at) =>
+  finders.flatMap((find) => find(query, at));
 
 // The features' buttons in a bot's composer.
 export const ComposerButtons = (props: ComposerProps) =>

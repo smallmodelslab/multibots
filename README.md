@@ -1028,7 +1028,9 @@ export const notesWindow: WindowFeature = {
   `mentions` is a hook that lists what `@` offers in a bot's composer, whose
   name is written in the message as `@Name`; another composer offers a list of
   its own with `useMentions`
-  (`src/features/mentions`). `Always` is a part with no place of its own, there
+  (`src/features/mentions`). `found` is a hook that lists what the search
+  palette finds of the feature's own below the bots, such as group chats.
+  `Always` is a part with no place of its own, there
   for as long as the window is, such as a dialog that opens over any of it,
   given where the window is (`at`). `useGroups` puts bots under headings in
   the sidebar, and `conversation` is drawn over the top of a bot's chat.
