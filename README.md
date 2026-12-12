@@ -360,8 +360,9 @@ detail:
   share, each mail as it came (`shared/files/email/`) and what is read and
   searched of it (`shared/email/`), so every server has them and every bot of
   the user's can read them. Mail to `name+anything@` is the same address's.
-  A mail the user asks for in the conversation goes out at once; one a routine,
-  another bot or anything else brings about waits as a draft. Routines can wait
+  A mail the user asks for in the conversation goes out at once, unless
+  Auto-review would ask about it; one a routine, another bot or anything else
+  brings about waits as a draft. Routines can wait
   for mail, from the senders the user names, and only from those whose domain
   vouches for them (DMARC) unless the user says otherwise. Someone written to
   for the first time gets a message of their own, with a link to get no more,
@@ -639,8 +640,9 @@ in Chrome. What can't be checked, as when the model fails, asks you. For each
 computer you can also have every command ask, or none run, which holds with
 Auto-review off too. What a routine checks by itself every few minutes is
 reviewed once, when the routine is set, as no one is there to ask: it runs no
-command on a computer where commands ask or don't run. With a bot's drafts
-off, a message you would still be asked about waits as a draft.
+command on a computer where commands ask or don't run. A message you would
+still be asked about waits as a draft: one through an app with a bot's drafts
+off, and one from the bots' email address.
 
 Auto-review is a model's judgement and can be wrong either way. It stops a
 bot's mistakes and most attempts to steer it, not everything, so it stands

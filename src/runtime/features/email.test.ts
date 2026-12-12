@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import type { Routine } from "@wrkrsh/multibots-runtime";
 import { defineFeature } from "../features";
 import { relay } from "../relay";
+import { approvals } from "./approvals";
 import { bot, folder, rested, server, started } from "../rig";
 import { email } from "./email";
 
@@ -104,7 +105,12 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
     name: "beside",
   });
   const at = await started(
-    server({ asked, dir: await folder(), features: [email, beside], says }),
+    server({
+      asked,
+      dir: await folder(),
+      features: [email, beside, approvals],
+      says,
+    }),
   );
   const { id: botId } = await at.bots.handle(bot("Rose"));
   const tell = (text: string) =>
@@ -174,10 +180,11 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
   );
   assert.equal(letters.length, 0);
 
-  // Asked for by the user, it goes out.
+  // Asked for by the user, it goes out once its review allows it.
   says.push(
     { input: { words: "money" }, tool: "search_email" },
     { input: { body: "Yes.", reply_to: id }, tool: "send_email" },
+    JSON.stringify({ verdict: "allow" }),
     "Sent.",
   );
   await tell("Tell Bob yes, and find who wants money.");

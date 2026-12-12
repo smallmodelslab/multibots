@@ -261,7 +261,14 @@ const mailTools = (run: Run, address: string) => ({
         } satisfies Along,
       };
       const byUser = run.asked();
-      if (byUser === null)
+      // One the user would be asked about waits for them too.
+      if (
+        byUser === null ||
+        !(await run.allows("send_email_now", {
+          ...letter,
+          files: asked.files,
+        }))
+      )
         return run.send({
           ...letter,
           app: "Email",
@@ -302,9 +309,14 @@ type MailSpec = {
 };
 
 export const email = defineFeature<EmailCommands>({
-  // Reading mail, and asking the user on a card to claim an address; what
-  // is sent waits as a draft.
-  harmless: { claim_email_address: true, read_email: true, search_email: true },
+  // Reading mail, and asking the user on a card to claim an address. What
+  // is sent waits as a draft, or goes at once as the review allows it.
+  harmless: {
+    claim_email_address: true,
+    read_email: true,
+    search_email: true,
+    send_email: true,
+  },
   name: "email",
   prompt: async ({ host }) => {
     const held = await addressOf(host);
