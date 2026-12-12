@@ -231,6 +231,9 @@ export class Hook extends DurableObject<Env> {
       sender: request.headers.get("x-sender") as Sender,
     } satisfies Registered);
     await this.ctx.storage.delete("cloud");
+    // A request the cloud is being handed now is its own once it takes it,
+    // so it isn't sent here too.
+    await this.handing;
     for (const socket of this.ctx.getWebSockets())
       socket.close(1000, "Another listener took over.");
     const { 0: client, 1: server } = new WebSocketPair();
