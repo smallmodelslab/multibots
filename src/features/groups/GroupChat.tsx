@@ -209,7 +209,7 @@ export const GroupChat = ({
     else sessionStorage.removeItem(replyingKey);
     setRepliedState(next);
   };
-  const { content, from, onScroll, scroller, to } = useReading(
+  const { content, from, onScroll, scroller, to, toNewest } = useReading(
     groupId,
     opened?.messages,
   );
@@ -297,7 +297,7 @@ export const GroupChat = ({
               )}
             </div>
           ))}
-          {busy.map((bot) => (
+          {(to === null ? busy : []).map((bot) => (
             <div className="message flex items-end gap-2" key={bot.id}>
               <Writer bot={bot} />
               <Hint label={`${bot.name}: ${bot.working}`}>
@@ -345,6 +345,8 @@ export const GroupChat = ({
         members={members}
         onSend={async ({ files: sending, text }, uploads) => {
           setReplied(null);
+          // Where it shows.
+          if (to !== null) toNewest();
           showPending(groupId, {
             at: Date.now(),
             id: `pending-${Date.now()}`,
