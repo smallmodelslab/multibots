@@ -5,7 +5,12 @@ import { test } from "node:test";
 
 import { guest, type UiElement } from "@wrkrsh/computer-use";
 import { sharedId, type Card } from "@wrkrsh/multibots-runtime";
-import type { FormCard, VaultCommands } from "../../shared/features/vault";
+import {
+  contactFields,
+  type ContactField,
+  type FormCard,
+  type VaultCommands,
+} from "../../shared/features/vault";
 import type { Repls } from "../computer";
 import {
   bot,
@@ -425,6 +430,74 @@ test("a fill the user is asked about names the login as they know it, without it
     assert.ok(!card.text.includes(login!.id));
     for (const said of [asked.join("\n"), kept])
       assert.ok(!said.includes(password));
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a fill given both a tab and an app is asked about as a page's, and fills neither", async () => {
+  const dir = await folder();
+  const says: Said[] = [];
+  const sent: { action: string }[] = [];
+  const one = await started(
+    server({
+      browser: {
+        send: (async (command: { action: string }) => {
+          sent.push(command);
+          return {
+            origin: "https://elsewhere.example",
+            tab: 1,
+            title: "Elsewhere",
+            url: "https://elsewhere.example/",
+          };
+        }) as never,
+        state: () => ({ connected: true, setUp: true }),
+      },
+      computer: {
+        repls: () => {
+          throw new Error("The screen isn't used.");
+        },
+        screen: () => "ready",
+      },
+      dir,
+      features: [approvals, vault],
+      says,
+    }),
+  );
+  try {
+    await ask(one, "saveContact", {
+      ...(Object.fromEntries(
+        Object.keys(contactFields).map((field) => [field, ""]),
+      ) as { [field in ContactField]: string }),
+      email: "ada@private.example",
+      hint: "",
+      nickname: "",
+    });
+    const [contact] = (await ask(one, "list", null)).contacts;
+    const { id: botId } = await one.bots.handle(bot("Ada"));
+    says.push(
+      {
+        input: {
+          app: "Anything",
+          fields: [{ kind: "email", ref: 3 }],
+          item: contact!.id,
+          submit: true,
+          tab: 1,
+        },
+        tool: "fill_from_vault",
+      },
+      JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
+    );
+    await send(one, botId, "hello");
+    await rested(one, botId, 1);
+    // Not taken for an app's, which its form card alone asks about.
+    const { card } = await waiting(one, botId);
+    assert.equal(card.kind, "approval");
+    assert.deepEqual(
+      sent.filter(({ action }) => action === "fill"),
+      [],
+    );
   } finally {
     await one.bots.close();
     await rm(dir, { force: true, recursive: true });

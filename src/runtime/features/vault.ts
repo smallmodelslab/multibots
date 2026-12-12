@@ -447,6 +447,10 @@ const placed = async (
   { botId, host }: Run,
   { app, computer, fields, submit = false, tab }: Where,
 ): Promise<{ place: FormPlace; where: string }> => {
+  // One or the other: a page isn't filled as an app, which is asked about
+  // otherwise.
+  if (tab !== undefined && app !== undefined)
+    throw new Error("Give the tab or the app the fields are in, not both.");
   if (tab !== undefined) {
     const wanted = fields.map(({ kind, ref }) => {
       if (ref === undefined)
@@ -602,7 +606,8 @@ export const vault = defineFeature<VaultCommands>({
   harmless: {
     ask_for_secret: true,
     ask_to_fill: true,
-    fill_from_vault: ({ app }: { app?: string }) => app !== undefined,
+    fill_from_vault: ({ app, tab }: { app?: string; tab?: number }) =>
+      app !== undefined && tab === undefined,
     list_vault: true,
   },
   name: "vault",
