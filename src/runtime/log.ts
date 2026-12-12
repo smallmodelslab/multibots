@@ -12,8 +12,9 @@ import { activeFlags, captureError } from "./analytics";
 import { VERSION } from "./release";
 import { logFolder } from "./service";
 
-// This run of the runtime, which its log records name.
-const session = randomUUID();
+// This run of the runtime, which its log records name: made as it first logs,
+// as a Worker that bundles this (relay/) may make nothing random as it loads.
+let session: string | undefined;
 
 // An error the runtime recovers from, in its log, runtime.jsonl in the data
 // folder's logs, in its session (docs/diagnostics.md in the monorepo), and
@@ -25,7 +26,12 @@ export const logError = (
 ) => {
   const line = formatLogLine(
     createLogRecord(
-      { flags: activeFlags(), session, source: "runtime", version: VERSION },
+      {
+        flags: activeFlags(),
+        session: (session ??= randomUUID()),
+        source: "runtime",
+        version: VERSION,
+      },
       ERROR,
       scope,
       msg,
