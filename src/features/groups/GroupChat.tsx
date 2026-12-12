@@ -378,7 +378,9 @@ export const GroupChat = ({
             });
           } catch (error) {
             takeBack(groupId);
-            setReplied(replied);
+            // Unless they reply to another since.
+            if (replied && !sessionStorage.getItem(replyingKey))
+              setReplied(replied);
             throw error;
           }
         }}

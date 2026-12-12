@@ -77,23 +77,24 @@ export type Outgoing = {
   text: string;
 };
 
-// What didn't reach a bot, until its composer takes it back: the user may be
-// elsewhere by the time it fails. The last first, as each goes before what is
-// there.
+// What didn't reach a bot, until its composer takes it back, once it can: the
+// user may be elsewhere by the time it fails. The last first, as each goes
+// before what is there.
 const unsent = new Map<string, Outgoing[]>();
 export const useUnsent = (
   botId: string,
+  can: boolean,
   take: (outgoing: Outgoing) => void,
 ) => {
   const back = useEffectEvent(take);
   const last = useSyncExternalStore(subscribe, () => unsent.get(botId)?.at(-1));
   useEffect(() => {
     const held = unsent.get(botId);
-    if (!last || held?.at(-1) !== last) return;
+    if (!can || !last || held?.at(-1) !== last) return;
     unsent.set(botId, held.slice(0, -1));
     back(last);
     changed();
-  }, [botId, last]);
+  }, [botId, can, last]);
 };
 
 // The files a bot has of a message that didn't reach it, not to send them

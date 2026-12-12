@@ -339,14 +339,14 @@ export const Conversation = ({
   // What they said of parts of what the bot made, going out with it too.
   const comments = useComments(id);
   // A message that didn't reach the bot, before what was written since, as
-  // files take a while.
-  useUnsent(id, ({ comments: back, files: sent, replied, text: said }) => {
-    const since = draft?.mode === "edit" ? "" : text;
-    setText([said, since].filter(Boolean).join("\n\n"));
+  // files take a while; once they aren't editing another, and to what it
+  // replied unless they reply to another now.
+  useUnsent(id, draft?.mode !== "edit", (outgoing) => {
+    const { comments: back, files: sent, replied, text: said } = outgoing;
+    setText([said, text].filter(Boolean).join("\n\n"));
     setFiles((current) => [...sent, ...current]);
     changeComments(id, (since) => [...back, ...since]);
-    if (replied) setDraft({ message: replied, mode: "reply" });
-    else if (draft?.mode === "edit") setDraft(null);
+    if (replied && !draft) setDraft({ message: replied, mode: "reply" });
   });
   const working = Boolean(bot.working);
   const voice = useVoiceChat();
@@ -385,8 +385,11 @@ export const Conversation = ({
         text: body,
         type: "message.edit",
       }).catch((error: unknown) => {
-        setText(body);
-        setDraft(edited);
+        // Back to editing it, unless they have written something since.
+        if (!writtenTo(id).trim() && !replyingTo(id)) {
+          setText(body);
+          setDraft(edited);
+        }
         toastError(messageOf(error));
       });
       return;

@@ -74,11 +74,13 @@ export const GroupComposer = ({
   const { addFiles, files, setFiles } = outgoing;
   const held = useFeatureHold("groups") ?? hold;
   const canSend = !held && (Boolean(text.trim()) || files.length > 0);
+  // One that fails goes back before what was written since.
   const deliver = (message: Outgoing) =>
     onSend(message, () => Promise.all(message.files.map(upload))).catch(
       (error: unknown) => {
-        setText(message.text);
-        setFiles(message.files);
+        const since = sessionStorage.getItem(key) ?? "";
+        setText([message.text, since].filter(Boolean).join("\n\n"));
+        setFiles((current) => [...message.files, ...current]);
         failed(error);
       },
     );
