@@ -139,7 +139,7 @@ const fetchClient = async () => {
     return true;
   const name = `multidesktop-${target}.zip`;
   const answer = await fetch(
-    `https://downloads.wrkrsh.com/multidesktop/releases/${multidesktop.version}/${name}`,
+    `https://multidesktop.app/multidesktop/releases/${multidesktop.version}/${name}`,
   );
   if (!answer.ok)
     throw new Error(`${name} could not be fetched: ${answer.status}.`);
