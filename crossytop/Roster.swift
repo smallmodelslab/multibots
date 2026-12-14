@@ -56,8 +56,7 @@ struct ComposeMenuView: View {
     Menu {
       Button("New Bot…") { store.action("new") }
       Button("New Group…") { store.action("group") }
-        .disabled(store.bots.count < 2)
-        .help(store.bots.count < 2 ? "Create two bots to start a group" : "New Group")
+        .disabled(store.newGroupHold != nil, reason: store.newGroupHold ?? "")
       Button("Add Shared Bot…") { store.action("import") }
       Button("Team Bots…") { store.action("team") }
     } label: {
@@ -212,6 +211,15 @@ struct RosterView: View {
     if calendar.isDateInYesterday(date) { return "Yesterday" }
     return date.formatted(date: .numeric, time: .omitted)
   }
+  private func preview(_ bot: Row) -> String {
+    let last = bot.row("last")
+    if last.isEmpty { return bot.group ? "Group chat" : "Start a conversation" }
+    let body = String(last.excerpt.messageText.characters)
+    if let draft = last["draft"] as? Row { return "iMessage to \(draft.str("to")) · \(body)" }
+    if let sender = last["from"] as? Row { return "\(sender.str("name")) · \(body)" }
+    if let recipient = last["to"] as? Row { return "To \(recipient.str("name")) · \(body)" }
+    return body.isEmpty ? "Message" : body
+  }
   func conversation(_ bot: Row, pin: Bool) -> some View {
     let selected = store.selected == bot.uid
     let last = bot.row("last")
@@ -247,8 +255,7 @@ struct RosterView: View {
                   Text(time(last.num("at"))).font(.caption).opacity(0.75).lineLimit(1)
                 }
               }
-              let preview = String(last.str("text").messageText.characters)
-              Text(preview.isEmpty ? (bot.group ? "Group chat" : "Start a conversation") : preview)
+              Text(preview(bot))
                 .lineLimit(2).font(.callout).opacity(selected ? 0.9 : 0.62)
             }
           }.padding(9)
@@ -293,19 +300,19 @@ struct RosterView: View {
         }
       }
       if store.team(bot.uid) == nil {
+        let duplicate = store.featureHold("newbots", for: bot)
         Button("Duplicate") {
           store.perform {
             let made = try await store.feature("newbots", "duplicate", bot: bot.uid) as? Row
             if let copy = made?.row("bot"), !copy.uid.isEmpty { store.select(copy.uid) }
           }
-        }
-        Button("Share a Copy…") {
-          store.select(bot.uid)
-          store.action("share")
-        }
+        }.disabled(duplicate != nil, reason: duplicate ?? "")
+        let share = store.featureHold("templates", for: bot)
+        Button("Share a Copy…") { store.share(bot) }.disabled(share != nil, reason: share ?? "")
+        let primary = store.featureHold("primary", for: bot)
         Button("Make Primary") {
           store.perform { try await store.feature("primary", "pick", bot: bot.uid) }
-        }
+        }.disabled(primary != nil, reason: primary ?? "")
       }
     }
     Divider()

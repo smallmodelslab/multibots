@@ -165,6 +165,11 @@ extension View {
   }
 }
 
+enum ChatTarget: Hashable {
+  case latest
+  case message(String)
+}
+
 struct Conversation: View {
   let id: String
   @ObservedObject var store = app.store
@@ -235,11 +240,11 @@ struct Conversation: View {
                   }
                   if store.current.group, let note = turn.message.groupNote {
                     Text(note).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                      .padding(.vertical, 6).textSelection(.enabled).id(turn.id)
+                      .padding(.vertical, 6).textSelection(.enabled).id(ChatTarget.message(turn.id))
                   } else {
                     Bubble(id: id, turn: turn, maximumWidth: min(680, viewport.size.width * 0.72))
                       .id(
-                        turn.id)
+                        ChatTarget.message(turn.id))
                   }
                 }
                 if store.current.group {
@@ -269,7 +274,7 @@ struct Conversation: View {
                     Text(store.detail.str("recap")).textSelection(.enabled)
                   }
                 }
-                Color.clear.frame(height: 8).id("bottom")
+                Color.clear.frame(height: 8).id(ChatTarget.latest)
               }.padding(.horizontal, 20)
                 .background(ReadingPosition(following: $following).allowsHitTesting(false))
             }
@@ -277,17 +282,19 @@ struct Conversation: View {
             .clipped()
             .onAppear { scroll(proxy) }
             .onChange(of: store.jump) { target in
-              if !target.isEmpty { scroll(proxy) }
+              if target != nil { scroll(proxy) }
             }
             .onChange(of: store.messages.last?.uid) { _ in
-              if !store.jump.isEmpty { return scroll(proxy) }
+              if store.jump != nil { return scroll(proxy) }
               if store.messages.last?.isOwnMessage == true { following = true }
-              if following { proxy.scrollTo("bottom", anchor: .bottom) }
+              if following { proxy.scrollTo(ChatTarget.latest, anchor: .bottom) }
             }
             .task(id: viewport.size) {
               // Reflow changes the bottom row after AppKit resizes the split.
               await Task.yield()
-              if following && !Task.isCancelled { proxy.scrollTo("bottom", anchor: .bottom) }
+              if following && !Task.isCancelled {
+                proxy.scrollTo(ChatTarget.latest, anchor: .bottom)
+              }
             }
           }
         }
@@ -321,11 +328,11 @@ struct Conversation: View {
   }
   func scroll(_ proxy: ScrollViewProxy) {
     guard !store.messages.isEmpty else { return }
-    let target = store.jump
-    guard target.isEmpty || store.messages.contains(where: { $0.uid == target }) else { return }
-    following = target.isEmpty
-    proxy.scrollTo(target.isEmpty ? "bottom" : target, anchor: target.isEmpty ? .bottom : .center)
-    if !target.isEmpty { store.jump = "" }
+    let target = store.jump ?? .latest
+    if case .message(let id) = target, !store.messages.contains(where: { $0.uid == id }) { return }
+    following = target == .latest
+    proxy.scrollTo(target, anchor: following ? .bottom : .center)
+    if store.jump != nil { store.jump = nil }
   }
   var composer: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -427,7 +434,7 @@ struct Conversation: View {
         store.drafts[id] = nil
       }
       if store.selected == id {
-        store.jump = ""
+        store.jump = nil
         composing = true
       }
     }
@@ -720,6 +727,11 @@ extension Dictionary where Key == String, Value == Any {
     let draft = row("draft").str("text")
     if !draft.isEmpty { return draft }
     return str("text").isEmpty ? row("forwarded").str("text") : str("text")
+  }
+  var excerpt: String {
+    let body = words
+    if !body.isEmpty { return body }
+    return (rows("attachments") + rows("files")).map { $0.str("name") }.joined(separator: ", ")
   }
   var selfPath: String { str("path") }
 }

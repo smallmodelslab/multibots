@@ -2,7 +2,8 @@ appkit "Desktop.swift"
 
 state {
     title = "Multibots" action = ""
-    sidebar = true inspector = false selected = false canShare = false board = ""
+    sidebar = true inspector = false selected = false board = ""
+    canGroup = false shareable = false shareHold = ""
 }
 
 native fn Roster() -> View {
@@ -41,7 +42,7 @@ UI(state) on macos {
         MenuBar {
             Menu("Conversation") {
                 MenuItem("New Bot…", shortcut: "N") on press { state.action = "new" }
-                MenuItem("New Group…", shortcut: "G") on press { state.action = "group" }
+                MenuItem("New Group…", shortcut: "G", enabled: state.canGroup) on press { state.action = "group" }
                 MenuItem("Add Shared Bot…") on press { state.action = "import" }
                 MenuItem("Team Bots…") on press { state.action = "team" }
                 MenuItem("Search", shortcut: "F") on press { state.sidebar = true state.action = "find" }
@@ -61,7 +62,7 @@ UI(state) on macos {
             }
             ToolbarItem(placement: principal) { ConversationTitle() }
             ToolbarItemGroup(placement: primaryAction) {
-                ToolbarButton("Share a Copy…", systemImage: "square.and.arrow.up", show: state.canShare) on press { state.action = "share" }
+                ToolbarButton("Share a Copy…", systemImage: "square.and.arrow.up", show: state.shareable, enabled: state.shareHold == "", disabledReason: state.shareHold) on press { state.action = "share" }
                 ToolbarButton("Settings", systemImage: "gearshape", show: !state.inspector) on press { state.action = "settings" }
                 ToolbarButton("Conversation Details", systemImage: "info.circle", show: !state.inspector, enabled: state.selected, disabledReason: "Select a conversation to see its details") on press { state.action = "details" }
                 ToolbarButton("Edit Conversation", systemImage: "gearshape", show: state.inspector) on press { state.action = "edit" }

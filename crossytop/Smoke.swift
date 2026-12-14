@@ -154,10 +154,13 @@ extension AppDelegate {
     try await capture("welcome")
     guard let menu = NSApp.mainMenu?.items.first?.submenu,
       let item = menu.item(withTitle: "Settings…")
-    else {
-      fatalError("Missing app settings")
-    }
+    else { throw CrossyChannel.Failure("The app menu is missing Settings.") }
+    guard
+      let newGroup = NSApp.mainMenu?.item(withTitle: "Conversation")?.submenu?.item(
+        withTitle: "New Group…")
+    else { throw CrossyChannel.Failure("The Conversation menu is missing New Group.") }
     precondition(item.keyEquivalent == ",")
+    precondition(!validateMenuItem(newGroup))
     menu.performActionForItem(at: menu.index(of: item))
     try await until("settings sheet") { self.windows[0]?.attachedSheet != nil }
     try await capture("settings")
@@ -181,6 +184,7 @@ extension AppDelegate {
         "bot.create", ["name": "Pip", "hue": 30, "instructions": "Edit essays."]) as! Row
     let group = try await store.feature("groups", "create", ["members": [id, another.uid]]) as! Row
     try await until("group") { store.groups.contains { $0.uid == group.uid } }
+    precondition(validateMenuItem(newGroup))
     try await store.command("bot.update", ["botId": id, "pinned": false])
     try await until("unpin") { !store.current.pinned }
     try await store.command(
@@ -350,7 +354,7 @@ extension AppDelegate {
     try await capture("whiteboard")
     store.select(hit.str("botId"), message: hit.str("messageId"))
     try await until("search returns to the first message from the same bot’s board") {
-      guard self.model.v_board.isEmpty, store.jump.isEmpty,
+      guard self.model.v_board.isEmpty, store.jump == nil,
         let split = window.contentView?.firstView(NSSplitView.self),
         let scroll = split.arrangedSubviews[1].firstView(NSScrollView.self)
       else { return false }
@@ -391,10 +395,17 @@ extension AppDelegate {
     store.markSeen(store.current)
     precondition(!store.unread(store.current))
     precondition(store.members(store.current).map(\.uid) == [id, another.uid])
-    store.select(id)
+    store.select(id, message: message.uid)
     try await until("bot selection") { store.detail.row("bot").uid == id }
+    try await until("read the first message before sharing") {
+      guard let scroll = split.arrangedSubviews[1].firstView(NSScrollView.self) else {
+        return false
+      }
+      return store.jump == nil && scroll.documentVisibleRect.minY < 8
+    }
     // Preview the actual share payload locally and dismiss it without publishing.
-    try await store.feature("templates", "build", bot: id)
+    precondition(model.v_shareable && model.v_shareHold.isEmpty)
+    store.action("share")
     try await until("share preview") {
       store.messages.last?.rows("cards").first?.str("kind") == "template"
     }

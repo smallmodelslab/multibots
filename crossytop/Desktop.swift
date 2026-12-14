@@ -44,11 +44,7 @@ struct Draft: Equatable {
 
     init(replyingTo row: Row) {
       id = row.uid
-      text =
-        row.words.isEmpty
-        ? (row.rows("attachments") + row.rows("files")).map { $0.str("name") }.joined(
-          separator: ", ")
-        : row.words
+      text = row.excerpt
     }
   }
   var text = ""
@@ -93,7 +89,7 @@ struct Draft: Equatable {
   @Published var dialog: Dialog?
   @Published var searchFocus = 0
   @Published var composerFocus = 0
-  @Published var jump = ""
+  @Published var jump: ChatTarget?
   @Published var drafts = [String: Draft]()
   @Published var sending = Set<String>()
   var channel: CrossyChannel?
@@ -119,6 +115,17 @@ struct Draft: Equatable {
   var messages: [Row] { detail.rows("messages") }
   func members(_ group: Row) -> [Row] {
     group.strings("members").compactMap { id in bots.first { $0.uid == id } }
+  }
+  var groupCandidates: [Row] { bots.filter { team($0.uid) == nil } }
+  var newGroupHold: String? {
+    guard supports("groups") else { return "Connect a server that supports group chats." }
+    return groupCandidates.count < 2 ? "Create at least two local bots to start a group." : nil
+  }
+  func featureHold(_ feature: String, for bot: Row) -> String? {
+    guard let host = hosts.first(where: { $0.uid == bot.str("server") }), host.flag("online")
+    else { return "Connect the computer running \(name(bot)) first." }
+    return host.strings("can").contains(feature)
+      ? nil : "Update Multibots on \(host.str("name")) first."
   }
   func writers(in chat: Row) -> [Row] {
     if !chat.group { return chat.str("working").isEmpty ? [] : [chat] }
@@ -268,9 +275,8 @@ struct Draft: Equatable {
   func updateTitle() {
     let bot = current
     app.model.v_title = bot.isEmpty ? "Multibots" : name(bot)
-    app.model.v_canShare =
-      !bot.isEmpty && !bot.group && team(bot.uid) == nil
-      && hosts.contains { $0.uid == bot.str("server") && $0.strings("can").contains("templates") }
+    app.model.v_shareable = !bot.isEmpty && !bot.group && team(bot.uid) == nil
+    app.model.v_shareHold = featureHold("templates", for: bot) ?? ""
   }
   func select(_ id: String, message: String = "") {
     app.model.v_board = ""
@@ -279,7 +285,7 @@ struct Draft: Equatable {
       inspectorTab = .activity
     }
     selected = id
-    jump = message
+    jump = message.isEmpty ? nil : .message(message)
     app.model.v_selected = !id.isEmpty
     if id.isEmpty { app.model.v_inspector = false }
     updateTitle()
@@ -346,6 +352,7 @@ struct Draft: Equatable {
           }
           notifyChanges(all)
           bots = all
+          app.model.v_canGroup = newGroupHold == nil
           let active = Set(bots.map(\.uid))
           if !inspectorItems.keys.allSatisfy(active.contains) {
             inspectorItems = inspectorItems.filter { active.contains($0.key) }
@@ -480,14 +487,26 @@ struct Draft: Equatable {
       if panel.runModal() == .OK { attach(panel.urls) }
     case "toggle":
       app.model.v_sidebar.toggle()
+    case "group":
+      if let reason = newGroupHold { notice = reason } else { dialog = Dialog("group") }
     case "details":
       if !selected.isEmpty { app.model.v_inspector.toggle() }
     case "share":
-      guard app.model.v_canShare else { return }
-      let id = selected
-      perform { try await self.feature("templates", "build", bot: id) }
+      share(current)
     case "edit": edit(current)
     default: dialog = Dialog(key)
+    }
+  }
+  func share(_ bot: Row) {
+    if let reason = featureHold("templates", for: bot) {
+      notice = reason
+      return
+    }
+    let id = bot.uid
+    if selected != id || !app.model.v_board.isEmpty { select(id) }
+    perform {
+      try await self.feature("templates", "build", bot: id)
+      if self.selected == id { self.jump = .latest }
     }
   }
 }

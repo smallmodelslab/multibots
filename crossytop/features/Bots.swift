@@ -14,7 +14,7 @@ struct Editor: View {
   @FocusState private var focused: Bool
   var group: Bool { dialog.kind == "group" }
   var editing: Bool { !dialog.item.uid.isEmpty }
-  var eligible: [Row] { store.bots.filter { store.team($0.uid) == nil } }
+  var eligible: [Row] { store.groupCandidates }
   var memberIds: [String] {
     let available = Set(eligible.map(\.uid))
     return members.filter { available.contains($0) }
