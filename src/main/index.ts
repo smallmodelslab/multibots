@@ -234,12 +234,13 @@ const startFeatures = () => {
 // the runtime goes on without it where the app before it did, and else says
 // what to do. What the user must do again, it answers.
 const handOver = async (connection: Connection) => {
-  if (!safeStorage.isEncryptionAvailable())
+  const files = await connection.call("sealedFiles");
+  if (files.length && !safeStorage.isEncryptionAvailable())
     throw new Error(
       "Multibots can't open what it saved before this update: the system keychain isn't available. Unlock it, then try again.",
     );
   const notes: string[] = [];
-  for (const path of await connection.call("sealedFiles")) {
+  for (const path of files) {
     const saved = await readFile(join(home, path)).catch(() => null);
     if (!saved) continue;
     let value: unknown = null;
