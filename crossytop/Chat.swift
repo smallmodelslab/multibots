@@ -61,6 +61,17 @@ struct ChatView: View {
   }
 }
 
+extension View {
+  func conversationPane() -> some View {
+    frame(maxWidth: .infinity, maxHeight: .infinity)
+      .onGeometryChange(for: Bool.self) {
+        $0.size.width < 520
+      } action: {
+        app.store.compactTitle = $0
+      }
+  }
+}
+
 struct ConversationTitleView: View {
   @ObservedObject var store = app.store
   var body: some View {
@@ -74,7 +85,7 @@ struct ConversationTitleView: View {
         HStack(spacing: 5) {
           Portrait(bot: store.current, size: 26).fixedSize()
           Text(name).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
-            .frame(maxWidth: 180)
+            .frame(maxWidth: store.compactTitle ? 60 : 180)
           Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
             .fixedSize()
         }
@@ -277,6 +288,13 @@ struct Conversation: View {
                 Color.clear.frame(height: 8).id(ChatTarget.latest)
               }.padding(.horizontal, 20)
                 .background(ReadingPosition(following: $following).allowsHitTesting(false))
+                .onGeometryChange(for: CGFloat.self) {
+                  $0.size.height
+                } action: { _ in
+                  if following && store.jump == nil {
+                    proxy.scrollTo(ChatTarget.latest, anchor: .bottom)
+                  }
+                }
             }
             .anchorTranscript(following)
             .clipped()
@@ -642,7 +660,7 @@ struct Bubble: View {
         .contextMenu {
           Button("Reply") {
             store.drafts[id, default: Draft()].reply = .init(replyingTo: message)
-            store.composerFocus += 1
+            store.focusComposer()
           }
           .disabled(
             store.drafts[id]?.edit != nil || store.sending.contains(id),
@@ -686,7 +704,7 @@ struct Bubble: View {
             if mine {
               Button("Edit") {
                 store.drafts[id, default: Draft()].edit = .init(message)
-                store.composerFocus += 1
+                store.focusComposer()
               }
               .disabled(
                 store.sending.contains(id) || store.drafts[id]?.edit != nil,

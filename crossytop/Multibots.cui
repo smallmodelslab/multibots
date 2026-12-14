@@ -10,7 +10,7 @@ native fn Roster() -> View {
     macos using "Roster.swift" """ RosterView().buttonStyle(.bordered) """
 }
 native fn Chat() -> View {
-    macos using "Chat.swift" """ ChatView().buttonStyle(.bordered).frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity) """
+    macos using "Chat.swift" """ ChatView().buttonStyle(.bordered).conversationPane() """
 }
 native fn ConversationTitle() -> View {
     macos """ ConversationTitleView() """
@@ -30,14 +30,22 @@ native fn Whiteboard(bot: String) -> View {
                 Button("Done") { app.model.v_board = "" }
             }
             LiveBoard(bot: bot).id(bot)
-        }.padding(12).frame(minWidth: 340, maxWidth: .infinity)
+        }.padding(12).conversationPane()
     """
 }
 native fn Dialogs() -> View {
     macos using "Dialogs.swift" """ DialogHost().buttonStyle(.bordered).frame(width: 0, height: 0) """
 }
 
+fn ConversationNavigation(placement: String, visible: Bool, bind action: String) -> View on macos {
+    ToolbarItemGroup(placement: placement, show: visible) {
+        ToolbarButton("Toggle Sidebar", systemImage: "sidebar.left") on press { action = "toggle" }
+        ComposeMenu()
+    }
+}
+
 UI(state) on macos {
+    let besideDetails = !state.sidebar && state.inspector
     part(window: state.title, surface: unified, width: 1180, height: 744, gap: 0) {
         MenuBar {
             Menu("Conversation") {
@@ -56,11 +64,9 @@ UI(state) on macos {
             }
         }
         Toolbar {
-            ToolbarItemGroup(placement: navigation) {
-                ToolbarButton("Toggle Sidebar", systemImage: "sidebar.left") on press { state.action = "toggle" }
-                ComposeMenu()
-            }
+            ConversationNavigation("navigation", !besideDetails, state.action)
             ToolbarItem(placement: principal) { ConversationTitle() }
+            ConversationNavigation("primaryAction", besideDetails, state.action)
             ToolbarItemGroup(placement: primaryAction) {
                 ToolbarButton("Share a Copy…", systemImage: "square.and.arrow.up", show: state.shareable, enabled: state.shareHold == "", disabledReason: state.shareHold) on press { state.action = "share" }
                 ToolbarButton("Settings", systemImage: "gearshape", show: !state.inspector) on press { state.action = "settings" }
@@ -69,7 +75,7 @@ UI(state) on macos {
                 ToolbarButton("Close Details", systemImage: "xmark", show: state.inspector) on press { state.inspector = false }
             }
         }
-        Workspace(minimumContentWidth: 340) {
+        Workspace(minimumContentWidth: 400, minimumWidth: 661, minimumHeight: 350) {
             Sidebar(state.sidebar, edge: leading, width: 280, minimumWidth: 218, maximumWidth: 372, padding: 0) { Roster() }
             part(padding: 0, gap: 0) {
                 part(padding: 0, show: state.board == "") { Chat() }

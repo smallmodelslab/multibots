@@ -23,12 +23,13 @@ extension NSView {
 }
 
 extension AppDelegate {
-  func checkLayout(_ window: NSWindow, details: Bool) async throws {
+  func checkLayout(_ window: NSWindow, details: Bool, sidebar: Bool = true) async throws {
     var lastCenter: CGFloat?
     try await until("centered chat toolbar and latest message in view") {
       guard let split = window.contentView?.firstView(NSSplitView.self),
         let items = (split.delegate as? NSSplitViewController)?.splitViewItems, items.count == 3,
-        !items[0].isCollapsed && items[2].isCollapsed != details, let toolbar = window.toolbar,
+        items[0].isCollapsed != sidebar && items[2].isCollapsed != details,
+        let toolbar = window.toolbar,
         let title = toolbar.items.first(where: {
           toolbar.centeredItemIdentifiers.contains($0.itemIdentifier)
         })?.view
@@ -301,10 +302,27 @@ extension AppDelegate {
     try await capture("resized")
     split.setPosition(previous, ofDividerAt: 0)
     let frame = window.frame
-    window.setContentSize(NSSize(width: 650, height: 480))
-    try await until("compact layout") { !self.model.v_sidebar }
+    window.setContentSize(NSSize(width: 320, height: 160))
+    try await until("compact workspace at its minimum size") {
+      window.frame.width == 661 && window.contentLayoutRect.height >= 350 && !self.model.v_sidebar
+    }
     store.action("toggle")
     try await until("reopen sidebar") { !self.model.v_inspector && self.model.v_sidebar }
+    store.action("details")
+    try await until("open Details at the minimum width") {
+      !self.model.v_sidebar && self.model.v_inspector
+        && split.arrangedSubviews[2].frame.width >= 260
+    }
+    try await checkLayout(window, details: true, sidebar: false)
+    try await capture("minimum-width")
+    store.action("toggle")
+    try await until("restore sidebar") { !self.model.v_inspector && self.model.v_sidebar }
+    try await checkLayout(window, details: false)
+    try await capture("minimum-sidebar")
+    store.action("toggle")
+    try await checkLayout(window, details: false, sidebar: false)
+    store.action("toggle")
+    try await checkLayout(window, details: false)
     window.setFrame(frame, display: true)
     try await checkLayout(window, details: false)
     try await capture("long-title-closed")
@@ -316,7 +334,12 @@ extension AppDelegate {
     try await capture("chat-light")
     store.drafts[id] = Draft(text: "Keyboard message")
     try await capture("draft")
+    model.v_board = id
+    try await until("board before attaching") { window.firstResponder as? CrossyDraftView == nil }
     store.attach([sample, sample])
+    try await until("attached from whiteboard") {
+      self.model.v_board.isEmpty && window.firstResponder is CrossyDraftView
+    }
     precondition(store.drafts[id]?.files == [sample])
     try await capture("attachments")
     store.drafts[id]?.files = []
@@ -345,6 +368,15 @@ extension AppDelegate {
       store.messages.contains { $0.uid == sent.uid && $0.str("text") == "Edited with Return" }
         && store.drafts[id] == draft
         && (window.firstResponder as? CrossyDraftView)?.string == draft.text
+    }
+    store.drafts[id] = nil
+    model.v_board = id
+    try await until("board before routine") { window.firstResponder as? CrossyDraftView == nil }
+    let routines = Routines(bot: id)
+    routines.start()
+    routines.start()
+    try await until("one routine prompt in visible composer") {
+      (window.firstResponder as? CrossyDraftView)?.string == "Create a routine that "
     }
     store.drafts[id] = nil
     let found = try await store.feature("search", "find", ["query": "Swiss"]) as! Row
@@ -420,6 +452,15 @@ extension AppDelegate {
       [
         "botId": id, "messageId": share.uid, "cardId": card.uid, "choice": "cancel",
       ])
+    try await store.command("message.delete", ["botId": id, "messageId": sent.uid])
+    try await until("deleted message left transcript") {
+      !store.messages.contains { $0.uid == sent.uid }
+    }
+    store.select(id, message: sent.uid)
+    try await until("stale result dismissed") {
+      store.jump == nil && store.notice.contains("no longer")
+    }
+    store.notice = ""
     let server = store.hosts.first { $0.flag("server") }!
     let hostName = server.str("name")
     try await store.feature(

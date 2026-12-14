@@ -76,6 +76,7 @@ struct Draft: Equatable {
   @Published var libraryRevision = 0
   @Published var inspectorItems = [String: InspectorItems]()
   @Published var inspectorTab = InspectorTab.activity
+  @Published var compactTitle = false
   @Published var voiceOptions = Row()
   @Published var updatingComputers = false
   @Published var detail = Row()
@@ -367,11 +368,20 @@ struct Draft: Equatable {
           }
           let id = selected
           updateTitle()
+          let requested = jump
           let result =
             current.group
             ? try await feature("groups", "get", ["groupId": id])
             : try await command("bot.get", ["botId": id])
-          if selected == id { detail = result as? Row ?? [:] }
+          if selected == id {
+            detail = result as? Row ?? [:]
+            if case .message(let target) = requested, requested == jump,
+              !messages.contains(where: { $0.uid == target })
+            {
+              jump = nil
+              notice = "That message is no longer in this conversation."
+            }
+          }
         } catch {
           if status == .ready {
             desktopLog.error("Refreshing conversations: \(error.localizedDescription)")
@@ -385,13 +395,30 @@ struct Draft: Equatable {
     guard let bot = bots.first(where: { $0.uid == id }), team(id) == nil else { return false }
     return hosts.first { $0.uid == bot.str("server") }?.strings("can").contains("library") ?? false
   }
-  var canAttach: Bool {
-    !selected.isEmpty && teamHold(selected) == nil && drafts[selected]?.edit == nil
-      && !sending.contains(selected)
+  private var draftHold: String? {
+    if selected.isEmpty { return "Select a conversation first." }
+    if drafts[selected]?.edit != nil || sending.contains(selected) {
+      return "Finish editing or sending the current message first."
+    }
+    return teamHold(selected)
+  }
+  var canAttach: Bool { draftHold == nil }
+
+  func focusComposer() {
+    app.model.v_board = ""
+    composerFocus += 1
+  }
+
+  func checkDraft() -> Bool {
+    guard let reason = draftHold else { return true }
+    app.model.v_board = ""
+    notice = reason
+    return false
   }
 
   func attach(_ urls: [URL]) {
-    guard canAttach else { return }
+    guard checkDraft() else { return }
+    focusComposer()
     var files = drafts[selected]?.files ?? []
     for url in urls where url.isFileURL && !files.contains(url) {
       let limit = largeFiles(selected) ? 20 : 10
@@ -476,15 +503,11 @@ struct Draft: Equatable {
     case "find":
       searchFocus += 1
     case "attach":
-      guard canAttach else {
-        notice =
-          teamHold(selected)
-          ?? "Finish editing or sending the current message before attaching files."
-        return
-      }
+      guard checkDraft() else { return }
+      let conversation = selected
       let panel = NSOpenPanel()
       panel.allowsMultipleSelection = true
-      if panel.runModal() == .OK { attach(panel.urls) }
+      if panel.runModal() == .OK && selected == conversation { attach(panel.urls) }
     case "toggle":
       app.model.v_sidebar.toggle()
     case "group":
@@ -566,7 +589,6 @@ final class AppDelegate: CrossyTopDelegate, UNUserNotificationCenterDelegate {
     }
   }
   override func configure(_ window: NSWindow, at index: Int) {
-    window.contentMinSize = NSSize(width: 590, height: 400)
     window.titleVisibility = .hidden
   }
 }

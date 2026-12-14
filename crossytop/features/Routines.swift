@@ -17,14 +17,13 @@ struct Routines: View {
   }
 
   func start() {
-    var draft = store.drafts[bot] ?? Draft()
-    guard draft.edit == nil, !store.sending.contains(bot) else {
-      store.notice = "Finish editing or sending your message before creating a routine."
-      return
+    guard store.selected == bot, store.checkDraft() else { return }
+    store.focusComposer()
+    let prompt = "Create a routine that "
+    let text = store.drafts[bot]?.text ?? ""
+    if !text.hasSuffix(prompt) {
+      store.drafts[bot, default: Draft()].text = text.isEmpty ? prompt : text + "\n" + prompt
     }
-    draft.text += (draft.text.isEmpty ? "" : "\n") + "Create a routine that "
-    store.drafts[bot] = draft
-    store.composerFocus += 1
   }
 }
 

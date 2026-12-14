@@ -43,6 +43,9 @@ test a packaged runtime. Set `SCREENSHOTS=1` to save window captures in
 [Multibots.cui](Multibots.cui) declares the window, menus, toolbar and
 workspace. The leading sidebar lists conversations. The trailing panel shows
 Activity and Library. AppKit centers the principal toolbar item over the chat.
+When only Details is open, the navigation controls move beside it so the
+window buttons leave room for the title. The workspace minimum fits the
+400-point chat, the divider and the 260-point Details panel.
 
 After editing the layout, use a CrossyTop build with the AppKit delegate,
 workspace, toolbar and message composer components.
