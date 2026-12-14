@@ -1,0 +1,327 @@
+struct Preferences: View {
+  @AppStorage("notifications") private var notify = false
+  @ObservedObject var store = app.store
+  @State private var tab: String
+  init(tab: String = "Models") { _tab = State(initialValue: tab) }
+  @State private var code = ""
+  @State private var invite = ""
+  @State private var cloudKey = ""
+  @State private var compt = ""
+  @State private var query = ""
+  @State private var plugins = [Row]()
+  @State private var cursor: String?
+  @State private var recipes = [Row]()
+  @State private var approvals = Row()
+  @State private var rule = ""
+  @State private var ask = true
+  var local: Row { store.hosts.first { $0.flag("self") } ?? [:] }
+  func call(_ method: String, _ args: [Any] = []) {
+    store.perform { try await store.rpc(method, args) }
+  }
+  var body: some View {
+    VStack(spacing: 8) {
+      Picker("Settings", selection: $tab) {
+        ForEach(["Models", "Computers", "Apps", "Vault", "Rules", "General"], id: \.self) {
+          Text($0)
+        }
+      }.labelsHidden().pickerStyle(.segmented).padding(.horizontal)
+      Form {
+        switch tab {
+        case "Models": Models()
+        case "Computers": computers
+        case "Apps": apps
+        case "Vault": Vault()
+        case "Rules": rules
+        default: general
+        }
+      }.formStyle(.grouped)
+      HStack {
+        Spacer()
+        Button("Done") { store.dialog = nil }.keyboardShortcut(.cancelAction).buttonStyle(
+          .borderedProminent)
+      }.padding(.horizontal)
+    }.padding(.vertical, 16).frame(width: 550, height: 500)
+  }
+  @ViewBuilder var computers: some View {
+    Section("Computers") {
+      Toggle(
+        "Use this Mac as a server",
+        isOn: Binding(get: { local.flag("server") }, set: { call("setServer", [$0]) }))
+      ForEach(store.hosts, id: \.uid) { host in
+        if host.str("screen") == "ready" {
+          Button("View " + host.str("name")) { store.dialog = Dialog("screen", host) }
+        }
+        LabeledContent(
+          host.str("name"),
+          value: host.flag("online") ? (host.flag("server") ? "Server" : "Client") : "Offline")
+      }
+      LabeledContent("Tailscale", value: store.state.str("tailscale").capitalized)
+      LabeledContent("Pairing code") {
+        Text(store.state.row("pairing").str("code")).textSelection(.enabled).monospaced()
+      }
+      HStack {
+        TextField("Code from another computer", text: $code)
+        Button("Pair") {
+          call("pair", [code])
+          code = ""
+        }.disabled(code.isEmpty, reason: "Enter the pairing code from your other computer.")
+      }
+    }
+    Section("Multibots Cloud · " + store.state.str("cloud")) {
+      let off = store.state.str("cloud") == "off"
+      if off { TextField("Invite", text: $invite) }
+      SecureField("Anthropic API key", text: $cloudKey)
+      HStack {
+        Button(off ? "Turn On" : "Change Key") {
+          if off {
+            call("turnOnCloud", [invite, cloudKey])
+          } else {
+            call("changeCloudKey", [cloudKey])
+          }
+          cloudKey = ""
+        }.disabled(
+          cloudKey.isEmpty || (off && invite.isEmpty),
+          reason: off ? "Enter an invite and API key." : "Enter the new API key.")
+        if !off { Button("Turn Off") { call("turnOffCloud") } }
+      }
+    }
+  }
+  @ViewBuilder var general: some View {
+    Toggle(
+      "Notify me of new messages",
+      isOn: Binding(
+        get: { notify },
+        set: { on in
+          if on {
+            store.perform {
+              notify = try await UNUserNotificationCenter.current().requestAuthorization(options: [
+                .alert, .sound, .badge,
+              ])
+              if !notify {
+                throw CrossyChannel.Failure("Allow Multibots in System Settings → Notifications.")
+              }
+            }
+          } else {
+            notify = false
+          }
+        }))
+    MemoryImport()
+    Section("Connections") {
+      let linked = !store.state.row("multiwork").row("linked").isEmpty
+      Button(linked ? "Unlink Multiwork" : "Link Multiwork…") {
+        call(linked ? "unlinkMultiwork" : "linkMultiwork")
+      }
+      Button("Sign In to Multidesktop…") { call("signInMultidesktop") }
+      Button("Allow Screen Access…") { call("allowScreen") }
+      Button("Allow Messages…") { call("allowImessage") }
+      Button("Set Up Chrome…") {
+        store.perform {
+          if let path = try await store.rpc("setUpChrome") as? String {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+          }
+        }
+      }
+    }
+    Section("Import") {
+      Button("Find Grok Bots") {
+        store.perform { recipes = try await store.rpc("grokBots") as? [Row] ?? [] }
+      }
+      ForEach(recipes.indices, id: \.self) { i in
+        Button("Import " + recipes[i].str("name")) {
+          let recipe = recipes[i]
+          store.perform {
+            try await store.command("bot.import", ["recipe": recipe, "hue": i * 45 % 360])
+          }
+        }
+      }
+    }
+    Toggle(
+      "Share usage analytics",
+      isOn: Binding(get: { store.state.flag("analytics") }, set: { call("setAnalytics", [$0]) }))
+  }
+  @ViewBuilder var apps: some View {
+    Connections()
+    Section("Composio") {
+      SecureField("API key", text: $compt)
+      Button("Save Key") {
+        call("setComposioKey", [compt])
+        compt = ""
+      }.disabled(compt.isEmpty, reason: "Enter a Composio API key.")
+      if store.state.row("plugins").flag("composio") {
+        Button("Remove Key") { call("setComposioKey", [""]) }
+      }
+    }
+    if store.state.row("plugins").flag("composio") {
+      Section("Apps") {
+        HStack {
+          TextField("Search apps", text: $query).onSubmit { load(nil) }
+          Button("Search") { load(nil) }
+        }
+        ForEach(plugins.indices, id: \.self) { i in
+          let plugin = plugins[i]
+          let on = plugin.str("status") == "connected"
+          LabeledContent(plugin.str("name")) {
+            Button(on ? "Disconnect" : "Connect…") {
+              store.perform {
+                try await store.rpc(on ? "disconnectPlugin" : "connectPlugin", [plugin.str("slug")])
+                load(nil)
+              }
+            }
+          }
+        }
+        if let cursor { Button("More") { load(cursor) } }
+      }.onAppear { load(nil) }
+    }
+  }
+  func load(_ next: String?) {
+    let request: Row = ["search": query, "connected": false, "cursor": (next as Any?) ?? NSNull()]
+    store.perform {
+      guard let page = try await store.rpc("plugins", [request]) as? Row else { return }
+      plugins = (next == nil ? [] : plugins) + page.rows("plugins")
+      cursor = page["cursor"] as? String
+    }
+  }
+  func review(_ method: String = "", _ input: Row = [:]) {
+    store.perform {
+      if !method.isEmpty { try await store.feature("approvals", method, input) }
+      approvals = try await store.feature("approvals", "settings") as? Row ?? [:]
+    }
+  }
+  @ViewBuilder var rules: some View {
+    Section("Review actions") {
+      Toggle(
+        "Automatic review",
+        isOn: Binding(get: { approvals.flag("review") }, set: { review("setReview", ["on": $0]) }))
+      ForEach(approvals.rows("rules"), id: \.uid) { saved in
+        HStack {
+          Text((saved.flag("ask") ? "Ask · " : "Allow · ") + saved.str("text"))
+          Spacer()
+          Button("Remove") { review("deleteRule", ["id": saved.uid]) }
+        }
+      }
+      Picker("Action", selection: $ask) {
+        Text("Ask first").tag(true)
+        Text("Allow").tag(false)
+      }
+      TextField("Describe a rule", text: $rule)
+      Button("Save Rule") {
+        review("saveRule", ["ask": ask, "text": rule])
+        rule = ""
+      }.disabled(rule.isEmpty, reason: "Enter a rule to add it.")
+    }.onAppear { review() }
+    Section("Commands") {
+      ForEach(store.hosts, id: \.uid) { host in
+        let may = approvals.row("computers").row(host.uid).str("may")
+        Picker(
+          host.str("name"),
+          selection: Binding(
+            get: { may.isEmpty ? "always" : may },
+            set: { value in
+              review("setComputer", ["id": host.uid, "name": host.str("name"), "may": value])
+            })
+        ) {
+          Text("Ask each time").tag("ask")
+          Text("Allow").tag("always")
+          Text("Never").tag("never")
+        }
+      }
+    }
+  }
+}
+
+struct ModelPosition: Identifiable {
+  let kind: String
+  let index: Int
+  var id: String { "\(kind)-\(index)" }
+}
+struct Models: View {
+  @ObservedObject var store = app.store
+  @State private var kind = "bots"
+  @State private var address = ""
+  @State private var model = ""
+  @State private var key = ""
+  @State private var window = ""
+  @State private var attempt = ""
+  @State private var offered = [Row]()
+  var body: some View {
+    let account = store.state.row("chatgpt")
+    Section("ChatGPT") {
+      if account.flag("signedIn") {
+        LabeledContent(account.str("email")) {
+          Button("Sign Out") { store.perform { try await store.rpc("signOut") } }
+        }
+      } else if let url = URL(string: account.row("pending").str("url")), url.scheme == "https" {
+        Link("Enter code in browser", destination: url)
+        Text(account.row("pending").str("code")).font(.title2.monospaced()).textSelection(.enabled)
+      } else {
+        Button("Sign In with ChatGPT…") { store.perform { try await store.rpc("signIn") } }
+      }
+    }
+    Section("Model order") {
+      ForEach(["bots", "voice", "images", "videos"], id: \.self) { list in
+        let entries = store.state.row("ownModels")[list] as? [Any] ?? []
+        ForEach(entries.indices.map { ModelPosition(kind: list, index: $0) }) { position in
+          let i = position.index
+          let entry = entries[i] as? Row
+          LabeledContent(list.capitalized) {
+            Text(entry?.str("model") ?? "ChatGPT")
+            if i > 0 {
+              Button("Move Up") {
+                var order = entries.map { ($0 as? Row)?.uid ?? "chatgpt" }
+                order.swapAt(i, i - 1)
+                store.perform { try await store.rpc("orderModels", [list, order]) }
+              }
+            }
+            if let entry {
+              Button("Remove") {
+                store.perform { try await store.rpc("disconnectModel", [entry.uid]) }
+              }
+            }
+          }
+        }
+      }
+    }
+    Section("Connect a model") {
+      Picker("Use for", selection: $kind) {
+        ForEach(["bots", "transcription", "speech", "images", "videos"], id: \.self) {
+          Text($0.capitalized)
+        }
+      }
+      TextField("Server address", text: $address)
+      SecureField("API key (optional)", text: $key)
+      HStack {
+        TextField("Model", text: $model)
+        Button("Find Models") {
+          store.perform {
+            offered = try await store.rpc("servedModels", [address, key]) as? [Row] ?? []
+          }
+        }.disabled(address.isEmpty, reason: "Enter the model server’s address.")
+      }
+      if !offered.isEmpty {
+        Picker("Available", selection: $model) {
+          ForEach(offered, id: \.uid) { Text($0.uid).tag($0.uid) }
+        }
+      }
+      if kind == "bots" { TextField("Context window (optional)", text: $window) }
+      if attempt.isEmpty {
+        Button("Connect") {
+          let token = UUID().uuidString
+          let input = ["address": address, "model": model, "key": key, "window": window]
+          attempt = token
+          store.perform {
+            defer { attempt = "" }
+            try await store.rpc("connectModel", [kind, input, token])
+            key = ""
+            address = ""
+            model = ""
+            offered = []
+          }
+        }.disabled(address.isEmpty, reason: "Enter the model server’s address.")
+      } else {
+        Button("Cancel Connection") {
+          store.perform { try await store.rpc("cancelConnectModel", [attempt]) }
+        }
+      }
+    }
+  }
+}

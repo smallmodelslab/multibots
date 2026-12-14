@@ -1101,6 +1101,9 @@ runtimes, the phone and Multiwork's apps read.
 
 ## Development
 
+Build the [native Mac client with CrossyTop](crossytop/README.md) or use the
+Electron app below.
+
 Bots use colored squircle avatars with saved hats and glasses. The new-bot
 wizard (on the shared `@wrkrsh/wizard`) dresses a bot as it is made; Details →
 Appearance changes its outfit later and downloads a looking-around, working or

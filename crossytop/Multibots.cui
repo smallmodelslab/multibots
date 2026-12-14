@@ -1,0 +1,81 @@
+appkit "Desktop.swift"
+
+state {
+    title = "Multibots" action = ""
+    sidebar = true inspector = false selected = false canShare = false board = ""
+}
+
+native fn Roster() -> View {
+    macos using "Roster.swift" """ RosterView().buttonStyle(.bordered) """
+}
+native fn Chat() -> View {
+    macos using "Chat.swift" """ ChatView().buttonStyle(.bordered).frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity) """
+}
+native fn ConversationTitle() -> View {
+    macos """ ConversationTitleView() """
+}
+native fn ComposeMenu() -> View {
+    macos """ ComposeMenuView() """
+}
+native fn Inspector() -> View {
+    macos using "Inspector.swift" """ InspectorView().buttonStyle(.bordered) """
+}
+native fn Whiteboard(bot: String) -> View {
+    macos using "Whiteboard.swift" """
+        VStack {
+            HStack {
+                Text("Whiteboard").font(.headline)
+                Spacer()
+                Button("Done") { app.model.v_board = "" }
+            }
+            LiveBoard(bot: bot).id(bot)
+        }.padding(12).frame(minWidth: 340, maxWidth: .infinity)
+    """
+}
+native fn Dialogs() -> View {
+    macos using "Dialogs.swift" """ DialogHost().buttonStyle(.bordered).frame(width: 0, height: 0) """
+}
+
+UI(state) on macos {
+    part(window: state.title, surface: unified, width: 1180, height: 744, gap: 0) {
+        MenuBar {
+            Menu("Conversation") {
+                MenuItem("New Bot…", shortcut: "N") on press { state.action = "new" }
+                MenuItem("New Group…", shortcut: "G") on press { state.action = "group" }
+                MenuItem("Add Shared Bot…") on press { state.action = "import" }
+                MenuItem("Team Bots…") on press { state.action = "team" }
+                MenuItem("Search", shortcut: "F") on press { state.sidebar = true state.action = "find" }
+                MenuItem("Edit…", shortcut: "E", enabled: state.selected) on press { state.action = "edit" }
+                MenuItem("Attach Files…", shortcut: "O", enabled: state.selected) on press { state.action = "attach" }
+                MenuItem("Settings…", shortcut: ",") on press { state.action = "settings" }
+            }
+            Menu("View") {
+                MenuItem("Toggle Sidebar", shortcut: "B") on press { state.action = "toggle" }
+                MenuItem("Toggle Details", shortcut: "I", enabled: state.selected) on press { state.action = "details" }
+            }
+        }
+        Toolbar {
+            ToolbarItemGroup(placement: navigation) {
+                ToolbarButton("Toggle Sidebar", systemImage: "sidebar.left") on press { state.action = "toggle" }
+                ComposeMenu()
+            }
+            ToolbarItem(placement: principal) { ConversationTitle() }
+            ToolbarItemGroup(placement: primaryAction) {
+                ToolbarButton("Share a Copy…", systemImage: "square.and.arrow.up", show: state.canShare) on press { state.action = "share" }
+                ToolbarButton("Settings", systemImage: "gearshape", show: !state.inspector) on press { state.action = "settings" }
+                ToolbarButton("Conversation Details", systemImage: "info.circle", show: !state.inspector, enabled: state.selected, disabledReason: "Select a conversation to see its details") on press { state.action = "details" }
+                ToolbarButton("Edit Conversation", systemImage: "gearshape", show: state.inspector) on press { state.action = "edit" }
+                ToolbarButton("Close Details", systemImage: "xmark", show: state.inspector) on press { state.inspector = false }
+            }
+        }
+        Workspace(minimumContentWidth: 340) {
+            Sidebar(state.sidebar, edge: leading, width: 280, minimumWidth: 218, maximumWidth: 372, padding: 0) { Roster() }
+            part(padding: 0, gap: 0) {
+                part(padding: 0, show: state.board == "") { Chat() }
+                part(padding: 0, show: state.board != "") { Whiteboard(state.board) }
+            }
+            Panel(state.inspector, width: 336, minimumWidth: 260, padding: 0) { Inspector() }
+        }
+        Dialogs()
+    }
+}

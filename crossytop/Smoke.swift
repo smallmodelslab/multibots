@@ -1,0 +1,279 @@
+// Keep the real AppKit window behind other apps throughout the test.
+final class TestApplication: NSApplication {
+  override func activate(ignoringOtherApps flag: Bool) {}
+  override func setActivationPolicy(_ activationPolicy: NSApplication.ActivationPolicy) -> Bool {
+    super.setActivationPolicy(.accessory)
+  }
+}
+final class TestWindow: NSWindow {
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    ignoresMouseEvents = true
+    orderBack(sender)
+  }
+}
+
+extension NSView {
+  fileprivate func firstView<T: NSView>(_ type: T.Type) -> T? {
+    if let view = self as? T { return view }
+    for child in subviews {
+      if let view = child.firstView(type) { return view }
+    }
+    return nil
+  }
+}
+
+extension AppDelegate {
+  func checkLayout(_ window: NSWindow, details: Bool) async throws {
+    try await until("centered chat toolbar") {
+      guard let split = window.contentView?.firstView(NSSplitView.self),
+        let items = (split.delegate as? NSSplitViewController)?.splitViewItems, items.count == 3,
+        !items[0].isCollapsed && items[2].isCollapsed != details, let toolbar = window.toolbar,
+        let title = toolbar.items.first(where: {
+          toolbar.centeredItemIdentifiers.contains($0.itemIdentifier)
+        })?.view
+      else { return false }
+      let chat = items[1].viewController.view
+      let mid = chat.convert(chat.bounds, to: nil).midX
+      let pos = title.convert(title.bounds, to: nil).midX
+      guard abs(pos - mid) < 5 else { return false }
+      guard let scroll = chat.firstView(NSScrollView.self), let document = scroll.documentView
+      else { return false }
+      return document.bounds.maxY - scroll.documentVisibleRect.maxY < 8
+    }
+  }
+  func until(_ label: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<150 {
+      if condition() { return }
+      try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    throw CrossyChannel.Failure("Timed out waiting for \(label). \(store.status) \(store.notice)")
+  }
+  func capture(_ name: String) async throws {
+    #if CROSSY_SCREENSHOTS
+      try await Task.sleep(nanoseconds: 350_000_000)
+      let path = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(
+        name + ".png")
+      try await CrossyScreenshot.save(windows[0]!, to: path)
+    #endif
+  }
+  func smokeTest() async throws {
+    try await until("runtime") {
+      store.status == .ready && store.hosts.contains { $0.flag("server") }
+    }
+    windows[0]!.setContentSize(NSSize(width: 1210, height: 728))
+    try await until("native toolbar") { (self.windows[0]?.toolbar?.items.count ?? 0) >= 4 }
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    try await capture("welcome")
+    guard let menu = NSApp.mainMenu?.items.first?.submenu,
+      let item = menu.item(withTitle: "Settings…")
+    else {
+      fatalError("Missing app settings")
+    }
+    precondition(item.keyEquivalent == ",")
+    menu.performActionForItem(at: menu.index(of: item))
+    try await until("settings sheet") { self.windows[0]?.attachedSheet != nil }
+    try await capture("settings")
+    store.dialog = nil
+    try await until("dismiss") { self.windows[0]?.attachedSheet == nil }
+    let bot =
+      try await store.command(
+        "bot.create",
+        [
+          "name": "Scout", "hue": 210, "accessories": ["hat": "none", "glasses": "sunglasses"],
+          "instructions": "Research design history and cite your sources.",
+        ]) as! Row
+    let id = bot.uid
+    try await until("creation event") { store.bots.contains { $0.uid == id } }
+    store.select(id)
+    try await until("detail") { store.detail.row("bot").uid == id }
+    try await store.command("bot.update", ["botId": id, "pinned": true])
+    try await until("pin") { store.current.pinned }
+    let another =
+      try await store.command(
+        "bot.create", ["name": "Pip", "hue": 30, "instructions": "Edit essays."]) as! Row
+    let group = try await store.feature("groups", "create", ["members": [id, another.uid]]) as! Row
+    try await until("group") { store.groups.contains { $0.uid == group.uid } }
+    try await store.command("bot.update", ["botId": id, "pinned": false])
+    try await until("unpin") { !store.current.pinned }
+    try await store.command(
+      "bot.update",
+      ["botId": another.uid, "pinned": true, "accessories": ["hat": "party", "glasses": "none"]])
+    try await store.command(
+      "bot.update",
+      [
+        "botId": store.bots.first { $0.pinned && $0.uid != another.uid }!.uid,
+        "accessories": ["hat": "beanie", "glasses": "none"],
+      ])
+    for (name, hue, hat, glasses, text) in [
+      ("Atlas", 255, "cap", "round", "Which train to the gallery?"),
+      ("Books", 345, "none", "square", "Update my reading list."),
+      ("Studio", 165, "top-hat", "round", "Any studio notes?"),
+      ("Kitchen", 40, "none", "none", "Make a market list."),
+      ("Running", 210, "cap", "none", "Plan a weekend run."),
+      ("Editor", 15, "none", "round", "Take a look at my first paragraph."),
+    ] {
+      let other =
+        try await store.command(
+          "bot.create",
+          [
+            "name": name, "hue": hue, "instructions": "",
+            "accessories": ["hat": hat, "glasses": glasses],
+          ]) as! Row
+      if name == "Atlas" {
+        try await store.command("bot.update", ["botId": other.uid, "pinned": true])
+      }
+      try await store.command("bot.send", ["botId": other.uid, "text": text, "uploads": []])
+    }
+    let board = try await store.board(
+      id, ["add": [["type": "rectangle", "x": 10, "y": 10, "width": 60, "height": 40]]])
+    precondition(board.count == 1)
+    let restored = try await store.board(id, nil)
+    precondition(restored.first?.width == 60)
+    let data = Data("A local test".utf8).base64EncodedString()
+    let message =
+      try await store.command(
+        "bot.send",
+        [
+          "botId": id, "text": "Can you find three examples of mid-century railway signage?",
+          "uploads": [["name": "notes.txt", "type": "text/plain", "data": data]],
+        ]) as! Row
+    try await until("message") { store.messages.contains { $0.uid == message.uid } }
+    try await until("model reply") {
+      store.messages.contains { $0.str("role") == "bot" && $0.str("text").contains("one railway") }
+    }
+    let path = message.rows("attachments").first!.selfPath
+    let received = try await store.command("file.read", ["botId": id, "path": path]) as? String
+    precondition(received == data)
+    let fields = ["botId": id, "messageId": message.uid]
+    try await store.command("message.react", fields.merging(["emoji": "👍"]) { _, v in v })
+    try await store.command(
+      "message.edit",
+      fields.merging(["text": "Find three examples of Swiss railway signage."]) { _, v in v })
+    try await until("edit") { store.messages.first?.str("text").contains("Swiss") == true }
+    try await until("updated model response") {
+      store.messages.contains { $0.str("text").contains("different distance") }
+    }
+    func exchange(_ prompt: String, _ response: String) async throws {
+      try await store.command("bot.send", ["botId": id, "text": prompt, "uploads": []])
+      try await until(prompt) {
+        store.messages.contains { $0.str("role") == "bot" && $0.str("text").contains(response) }
+      }
+    }
+    try await exchange(
+      "Make a field guide. Send a photo prompt on Mondays and a contact sheet on Fridays.",
+      "Library")
+    try await until("routines") { store.detail.rows("routines").count == 2 }
+    let pages = try await store.feature("pages", "list", bot: id) as! [Row]
+    precondition(pages.contains { $0.str("title").contains("Station lettering") })
+    try await exchange("Where should I start?", "wide shot")
+    try await exchange("With the same lens for both?", "focal length")
+    try await exchange("And what about colour?", "in the shade")
+    try await exchange("Any reference material?", "archive")
+    try await until("library links") { store.detail.rows("links").count == 2 }
+    store.markSeen(store.current)
+    model.v_inspector = true
+    try await until("dictation available") { self.store.supports("voice:hears") }
+    let window = windows[0]!
+    try await checkLayout(window, details: true)
+    try await capture("chat")
+    store.inspectorTab = .library
+    try await capture("library")
+    store.dialog = Dialog("page", pages[0].merging(["botId": id]) { _, new in new })
+    try await until("rendered page") {
+      guard let web = window.attachedSheet?.contentView?.firstView(WKWebView.self) else {
+        return false
+      }
+      return !web.isLoading && web.url != nil
+    }
+    try await capture("page")
+    store.dialog = nil
+    try await until("closed page") { window.attachedSheet == nil }
+    store.inspectorTab = .activity
+    let longName = "Field research and station lettering archive"
+    try await store.command("bot.update", ["botId": id, "name": longName])
+    try await until("renamed title") { store.current.str("name") == longName }
+    try await checkLayout(window, details: true)
+    try await capture("long-title")
+    let frame = window.frame
+    window.setContentSize(NSSize(width: 650, height: 480))
+    try await until("compact layout") { !self.model.v_sidebar }
+    store.action("toggle")
+    try await until("reopen sidebar") { !self.model.v_inspector && self.model.v_sidebar }
+    window.setFrame(frame, display: true)
+    try await checkLayout(window, details: false)
+    try await capture("long-title-closed")
+    try await store.command("bot.update", ["botId": id, "name": "Scout"])
+    try await until("original title") { store.current.str("name") == "Scout" }
+    try await checkLayout(window, details: false)
+    try await capture("messages")
+    NSApp.appearance = NSAppearance(named: .aqua)
+    try await capture("chat-light")
+    store.drafts[id] = Draft(text: "Keyboard message")
+    try await capture("draft")
+    let sample = Bundle.main.url(
+      forResource: "0-none-none", withExtension: "png", subdirectory: "avatars")!
+    store.attach([sample, sample])
+    precondition(store.drafts[id]?.files == [sample])
+    try await capture("attachments")
+    store.drafts[id]?.files = []
+    try await until("focused composer") { window.firstResponder is CrossyDraftView }
+    let enter = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, characters: "\r",
+      charactersIgnoringModifiers: "\r",
+      isARepeat: false, keyCode: 36)!
+    window.sendEvent(enter)
+    try await Task.sleep(nanoseconds: 200_000_000)
+    try await until("Return in composer") {
+      store.messages.contains { $0.str("text") == "Keyboard message" }
+    }
+    let sent = store.messages.first { $0.str("text") == "Keyboard message" }!
+    let draft = Draft(text: "Unsent text", reply: .init(sent), files: [sample])
+    store.drafts[id] = draft
+    store.drafts[id]?.edit = .init(sent)
+    store.drafts[id]?.input = "Edited with Return"
+    try await until("editing in the composer") {
+      (window.firstResponder as? CrossyDraftView)?.string == "Edited with Return"
+    }
+    window.sendEvent(enter)
+    try await until("restored unsent draft") {
+      store.messages.contains { $0.uid == sent.uid && $0.str("text") == "Edited with Return" }
+        && store.drafts[id] == draft
+        && (window.firstResponder as? CrossyDraftView)?.string == draft.text
+    }
+    store.drafts[id] = nil
+    let found = try await store.feature("search", "find", ["query": "Swiss"]) as! Row
+    precondition(!found.rows("messages").isEmpty)
+    let file = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MULTIBOTS_HOME"]!)
+      .appendingPathComponent(
+        "large.txt")
+    let bytes = Data(repeating: 65, count: 4 * 1024 * 1024 + 1)
+    try bytes.write(to: file)
+    precondition(store.largeFiles(id))
+    try await store.sendFiles(id, Draft(text: "Read this", files: [file]))
+    try await until("chunked upload") {
+      store.detail.rows("files").contains { $0.num("size") == bytes.count }
+    }
+    let large = store.detail.rows("files").first { $0.num("size") == bytes.count }!
+    let saved = file.deletingLastPathComponent().appendingPathComponent("download.txt")
+    try Data("previous".utf8).write(to: saved)
+    try await store.download(id, large.selfPath, to: saved)
+    let checked = try Data(contentsOf: saved)
+    precondition(checked == bytes)
+    store.select(group.uid)
+    try await until("group selection") { store.detail.row("group").uid == group.uid }
+    store.select(id)
+    try await until("bot selection") { store.detail.row("bot").uid == id }
+    store.channel?.close()
+    try await until("reconnect") { store.status == .ready }
+    try await store.command("message.delete", fields)
+    try await store.feature("groups", "delete", ["groupId": group.uid])
+    for bot in [bot, another] { try await store.command("bot.delete", ["botId": bot.uid]) }
+    try await until("deletion") {
+      !store.bots.contains { $0.uid == id || $0.uid == another.uid } && store.groups.isEmpty
+    }
+    print("Multibots integration passed")
+    NSApp.terminate(nil)
+  }
+}

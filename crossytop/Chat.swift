@@ -1,0 +1,615 @@
+struct ChatView: View {
+  @ObservedObject var store = app.store
+  var body: some View {
+    VStack(spacing: 0) {
+      if !store.notice.isEmpty {
+        HStack {
+          Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+          Text(store.notice).textSelection(.enabled)
+          Spacer()
+          Button("Dismiss") { store.notice = "" }
+        }.padding(10).background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+          .padding(8)
+      }
+      switch store.status {
+      case .connecting(let detail):
+        ProgressView(detail).frame(maxHeight: .infinity)
+      case .failed(let reason):
+        VStack(spacing: 12) {
+          Text("Couldn’t connect to Multibots").font(.headline)
+          Text(reason).textSelection(.enabled).foregroundStyle(.secondary)
+          Button("Try Again") { store.connect() }
+        }.padding().frame(maxHeight: .infinity)
+      case .ready:
+        let waiting = store.state.row("waiting")
+        if !waiting.isEmpty {
+          Text(
+            waiting.flag("appOpen")
+              ? "Quit the older Multibots app so the runtime can start."
+              : "Open the latest Multibots desktop app once to transfer your saved sign-ins."
+          ).padding()
+        } else if store.selected.isEmpty {
+          welcome
+        } else {
+          Conversation(id: store.selected).id(store.selected)
+        }
+      }
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+  var welcome: some View {
+    VStack(spacing: 14) {
+      HStack(spacing: -8) {
+        Avatar(bot: ["hue": 345, "accessories": ["hat": "beanie", "glasses": "none"]], size: 82)
+          .rotationEffect(
+            .degrees(-12))
+        Avatar(bot: ["hue": 210, "accessories": ["hat": "party", "glasses": "round"]], size: 108)
+          .offset(y: -12)
+        Avatar(bot: ["hue": 45, "accessories": ["hat": "cap", "glasses": "sunglasses"]], size: 82)
+          .rotationEffect(
+            .degrees(10))
+      }
+      Text("Meet your bots").font(.system(size: 28, weight: .bold, design: .rounded))
+      Text("Give each bot a job, then chat with it here.").foregroundStyle(.secondary)
+      Button {
+        store.action("new")
+      } label: {
+        Label("Create a Bot", systemImage: "plus").padding(.horizontal, 10)
+      }
+      .controlSize(.large).buttonStyle(.borderedProminent)
+      Button("Connect a model or another Mac…") { store.action("settings") }.buttonStyle(.link)
+    }.padding(20).frame(maxHeight: .infinity)
+  }
+}
+
+struct ConversationTitleView: View {
+  @ObservedObject var store = app.store
+  var body: some View {
+    if store.selected.isEmpty {
+      Text("Multibots").font(.headline)
+    } else {
+      let name = store.name(store.current)
+      Button {
+        store.action("details")
+      } label: {
+        HStack(spacing: 5) {
+          Portrait(bot: store.current, size: 26).fixedSize()
+          Text(name).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
+            .frame(maxWidth: 180)
+          Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
+            .fixedSize()
+        }
+        .padding(.trailing, 3)
+        .frame(minHeight: 34)
+        .contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Conversation details for " + name)
+      .help(name + " — Conversation Details")
+    }
+  }
+}
+
+// Messages in a short exchange share a time. In a group, keep the name
+// with the first bubble and the portrait with the last one in each turn.
+struct Turn: Identifiable {
+  let message: Row
+  let timestamp: Bool
+  let first: Bool
+  let last: Bool
+  var id: String { message.uid }
+  static func transcript(_ messages: [Row]) -> [Turn] {
+    func gap(_ earlier: Row, _ later: Row) -> Bool {
+      later.num("at") - earlier.num("at") > 5 * 60_000
+        || !Calendar.current.isDate(earlier.date, inSameDayAs: later.date)
+    }
+    func sameSender(_ a: Row, _ b: Row) -> Bool {
+      a.str("role") == b.str("role") && a.row("from").str("botId") == b.row("from").str("botId")
+    }
+    return messages.indices.map { i in
+      let item = messages[i]
+      let time = i == 0 || gap(messages[i - 1], item)
+      let first = time || !sameSender(messages[i - 1], item)
+      let last =
+        i + 1 == messages.count || !sameSender(item, messages[i + 1]) || gap(item, messages[i + 1])
+      return Turn(message: item, timestamp: time, first: first, last: last)
+    }
+  }
+}
+extension Dictionary where Key == String, Value == Any {
+  var date: Date { Date(timeIntervalSince1970: Double(num("at")) / 1000) }
+}
+extension String {
+  var messageText: AttributedString {
+    (try? AttributedString(
+      markdown: self, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+      ?? AttributedString(self)
+  }
+}
+
+extension View {
+  @ViewBuilder fileprivate func trackReadingPosition(_ follow: Binding<Bool>) -> some View {
+    if #available(macOS 15, *) {
+      self.onScrollPhaseChange { old, phase, context in
+        if phase == .interacting {
+          follow.wrappedValue = false
+        } else if phase == .idle && old != .animating {
+          let geometry = context.geometry
+          follow.wrappedValue = geometry.visibleRect.maxY >= geometry.contentSize.height - 20
+        }
+      }
+    } else {
+      self
+    }
+  }
+}
+
+struct Conversation: View {
+  let id: String
+  @ObservedObject var store = app.store
+  @State var composing = false
+  @State private var following = true
+  var draft: Draft { store.drafts[id] ?? Draft() }
+  var connected: Bool { store.hosts.contains { $0.flag("online") && !$0.str("model").isEmpty } }
+  var busy: Bool { store.sending.contains(id) }
+  var body: some View {
+    VStack(spacing: 0) {
+      if !store.messages.isEmpty && !connected {
+        Button("Connect a model to get replies…") { store.action("settings") }.buttonStyle(.link)
+          .padding(6)
+      }
+      if store.messages.isEmpty && store.current.str("working").isEmpty {
+        VStack(spacing: 12) {
+          Avatar(bot: store.current, size: 104)
+          Text(store.name(store.current)).font(.system(size: 27, weight: .bold, design: .rounded))
+          if !connected {
+            Text("Choose how this Mac runs your bots.").foregroundStyle(.secondary)
+            HStack {
+              Button("Sign In with ChatGPT") {
+                store.action("settings")
+                store.perform { try await store.rpc("signIn") }
+              }.buttonStyle(.borderedProminent)
+              Button("Use My Own Model…") { store.action("settings") }
+            }.controlSize(.large).padding(.top, 4)
+          } else {
+            Text(
+              store.current.str("instructions").isEmpty
+                ? "What would you like to work on?" : store.current.str("instructions")
+            )
+            .multilineTextAlignment(.center).foregroundStyle(.secondary).lineLimit(5).frame(
+              maxWidth: 390)
+          }
+        }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        GeometryReader { viewport in
+          ScrollViewReader { proxy in
+            ScrollView {
+              LazyVStack(spacing: 4) {
+                ForEach(Turn.transcript(store.messages)) { turn in
+                  if turn.timestamp {
+                    Text(turn.message.date.formatted(date: .abbreviated, time: .shortened))
+                      .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                      .padding(.vertical, 7)
+                  }
+                  Bubble(id: id, turn: turn, maximumWidth: min(680, viewport.size.width * 0.72)).id(
+                    turn.id)
+                }
+                if !store.current.str("working").isEmpty {
+                  HStack {
+                    ProgressView().controlSize(.small)
+                    Text(store.current.str("working")).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Stop") {
+                      store.perform { try await store.command("bot.stop", ["botId": id]) }
+                    }
+                  }
+                  if !store.detail.str("recap").isEmpty {
+                    Text(store.detail.str("recap")).textSelection(.enabled)
+                  }
+                }
+                Color.clear.frame(height: 8).id("bottom")
+              }.padding(.horizontal, 20)
+            }
+            .trackReadingPosition($following)
+            .clipped()
+            .onAppear { scroll(proxy) }
+            .onChange(of: store.jump) { _ in scroll(proxy) }
+            .onChange(of: store.messages.last?.uid) { _ in
+              if following || store.messages.last?.str("role") == "user" { scroll(proxy) }
+            }
+            .task(id: viewport.size) {
+              // Reflow changes the bottom row after AppKit resizes the split.
+              await Task.yield()
+              if following && !Task.isCancelled { scroll(proxy) }
+            }
+          }
+        }
+      }
+      composer.padding([.horizontal, .bottom], 6)
+    }.onAppear { composing = true }
+      .onChange(of: store.composerFocus) { _ in composing = true }
+      .onChange(of: store.messages.last?.uid) { _ in
+        if NSApp.isActive && store.selected == id { store.markSeen(store.current) }
+      }
+      .dropDestination(for: URL.self) { urls, _ in
+        guard !busy, draft.edit == nil, urls.contains(where: \.isFileURL) else { return false }
+        store.attach(urls)
+        return true
+      }
+  }
+  func scroll(_ proxy: ScrollViewProxy) {
+    guard !store.messages.isEmpty else { return }
+    let target = store.jump
+    following = target.isEmpty
+    proxy.scrollTo(target.isEmpty ? "bottom" : target, anchor: target.isEmpty ? .bottom : .center)
+  }
+  var composer: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if draft.reply != nil || draft.edit != nil {
+        HStack {
+          Text(draft.edit == nil ? "Replying to “\(draft.reply?.text ?? "")”" : "Editing message")
+            .foregroundStyle(.secondary).lineLimit(1)
+          Spacer()
+          Button("Cancel") {
+            if draft.edit != nil {
+              store.drafts[id]?.edit = nil
+            } else {
+              store.drafts[id]?.reply = nil
+            }
+          }
+        }
+      }
+      CrossyMessageComposer(
+        placeholder: "Message \(store.name(store.current))",
+        text: Binding(get: { draft.input }, set: { store.drafts[id, default: Draft()].input = $0 }),
+        focus: $composing, editing: draft.edit != nil,
+        attachments: draft.edit == nil ? draft.files : [],
+        preview: StandardAttachmentPreview(cropImageToFill: true, alwaysShowRemoveButton: true),
+        expandComposerToIncludePreviews: true,
+        acceptDrops: true, onDropFiles: store.attach,
+        removeFile: { file in store.drafts[id]?.files.removeAll { $0 == file } },
+        leading: Button {
+          store.action("attach")
+        } label: {
+          Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
+            .frame(width: 28, height: 28).background(Color.primary.opacity(0.085), in: Circle())
+        }.buttonStyle(.plain).help(
+          draft.edit == nil ? "Attach Files" : "Finish editing before attaching files."
+        ).accessibilityLabel("Attach Files"),
+        send: send
+      ) {
+        if draft.edit == nil && !store.current.group && store.team(id) == nil {
+          if store.supports("voice:hears") { Dictate(id: id) }
+          if let host = store.hosts.first(where: { $0.uid == store.current.str("server") }),
+            !host.row("voice").isEmpty
+          {
+            Button {
+              var bot = store.current
+              bot["voiceKind"] = host.row("voice").str("kind")
+              store.dialog = Dialog("voice", bot)
+            } label: {
+              Image(systemName: "phone.fill").frame(width: 16, height: 21)
+            }.help("Voice Chat")
+          }
+        }
+      }
+    }
+    .disabled(busy, reason: "Sending your message…")
+    .padding(.horizontal, 6)
+    .padding(.bottom, 6)
+  }
+  var ready: Bool {
+    !busy
+      && (!draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || (draft.edit == nil && !draft.files.isEmpty))
+  }
+  func send() {
+    guard ready else { return }
+    let item = draft
+    let group = store.current.group
+    store.sending.insert(id)
+    store.perform {
+      defer { store.sending.remove(id) }
+      if let edit = item.edit {
+        try await store.command(
+          "message.edit", ["botId": id, "messageId": edit.id, "text": edit.text])
+      } else if !item.files.isEmpty && store.largeFiles(id) {
+        try await store.sendFiles(id, item)
+      } else {
+        let uploads = try await Task.detached {
+          try item.files.map { file -> [String: String] in
+            let data = try Data(contentsOf: file, options: .mappedIfSafe)
+            guard data.count <= 25 * 1024 * 1024 else {
+              throw CrossyChannel.Failure("Each file must be 25 MB or smaller.")
+            }
+            return [
+              "name": file.lastPathComponent,
+              "type": UTType(filenameExtension: file.pathExtension)?.preferredMIMEType
+                ?? "application/octet-stream", "data": data.base64EncodedString(),
+            ]
+          }
+        }.value
+        var fields: Row = [group ? "groupId" : "botId": id, "text": item.text, "uploads": uploads]
+        fields["replyTo"] = item.reply?.id
+        if group {
+          try await store.feature("groups", "send", fields)
+        } else {
+          try await store.command("bot.send", fields)
+        }
+      }
+      if let edit = item.edit {
+        if store.drafts[id]?.edit == edit { store.drafts[id]?.edit = nil }
+      } else if store.drafts[id] == item {
+        store.drafts[id] = nil
+      }
+      if store.selected == id {
+        store.jump = ""
+        composing = true
+      }
+    }
+  }
+}
+
+struct ChatBubble: Shape {
+  let mine: Bool
+  let tail: Bool
+  func path(in rect: CGRect) -> Path {
+    let radius = min(17, rect.height / 2)
+    guard tail else {
+      return Path(roundedRect: rect, cornerSize: CGSize(width: radius, height: radius))
+    }
+    let left = rect.minX
+    let top = rect.minY
+    let x = rect.maxX
+    let y = rect.maxY
+    var path = Path()
+    path.move(to: CGPoint(x: left + radius, y: top))
+    path.addArc(
+      tangent1End: CGPoint(x: x, y: top), tangent2End: CGPoint(x: x, y: y), radius: radius)
+    path.addLine(to: CGPoint(x: x, y: y - radius))
+    path.addQuadCurve(to: CGPoint(x: x + 5, y: y), control: CGPoint(x: x, y: y - 4))
+    path.addQuadCurve(to: CGPoint(x: x - 6, y: y - 3), control: CGPoint(x: x - 2, y: y))
+    path.addQuadCurve(to: CGPoint(x: x - radius, y: y), control: CGPoint(x: x - 10, y: y))
+    path.addArc(
+      tangent1End: CGPoint(x: left, y: y), tangent2End: CGPoint(x: left, y: top), radius: radius)
+    path.addArc(
+      tangent1End: CGPoint(x: left, y: top), tangent2End: CGPoint(x: x, y: top), radius: radius)
+    path.closeSubpath()
+    return mine
+      ? path : path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: rect.midX * 2, ty: 0))
+  }
+}
+struct Bubble: View {
+  let id: String
+  let turn: Turn
+  let maximumWidth: CGFloat
+  var message: Row { turn.message }
+  @ObservedObject var store = app.store
+  var mine: Bool { message.str("role") == "user" }
+  var fields: Row { ["botId": id, "messageId": message.uid] }
+  var body: some View {
+    let group = store.current.group
+    let from = message.row("from")
+    let reactions = message.strings("reactions")
+    HStack(alignment: .bottom, spacing: 9) {
+      if mine {
+        Spacer(minLength: 38)
+      } else if group {
+        Portrait(bot: store.bots.first { $0.uid == from.str("botId") } ?? store.current, size: 28)
+          .opacity(turn.last ? 1 : 0)
+      }
+      VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+        if group && !mine && turn.first {
+          Text(from.str("name")).font(.caption).foregroundStyle(.secondary).padding(.leading, 10)
+        }
+        ForEach(["replyTo", "forwarded"], id: \.self) { key in
+          if let quote = message[key] as? Row {
+            Label(
+              quote.str("text"),
+              systemImage: key == "replyTo" ? "arrowshape.turn.up.left" : "arrowshape.turn.up.right"
+            )
+            .lineLimit(2).foregroundStyle(.secondary)
+          }
+        }
+        if !message.str("text").isEmpty
+          && !message.rows("cards").contains(where: {
+            $0.str("kind") == "page"
+              || ($0.str("kind") == "approval" && $0.str("state") == "waiting")
+          })
+        {
+          Text(message.str("text").messageText)
+            .environment(
+              \.openURL,
+              OpenURLAction { url in
+                guard ["https", "http", "mailto"].contains(url.scheme?.lowercased()) else {
+                  store.notice = "Only web and email links can be opened from messages."
+                  return .discarded
+                }
+                return .systemAction
+              }
+            )
+            .textSelection(.enabled).lineSpacing(1)
+            .font(.system(size: 14))
+            .foregroundStyle(message.str("role") == "error" ? .red : mine ? Color.white : .primary)
+            .tint(mine ? .white : .blue)
+            .padding(.horizontal, 13).padding(.vertical, 7)
+            .background(
+              mine ? Color.blue : Color.primary.opacity(0.09),
+              in: ChatBubble(mine: mine, tail: turn.last)
+            )
+            .help(message.date.formatted())
+        }
+        ForEach(message.rows("attachments") + message.rows("files"), id: \.selfPath) { file in
+          Button {
+            store.saveFile(store.current.group ? "shared" : id, file.selfPath)
+          } label: {
+            Label(file.str("name"), systemImage: "arrow.down.doc.fill")
+              .padding(.horizontal, 12).padding(.vertical, 8)
+              .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+          }.buttonStyle(.plain).help("Save a Copy…")
+        }
+        if message.flag("edited") { Text("Edited").font(.caption).foregroundStyle(.secondary) }
+        if message.row("draft").str("state") == "waiting" {
+          Text("Message to \(message.row("draft").str("to"))").bold()
+          Text(message.row("draft").str("text")).textSelection(.enabled)
+          HStack {
+            ForEach([false, true], id: \.self) { send in
+              Button(send ? "Send Message" : "Don’t Send") {
+                decide("draft.decide", ["send": send])
+              }
+            }
+          }
+        }
+        ForEach(message.rows("cards"), id: \.uid) { card in
+          if card.str("kind") == "approval" {
+            Approval(bot: id, message: message.uid, card: card)
+          }
+          if ["memo", "voiceChat"].contains(card.str("kind")) {
+            VoiceClip(id: id, card: card)
+          }
+          if card.str("kind") == "page" {
+            Button {
+              store.dialog = Dialog(
+                "page",
+                [
+                  "botId": id, "id": card.row("data").str("page"),
+                  "title": card.row("data").str("title"),
+                ])
+            } label: {
+              Label(card.row("data").str("title"), systemImage: "doc.richtext")
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+            }.buttonStyle(.plain).help("Open Page")
+          }
+          if card.str("kind") == "result" {
+            Text(card.row("data").str("title")).bold()
+            Text(card.row("data").str("text")).textSelection(.enabled)
+          }
+          if card.str("kind") == "template" {
+            let data = card.row("data")
+            if !data.str("link").isEmpty && !data.flag("off") {
+              Text(data.str("link")).textSelection(.enabled)
+            }
+            if card.str("state") == "waiting" {
+              Text("Anyone with the link can see this copy.").bold()
+              let template = data.row("template")
+              Text(template.str("name")).bold()
+              Text(template.str("instructions")).textSelection(.enabled)
+              ForEach(template.rows("routines").indices, id: \.self) { index in
+                let routine = template.rows("routines")[index]
+                Text(routine.str("title") + " · " + routine.str("instructions")).textSelection(
+                  .enabled)
+              }
+              ForEach(data.rows("leaks").indices, id: \.self) { i in
+                Text(data.rows("leaks")[i].str("excerpt")).foregroundStyle(.orange)
+              }
+            }
+          }
+          if card.str("kind") == "outgoing" && card.str("state") == "waiting" {
+            Button("Review Draft…") {
+              store.dialog = Dialog("outgoing", ["id": id, "messageId": message.uid, "card": card])
+            }
+          }
+          if card.str("state") == "waiting" {
+            if ["form", "secret"].contains(card.str("kind")) {
+              Button("Review Request…") {
+                store.dialog = Dialog("vault", ["id": id, "messageId": message.uid, "card": card])
+              }
+            }
+            if card.str("kind") == "takeover" {
+              let step = card.row("data")
+              let host = store.hosts.first {
+                step.str("hostId").isEmpty
+                  ? $0.str("name") == step.str("computer") : $0.uid == step.str("hostId")
+              }
+              Text(step.str("step"))
+              HStack {
+                Button("Skip") { decide("card.decide", ["cardId": card.uid, "choice": "skip"]) }
+                if let host, !host.flag("self"), host.str("screen") == "ready" {
+                  Button("View Screen") { store.dialog = Dialog("screen", host) }
+                }
+                Button("Done") { decide("card.decide", ["cardId": card.uid, "choice": "done"]) }
+              }
+            }
+            HStack {
+              ForEach(choices[card.str("kind")] ?? [], id: \.self) { choice in
+                Button(choice == "once" ? "Allow Once" : choice.capitalized) {
+                  decide("card.decide", ["cardId": card.uid, "choice": choice])
+                }
+              }
+            }
+          }
+        }
+      }.overlay(alignment: mine ? .topLeading : .topTrailing) {
+        if !reactions.isEmpty {
+          HStack(spacing: 2) {
+            ForEach(reactions, id: \.self) { emoji in Button(emoji) { react(emoji) } }
+          }.buttonStyle(.plain).padding(4)
+            .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+            .shadow(color: .black.opacity(0.15), radius: 2, y: 1).offset(x: mine ? -8 : 8, y: -14)
+        }
+      }.padding(.top, reactions.isEmpty ? (turn.first ? 6 : 0) : 14)
+        .contextMenu {
+          Button("Reply") {
+            store.drafts[id, default: Draft()].reply = .init(message)
+            store.composerFocus += 1
+          }
+          .disabled(
+            store.drafts[id]?.edit != nil || store.sending.contains(id),
+            reason: "Finish the current edit or send first.")
+          Button("Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(message.str("text"), forType: .string)
+          }
+          Menu("Forward to") {
+            ForEach(store.bots, id: \.uid) { bot in
+              Button(store.name(bot)) {
+                let author = mine ? store.state.str("user") : store.name(store.current)
+                store.perform {
+                  try await store.command(
+                    "bot.send",
+                    [
+                      "botId": bot.uid, "text": "", "uploads": [],
+                      "forwarded": ["author": author, "text": message.str("text")],
+                    ])
+                }
+              }
+            }
+          }
+          if !store.current.group {
+            Menu("React") {
+              ForEach(["👍", "❤️", "😂", "😮", "😢", "🙏"], id: \.self) { emoji in
+                Button(emoji) { react(emoji) }
+              }
+            }
+            if mine {
+              Button("Edit") {
+                store.drafts[id, default: Draft()].edit = .init(message)
+                store.composerFocus += 1
+              }
+              .disabled(
+                store.sending.contains(id) || store.drafts[id]?.edit != nil,
+                reason: "Finish the current edit or send first.")
+              Button("Delete…", role: .destructive) { store.dialog = Dialog("message", fields) }
+            }
+          }
+        }
+        .frame(maxWidth: maximumWidth, alignment: mine ? .trailing : .leading)
+        .fixedSize(horizontal: false, vertical: true)
+      if !mine { Spacer(minLength: 38) }
+    }
+  }
+  let choices = [
+    "connect": ["later", "connected"],
+    "newBot": ["dismiss", "add"], "emailClaim": ["dismiss", "claim"],
+    "template": ["cancel", "check", "publish"],
+    "suggested-routine": ["dismiss", "add"], "signed-out": ["dismiss", "reconnect"],
+  ]
+  func react(_ emoji: String) { decide("message.react", ["emoji": emoji]) }
+  func decide(_ type: String, _ extra: Row) {
+    let request = fields.merging(extra) { _, new in new }
+    store.perform { try await store.command(type, request) }
+  }
+}
+extension Dictionary where Key == String, Value == Any {
+  var selfPath: String { str("path") }
+}
