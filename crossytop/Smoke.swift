@@ -23,13 +23,16 @@ extension NSView {
 }
 
 extension AppDelegate {
-  func checkLayout(_ window: NSWindow, details: Bool, sidebar: Bool = true) async throws {
+  func checkLayout(
+    _ window: NSWindow, details: Bool, sidebar: Bool = true, leadingNavigation: Bool = true
+  ) async throws {
     var lastCenter: CGFloat?
     try await until("centered chat toolbar and latest message in view") {
       guard let split = window.contentView?.firstView(NSSplitView.self),
         let items = (split.delegate as? NSSplitViewController)?.splitViewItems, items.count == 3,
         items[0].isCollapsed != sidebar && items[2].isCollapsed != details,
         let toolbar = window.toolbar,
+        toolbar.visibleItems?.contains(where: { $0.isNavigational }) == leadingNavigation,
         let title = toolbar.items.first(where: {
           toolbar.centeredItemIdentifiers.contains($0.itemIdentifier)
         })?.view
@@ -38,7 +41,9 @@ extension AppDelegate {
       let mid = chat.convert(chat.bounds, to: nil).midX
       let pos = title.convert(title.bounds, to: nil).midX
       defer { lastCenter = mid }
-      guard mid == lastCenter, abs(pos - mid) < 5 else { return false }
+      guard mid == lastCenter, abs(pos - mid) < 5,
+        abs(title.bounds.width - title.fittingSize.width) < 1
+      else { return false }
       guard let scroll = chat.firstView(NSScrollView.self), let document = scroll.documentView
       else { return false }
       guard document.bounds.maxY - scroll.documentVisibleRect.maxY < 8 else { return false }
@@ -313,7 +318,7 @@ extension AppDelegate {
       !self.model.v_sidebar && self.model.v_inspector
         && split.arrangedSubviews[2].frame.width >= 260
     }
-    try await checkLayout(window, details: true, sidebar: false)
+    try await checkLayout(window, details: true, sidebar: false, leadingNavigation: false)
     try await capture("minimum-width")
     store.action("toggle")
     try await until("restore sidebar") { !self.model.v_inspector && self.model.v_sidebar }
@@ -324,6 +329,15 @@ extension AppDelegate {
     store.action("toggle")
     try await checkLayout(window, details: false)
     window.setFrame(frame, display: true)
+    try await checkLayout(window, details: false)
+    store.action("details")
+    try await checkLayout(window, details: true)
+    store.action("toggle")
+    try await checkLayout(window, details: true, sidebar: false)
+    try await capture("wide-details")
+    store.action("toggle")
+    try await checkLayout(window, details: true)
+    store.action("details")
     try await checkLayout(window, details: false)
     try await capture("long-title-closed")
     try await store.command("bot.update", ["botId": id, "name": "Scout"])

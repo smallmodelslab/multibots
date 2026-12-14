@@ -69,6 +69,13 @@ extension View {
       } action: {
         app.store.compactTitle = $0
       }
+      // Only the space before Details matters. Hiding the sidebar must
+      // not move the buttons across the window and back during the slide.
+      .onGeometryChange(for: Bool.self) {
+        $0.frame(in: .global).maxX < 620
+      } action: {
+        app.model.v_compactNavigation = $0
+      }
   }
 }
 
@@ -86,6 +93,7 @@ struct ConversationTitleView: View {
           Portrait(bot: store.current, size: 26).fixedSize()
           Text(name).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
             .frame(maxWidth: store.compactTitle ? 60 : 180)
+            .fixedSize(horizontal: true, vertical: false)
           Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
             .fixedSize()
         }

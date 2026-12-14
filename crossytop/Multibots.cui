@@ -2,7 +2,7 @@ appkit "Desktop.swift"
 
 state {
     title = "Multibots" action = ""
-    sidebar = true inspector = false selected = false board = ""
+    sidebar = true inspector = false compactNavigation = false selected = false board = ""
     canGroup = false shareable = false shareHold = ""
 }
 
@@ -45,7 +45,7 @@ fn ConversationNavigation(placement: String, visible: Bool, bind action: String)
 }
 
 UI(state) on macos {
-    let besideDetails = !state.sidebar && state.inspector
+    let besideDetails = !state.sidebar && state.inspector && state.compactNavigation
     part(window: state.title, surface: unified, width: 1180, height: 744, gap: 0) {
         MenuBar {
             Menu("Conversation") {
