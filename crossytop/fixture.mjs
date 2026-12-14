@@ -86,6 +86,11 @@ const server = Bun.serve({
     const input = await request.json();
     const last = input.messages?.findLast((row) => row.role === "user");
     const prompt = JSON.stringify(last?.content ?? "");
+    // Deliver the reply while the reader is looking at an earlier message.
+    if (prompt.includes("Any reference material?")) {
+      const ready = Bun.file(process.argv[2] + "/reading-history");
+      while (!(await ready.exists())) await Bun.sleep(30);
+    }
     const tools =
       prompt.includes("field guide") &&
       input.messages.at(-1)?.role === "user" &&

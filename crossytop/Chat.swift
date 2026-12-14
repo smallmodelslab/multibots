@@ -127,20 +127,38 @@ extension String {
   }
 }
 
+// Listen only to live scrolling in this transcript. Programmatic jumps and
+// AppKit laying out another pane must not change the reader's preference.
+private struct ReadingPosition: NSViewRepresentable {
+  @Binding var following: Bool
+
+  final class Observer: NSView {
+    var events: AnyCancellable?
+  }
+
+  func makeNSView(context: Context) -> Observer {
+    let view = Observer()
+    let center = NotificationCenter.default
+    view.events = center.publisher(for: NSScrollView.willStartLiveScrollNotification)
+      .merge(with: center.publisher(for: NSScrollView.didEndLiveScrollNotification))
+      .sink { [weak view] event in
+        guard let scroll = view?.enclosingScrollView, event.object as? NSScrollView === scroll,
+          let document = scroll.documentView
+        else { return }
+        following =
+          event.name == NSScrollView.didEndLiveScrollNotification
+          && document.bounds.maxY - scroll.documentVisibleRect.maxY <= 20
+      }
+    return view
+  }
+
+  func updateNSView(_ view: Observer, context: Context) {}
+}
+
 extension View {
-  @ViewBuilder fileprivate func trackReadingPosition(_ follow: Binding<Bool>) -> some View {
+  @ViewBuilder fileprivate func anchorTranscript(_ following: Bool) -> some View {
     if #available(macOS 15, *) {
-      self.defaultScrollAnchor(follow.wrappedValue ? .bottom : nil, for: .sizeChanges)
-        .onScrollPhaseChange { old, phase, context in
-          // SwiftUI sends idle → idle when a new chat mounts. Only an
-          // actual scroll gesture should override following the latest reply.
-          if phase == .interacting {
-            follow.wrappedValue = false
-          } else if phase == .idle && (old == .interacting || old == .decelerating) {
-            let geometry = context.geometry
-            follow.wrappedValue = geometry.visibleRect.maxY >= geometry.contentSize.height - 20
-          }
-        }
+      self.defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
     } else {
       self
     }
@@ -253,8 +271,9 @@ struct Conversation: View {
                 }
                 Color.clear.frame(height: 8).id("bottom")
               }.padding(.horizontal, 20)
+                .background(ReadingPosition(following: $following).allowsHitTesting(false))
             }
-            .trackReadingPosition($following)
+            .anchorTranscript(following)
             .clipped()
             .onAppear { scroll(proxy) }
             .onChange(of: store.jump) { target in

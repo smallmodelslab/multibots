@@ -45,6 +45,39 @@ extension AppDelegate {
       return true
     }
   }
+  // Drive the native clip view as a live scroll, without taking mouse focus.
+  func checkReadingPosition(_ split: NSSplitView) async throws {
+    let scroll = split.arrangedSubviews[1].firstView(NSScrollView.self)!
+    let document = scroll.documentView!
+    func move(to y: CGFloat) {
+      NotificationCenter.default.post(
+        name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+      scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+      scroll.reflectScrolledClipView(scroll.contentView)
+      NotificationCenter.default.post(
+        name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+    }
+    let width = split.arrangedSubviews[0].frame.width
+    move(to: 0)
+    try await until("reading older messages") {
+      document.bounds.maxY - scroll.documentVisibleRect.maxY > 20
+    }
+    let oldWidth = scroll.documentVisibleRect.width
+    split.setPosition(width + 35, ofDividerAt: 0)
+    try await until("resize while reading") {
+      abs(scroll.documentVisibleRect.width - oldWidth) > 15
+    }
+    let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MULTIBOTS_HOME"]!)
+    try Data().write(to: home.appendingPathComponent("reading-history"))
+    try await until("reply while reading") { store.detail.rows("links").count == 2 }
+    try await Task.sleep(nanoseconds: 200_000_000)
+    guard scroll.documentVisibleRect.minY < 8 else {
+      throw CrossyChannel.Failure(
+        "Receiving a reply or resizing the chat lost the earlier reading position.")
+    }
+    move(to: max(0, document.bounds.maxY - scroll.documentVisibleRect.height))
+    split.setPosition(width, ofDividerAt: 0)
+  }
   func until(_ label: String, _ condition: () -> Bool) async throws {
     for _ in 0..<150 {
       if condition() { return }
@@ -221,13 +254,19 @@ extension AppDelegate {
     try await exchange("Where should I start?", "wide shot")
     try await exchange("With the same lens for both?", "focal length")
     try await exchange("And what about colour?", "in the shade")
-    try await exchange("Any reference material?", "archive")
-    try await until("library links") { store.detail.rows("links").count == 2 }
-    store.markSeen(store.current)
+    try await store.command(
+      "bot.send", ["botId": id, "text": "Any reference material?", "uploads": []])
+    try await until("question sent") {
+      store.messages.last?.str("text") == "Any reference material?"
+    }
     model.v_inspector = true
     try await until("dictation available") { self.store.supports("voice:hears") }
     let window = windows[0]!
     try await checkLayout(window, details: true)
+    let split = window.contentView!.firstView(NSSplitView.self)!
+    try await checkReadingPosition(split)
+    try await checkLayout(window, details: true)
+    store.markSeen(store.current)
     try await capture("chat")
     store.inspectorTab = .library
     try await until("cached Library") { store.inspectorItems[id]?.pages.first?.uid == pages[0].uid }
@@ -249,7 +288,6 @@ extension AppDelegate {
     try await until("renamed title") { store.current.str("name") == longName }
     try await checkLayout(window, details: true)
     try await capture("long-title")
-    let split = window.contentView!.firstView(NSSplitView.self)!
     let previous = split.arrangedSubviews[0].frame.width
     split.setPosition(previous > 270 ? 235 : 310, ofDividerAt: 0)
     try await until("resized sidebar") {
