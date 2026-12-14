@@ -5,7 +5,7 @@ import { can, featuresHold, type Host } from "@wrkrsh/multibots-runtime";
 import type { AppState } from "../../shared/bridge";
 import {
   chosenFor,
-  computerId,
+  computersOf,
   mayOn,
   ruleLimits,
   type ApprovalSettings as Settings,
@@ -299,19 +299,6 @@ const mays: { value: May; label: string }[] = [
   { label: "Always allow", value: "always" },
   { label: "Never allow", value: "never" },
 ];
-
-// The computers bots may run commands on: the user's servers, then those only
-// Multidesktop reaches.
-const computersOf = ({ hosts, multidesktop }: AppState) => {
-  const servers = hosts.filter(({ server }) => server);
-  const names = new Set(servers.map(({ name }) => name.toLowerCase()));
-  return [
-    ...servers,
-    ...(multidesktop.computers ?? [])
-      .filter((name) => !names.has(name.toLowerCase()))
-      .map((name) => ({ name })),
-  ].map((computer) => ({ id: computerId(computer), name: computer.name }));
-};
 
 const withMay = (
   computers: Settings["computers"],

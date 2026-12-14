@@ -104,6 +104,7 @@ struct Turn: Identifiable {
     }
     func sameSender(_ a: Row, _ b: Row) -> Bool {
       a.str("role") == b.str("role") && a.row("from").str("botId") == b.row("from").str("botId")
+        && a.row("to").str("botId") == b.row("to").str("botId")
     }
     return messages.indices.map { i in
       let item = messages[i]
@@ -129,14 +130,17 @@ extension String {
 extension View {
   @ViewBuilder fileprivate func trackReadingPosition(_ follow: Binding<Bool>) -> some View {
     if #available(macOS 15, *) {
-      self.onScrollPhaseChange { old, phase, context in
-        if phase == .interacting {
-          follow.wrappedValue = false
-        } else if phase == .idle && old != .animating {
-          let geometry = context.geometry
-          follow.wrappedValue = geometry.visibleRect.maxY >= geometry.contentSize.height - 20
+      self.defaultScrollAnchor(follow.wrappedValue ? .bottom : nil, for: .sizeChanges)
+        .onScrollPhaseChange { old, phase, context in
+          // SwiftUI sends idle → idle when a new chat mounts. Only an
+          // actual scroll gesture should override following the latest reply.
+          if phase == .interacting {
+            follow.wrappedValue = false
+          } else if phase == .idle && (old == .interacting || old == .decelerating) {
+            let geometry = context.geometry
+            follow.wrappedValue = geometry.visibleRect.maxY >= geometry.contentSize.height - 20
+          }
         }
-      }
     } else {
       self
     }
@@ -214,12 +218,15 @@ struct Conversation: View {
             .onAppear { scroll(proxy) }
             .onChange(of: store.jump) { _ in scroll(proxy) }
             .onChange(of: store.messages.last?.uid) { _ in
-              if following || store.messages.last?.str("role") == "user" { scroll(proxy) }
+              if store.messages.last?.isOwnMessage == true && store.jump.isEmpty {
+                following = true
+              }
+              if following { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .task(id: viewport.size) {
               // Reflow changes the bottom row after AppKit resizes the split.
               await Task.yield()
-              if following && !Task.isCancelled { scroll(proxy) }
+              if following && !Task.isCancelled { proxy.scrollTo("bottom", anchor: .bottom) }
             }
           }
         }
@@ -384,7 +391,7 @@ struct Bubble: View {
   let maximumWidth: CGFloat
   var message: Row { turn.message }
   @ObservedObject var store = app.store
-  var mine: Bool { message.str("role") == "user" }
+  var mine: Bool { message.isOwnMessage }
   var fields: Row { ["botId": id, "messageId": message.uid] }
   var body: some View {
     let group = store.current.group
@@ -398,8 +405,12 @@ struct Bubble: View {
           .opacity(turn.last ? 1 : 0)
       }
       VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
-        if group && !mine && turn.first {
+        if turn.first && !from.isEmpty {
           Text(from.str("name")).font(.caption).foregroundStyle(.secondary).padding(.leading, 10)
+        }
+        if turn.first && !message.row("to").isEmpty {
+          Text("To " + message.row("to").str("name")).font(.caption).foregroundStyle(.secondary)
+            .padding(.leading, 10)
         }
         ForEach(["replyTo", "forwarded"], id: \.self) { key in
           if let quote = message[key] as? Row {
@@ -413,7 +424,7 @@ struct Bubble: View {
         if !message.str("text").isEmpty
           && !message.rows("cards").contains(where: {
             $0.str("kind") == "page"
-              || ($0.str("kind") == "approval" && $0.str("state") == "waiting")
+              || (["approval", "template"].contains($0.str("kind")) && $0.str("state") == "waiting")
           })
         {
           Text(message.str("text").messageText)
@@ -485,24 +496,7 @@ struct Bubble: View {
             Text(card.row("data").str("text")).textSelection(.enabled)
           }
           if card.str("kind") == "template" {
-            let data = card.row("data")
-            if !data.str("link").isEmpty && !data.flag("off") {
-              Text(data.str("link")).textSelection(.enabled)
-            }
-            if card.str("state") == "waiting" {
-              Text("Anyone with the link can see this copy.").bold()
-              let template = data.row("template")
-              Text(template.str("name")).bold()
-              Text(template.str("instructions")).textSelection(.enabled)
-              ForEach(template.rows("routines").indices, id: \.self) { index in
-                let routine = template.rows("routines")[index]
-                Text(routine.str("title") + " · " + routine.str("instructions")).textSelection(
-                  .enabled)
-              }
-              ForEach(data.rows("leaks").indices, id: \.self) { i in
-                Text(data.rows("leaks")[i].str("excerpt")).foregroundStyle(.orange)
-              }
-            }
+            ShareCopy(bot: id, message: message.uid, card: card)
           }
           if card.str("kind") == "outgoing" && card.str("state") == "waiting" {
             Button("Review Draft…") {
@@ -510,6 +504,24 @@ struct Bubble: View {
             }
           }
           if card.str("state") == "waiting" {
+            if ["connect", "signed-out"].contains(card.str("kind")) {
+              let connector = card.str("kind") == "connect"
+              HStack {
+                Button("Later") {
+                  decide(
+                    "card.decide", ["cardId": card.uid, "choice": connector ? "later" : "dismiss"])
+                }
+                Button("Open Apps…") { store.dialog = Dialog("apps") }
+                Button("Continue") {
+                  decide(
+                    "card.decide",
+                    ["cardId": card.uid, "choice": connector ? "connected" : "reconnect"])
+                }.help("Continue after connecting \(card.row("data").str("name")) in Apps.")
+              }
+            }
+            if !card.strings("filters").isEmpty {
+              Text(card.strings("filters").joined(separator: "\n")).textSelection(.enabled)
+            }
             if ["form", "secret"].contains(card.str("kind")) {
               Button("Review Request…") {
                 store.dialog = Dialog("vault", ["id": id, "messageId": message.uid, "card": card])
@@ -532,7 +544,7 @@ struct Bubble: View {
             }
             HStack {
               ForEach(choices[card.str("kind")] ?? [], id: \.self) { choice in
-                Button(choice == "once" ? "Allow Once" : choice.capitalized) {
+                Button(choice.capitalized) {
                   decide("card.decide", ["cardId": card.uid, "choice": choice])
                 }
               }
@@ -563,7 +575,10 @@ struct Bubble: View {
           Menu("Forward to") {
             ForEach(store.bots, id: \.uid) { bot in
               Button(store.name(bot)) {
-                let author = mine ? store.state.str("user") : store.name(store.current)
+                let author =
+                  mine
+                  ? store.state.str("user")
+                  : from.isEmpty ? store.name(store.current) : from.str("name")
                 store.perform {
                   try await store.command(
                     "bot.send",
@@ -599,10 +614,8 @@ struct Bubble: View {
     }
   }
   let choices = [
-    "connect": ["later", "connected"],
     "newBot": ["dismiss", "add"], "emailClaim": ["dismiss", "claim"],
-    "template": ["cancel", "check", "publish"],
-    "suggested-routine": ["dismiss", "add"], "signed-out": ["dismiss", "reconnect"],
+    "suggested-routine": ["dismiss", "add"],
   ]
   func react(_ emoji: String) { decide("message.react", ["emoji": emoji]) }
   func decide(_ type: String, _ extra: Row) {
@@ -611,5 +624,6 @@ struct Bubble: View {
   }
 }
 extension Dictionary where Key == String, Value == Any {
+  var isOwnMessage: Bool { str("role") == "user" && row("from").isEmpty }
   var selfPath: String { str("path") }
 }

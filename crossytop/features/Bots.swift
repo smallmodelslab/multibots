@@ -7,12 +7,18 @@ struct Editor: View {
   @State private var hat = "cap"
   @State private var glasses = "none"
   @State private var server = ""
-  @State private var members = Set<String>()
+  @State private var members = [String]()
+  @State private var savedMembers = [String]()
   @State private var saving = false
   @State private var createdGroup = ""
   @FocusState private var focused: Bool
   var group: Bool { dialog.kind == "group" }
   var editing: Bool { !dialog.item.uid.isEmpty }
+  var eligible: [Row] { store.bots.filter { store.team($0.uid) == nil } }
+  var memberIds: [String] {
+    let available = Set(eligible.map(\.uid))
+    return members.filter { available.contains($0) }
+  }
   var fields: Row {
     [
       "name": name, "instructions": instructions, "hue": hue,
@@ -25,14 +31,14 @@ struct Editor: View {
       TextField(group ? "Group name (optional)" : "Name", text: $name).crossyField().focused(
         $focused)
       if group {
-        List(store.bots.filter { store.team($0.uid) == nil }, id: \.uid) { bot in
+        List(eligible, id: \.uid) { bot in
           HStack {
             Toggle(
               "",
               isOn: Binding(
                 get: { members.contains(bot.uid) },
                 set: { on in
-                  if on { members.insert(bot.uid) } else { members.remove(bot.uid) }
+                  if on { members.append(bot.uid) } else { members.removeAll { $0 == bot.uid } }
                 })
             ).labelsHidden()
             Avatar(bot: bot, size: 34)
@@ -79,7 +85,7 @@ struct Editor: View {
           .keyboardShortcut(.defaultAction)
           .disabled(
             group
-              ? !(2...6).contains(members.count)
+              ? (!editing || memberIds != savedMembers) && !(2...6).contains(memberIds.count)
               : name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             reason: group ? "Select two to six bots." : "Enter a bot name."
           )
@@ -98,7 +104,8 @@ struct Editor: View {
         hat = row.appearance.str("hat")
         glasses = row.appearance.str("glasses")
         server = row.row("runsOn").uid
-        members = Set(row.strings("members"))
+        members = row.strings("members")
+        savedMembers = memberIds
       }
   }
   func save() {
@@ -107,11 +114,12 @@ struct Editor: View {
       defer { saving = false }
       var id = dialog.item.uid
       if group {
+        let selection = memberIds
         if !createdGroup.isEmpty {
           id = createdGroup
         } else if !editing {
           guard
-            let made = try await store.feature("groups", "create", ["members": Array(members)])
+            let made = try await store.feature("groups", "create", ["members": selection])
               as? Row
           else {
             throw CrossyChannel.Failure("The group could not be created.")
@@ -120,10 +128,12 @@ struct Editor: View {
           // Creation and naming are separate runtime operations.
           // A failed rename should be retried on the existing group.
           createdGroup = id
+          savedMembers = selection
         }
-        if editing || !name.isEmpty {
-          try await store.feature(
-            "groups", "change", ["groupId": id, "name": name, "members": Array(members)])
+        if editing || !name.isEmpty || selection != savedMembers {
+          var changes: Row = ["groupId": id, "name": name]
+          if selection != savedMembers { changes["members"] = selection }
+          try await store.feature("groups", "change", changes)
         }
       } else if editing {
         var update = fields
@@ -144,56 +154,5 @@ struct Editor: View {
       store.select(id)
       store.dialog = nil
     }
-  }
-}
-
-struct ImportBot: View {
-  @ObservedObject var store = app.store
-  @State private var link = ""
-  @State private var template = Row()
-  @State private var pending = false
-  @State private var token = UUID().uuidString
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Add Shared Bot").font(.title2.bold())
-      TextField("Multibots link", text: $link).crossyField().onChange(of: link) { _ in
-        template = [:]
-        token = UUID().uuidString
-      }
-      if !template.isEmpty {
-        Text(template.str("name")).font(.headline)
-        ScrollView {
-          Text(template.str("instructions")).textSelection(.enabled)
-          ForEach(template.rows("routines").indices, id: \.self) { i in
-            Text(template.rows("routines")[i].str("title"))
-          }
-        }.frame(maxHeight: 230)
-      }
-      HStack {
-        Button("Cancel") { store.dialog = nil }.keyboardShortcut(.cancelAction)
-        Spacer()
-        Button(template.isEmpty ? "Preview" : "Add Bot") {
-          pending = true
-          store.perform {
-            defer { pending = false }
-            if template.isEmpty {
-              guard let id = URL(string: link)?.lastPathComponent,
-                id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
-                let found = try await store.feature("templates", "read", ["id": id]) as? Row
-              else { throw CrossyChannel.Failure("This link is invalid or no longer shared.") }
-              template = found
-            } else {
-              let result =
-                try await store.feature("templates", "add", ["id": token, "template": template])
-                as? Row
-              if let result {
-                store.select(result.uid)
-                store.dialog = nil
-              }
-            }
-          }
-        }.buttonStyle(.borderedProminent).disabled(link.isEmpty, reason: "Paste a shared bot link.")
-      }
-    }.padding(22).frame(width: 440).disabled(pending, reason: "Loading the shared bot…")
   }
 }

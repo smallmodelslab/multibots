@@ -24,7 +24,8 @@ extension NSView {
 
 extension AppDelegate {
   func checkLayout(_ window: NSWindow, details: Bool) async throws {
-    try await until("centered chat toolbar") {
+    var lastCenter: CGFloat?
+    try await until("centered chat toolbar and latest message in view") {
       guard let split = window.contentView?.firstView(NSSplitView.self),
         let items = (split.delegate as? NSSplitViewController)?.splitViewItems, items.count == 3,
         !items[0].isCollapsed && items[2].isCollapsed != details, let toolbar = window.toolbar,
@@ -35,10 +36,13 @@ extension AppDelegate {
       let chat = items[1].viewController.view
       let mid = chat.convert(chat.bounds, to: nil).midX
       let pos = title.convert(title.bounds, to: nil).midX
-      guard abs(pos - mid) < 5 else { return false }
+      defer { lastCenter = mid }
+      guard mid == lastCenter, abs(pos - mid) < 5 else { return false }
       guard let scroll = chat.firstView(NSScrollView.self), let document = scroll.documentView
       else { return false }
-      return document.bounds.maxY - scroll.documentVisibleRect.maxY < 8
+      guard document.bounds.maxY - scroll.documentVisibleRect.maxY < 8 else { return false }
+      print("Details \(details ? "open" : "closed"), chat center \(mid) pt, title center \(pos) pt")
+      return true
     }
   }
   func until(_ label: String, _ condition: () -> Bool) async throws {
@@ -194,6 +198,15 @@ extension AppDelegate {
     try await until("renamed title") { store.current.str("name") == longName }
     try await checkLayout(window, details: true)
     try await capture("long-title")
+    let split = window.contentView!.firstView(NSSplitView.self)!
+    let previous = split.arrangedSubviews[0].frame.width
+    split.setPosition(previous > 270 ? 235 : 310, ofDividerAt: 0)
+    try await until("resized sidebar") {
+      abs(split.arrangedSubviews[0].frame.width - previous) >= 20
+    }
+    try await checkLayout(window, details: true)
+    try await capture("resized")
+    split.setPosition(previous, ofDividerAt: 0)
     let frame = window.frame
     window.setContentSize(NSSize(width: 650, height: 480))
     try await until("compact layout") { !self.model.v_sidebar }
@@ -265,6 +278,29 @@ extension AppDelegate {
     try await until("group selection") { store.detail.row("group").uid == group.uid }
     store.select(id)
     try await until("bot selection") { store.detail.row("bot").uid == id }
+    // Preview the actual share payload locally and dismiss it without publishing.
+    try await store.feature("templates", "build", bot: id)
+    try await until("share preview") {
+      store.messages.last?.rows("cards").first?.str("kind") == "template"
+    }
+    let share = store.messages.last!
+    let card = share.rows("cards")[0]
+    let starts = card["starts"] as! [[String]]
+    precondition(starts.count == 2 && starts.allSatisfy { !$0.isEmpty })
+    try await capture("share-preview")
+    try await checkLayout(window, details: false)
+    try await store.command(
+      "card.decide",
+      [
+        "botId": id, "messageId": share.uid, "cardId": card.uid, "choice": "cancel",
+      ])
+    let server = store.hosts.first { $0.flag("server") }!
+    let hostName = server.str("name")
+    try await store.feature(
+      "approvals", "setComputer", ["name": hostName, "id": "name:" + hostName, "may": "ask"])
+    let settings = try await store.feature("approvals", "settings") as! Row
+    precondition(
+      settings.rows("choices").contains { $0.uid == server.uid && $0.str("may") == "ask" })
     store.channel?.close()
     try await until("reconnect") { store.status == .ready }
     try await store.command("message.delete", fields)

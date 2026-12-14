@@ -7,6 +7,7 @@ struct DialogHost: View {
         case "new", "group": Editor(dialog: dialog)
         case "settings": Preferences()
         case "rules": Preferences(tab: "Rules")
+        case "apps": Preferences(tab: "Apps")
         case "computers": Preferences(tab: "Computers")
         case "page": Report(item: dialog.item)
         case "import": ImportBot()
@@ -22,18 +23,30 @@ struct DialogHost: View {
   }
 }
 
+extension Conversations {
+  func deletion(_ row: Row) -> (action: String, detail: String) {
+    guard let team = team(row.uid) else { return ("Delete", "This can’t be undone.") }
+    if team.flag("gone") { return ("Remove", "This removes the bot from your list.") }
+    if team.str("role") == "owner" {
+      return ("Delete", "This permanently deletes the team bot and everyone’s chats with it.")
+    }
+    return ("Leave", "Leaving deletes your chat with this team bot.")
+  }
+}
+
 struct ConfirmDeletion: View {
   let dialog: Dialog
   @ObservedObject var store = app.store
   var body: some View {
     let row = dialog.item
+    let deletion = store.deletion(row)
     VStack(alignment: .leading, spacing: 16) {
-      Text("Delete \(row.uid.isEmpty ? dialog.kind : store.name(row))?").font(.headline)
-      Text("This can’t be undone.")
+      Text("\(deletion.action) \(row.uid.isEmpty ? dialog.kind : store.name(row))?").font(.headline)
+      Text(deletion.detail)
       HStack {
         Spacer()
         Button("Cancel") { store.dialog = nil }.keyboardShortcut(.cancelAction)
-        Button("Delete", role: .destructive) {
+        Button(deletion.action, role: .destructive) {
           store.perform {
             switch dialog.kind {
             case "message": try await store.command("message.delete", row)

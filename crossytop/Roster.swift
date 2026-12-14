@@ -70,6 +70,8 @@ struct RosterView: View {
   @ObservedObject var store = app.store
   @State private var query = ""
   @State private var found = Row()
+  @State private var loadedQuery = ""
+  @State private var loadingOlder = false
   @FocusState private var focused: Bool
 
   var matches: [Row] {
@@ -142,11 +144,15 @@ struct RosterView: View {
     .onChange(of: store.searchFocus) { _ in focused = true }
     .task(id: query) {
       found = [:]
+      loadedQuery = ""
       guard !query.isEmpty, store.supports("search") else { return }
       do {
         try await Task.sleep(nanoseconds: 200_000_000)
         let value = try await store.feature("search", "find", ["query": query])
-        if !Task.isCancelled { found = value as? Row ?? [:] }
+        if !Task.isCancelled {
+          found = value as? Row ?? [:]
+          loadedQuery = query
+        }
       } catch { if !Task.isCancelled { store.show(error) } }
     }
   }
@@ -154,7 +160,7 @@ struct RosterView: View {
     Text(label).font(.callout.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 8)
       .padding(.top, 8)
   }
-  var searchResults: some View {
+  @ViewBuilder var searchResults: some View {
     ForEach(["messages", "links", "files", "routines"], id: \.self) { key in
       let results = found.rows(key)
       if !results.isEmpty {
@@ -177,6 +183,27 @@ struct RosterView: View {
           }.buttonStyle(.plain)
         }
       }
+    }
+    let reached = found.row("reached")
+    if loadedQuery == query && (reached["links"] is Int || reached["messages"] is Int) {
+      Button("More Results") {
+        let search = query
+        let before = found
+        loadingOlder = true
+        store.perform {
+          defer { loadingOlder = false }
+          let result =
+            try await store.feature("search", "older", ["query": search, "reached": reached])
+            as? Row ?? [:]
+          guard loadedQuery == search, query == search else { return }
+          let links = before.rows("links")
+          func key(_ row: Row) -> String { row.str("botId") + " " + row.str("url") }
+          let existing = Set(links.map(key))
+          found["links"] = links + result.rows("links").filter { !existing.contains(key($0)) }
+          found["messages"] = before.rows("messages") + result.rows("messages")
+          found["reached"] = result["reached"]
+        }
+      }.disabled(loadingOlder, reason: "Loading older matches…").padding(8)
     }
   }
   func rows(_ list: [Row]) -> some View {
@@ -286,6 +313,8 @@ struct RosterView: View {
       }
     }
     Divider()
-    Button("Delete…", role: .destructive) { store.dialog = Dialog("delete", bot) }
+    Button(store.deletion(bot).action + "…", role: .destructive) {
+      store.dialog = Dialog("delete", bot)
+    }
   }
 }

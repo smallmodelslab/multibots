@@ -12,6 +12,7 @@ struct Preferences: View {
   @State private var cursor: String?
   @State private var recipes = [Row]()
   @State private var approvals = Row()
+  @State private var reviewing = false
   @State private var rule = ""
   @State private var ask = true
   var local: Row { store.hosts.first { $0.flag("self") } ?? [:] }
@@ -127,7 +128,7 @@ struct Preferences: View {
         store.perform { recipes = try await store.rpc("grokBots") as? [Row] ?? [] }
       }
       ForEach(recipes.indices, id: \.self) { i in
-        Button("Import " + recipes[i].str("name")) {
+        Button("Import " + recipes[i].row("profile").str("name")) {
           let recipe = recipes[i]
           store.perform {
             try await store.command("bot.import", ["recipe": recipe, "hue": i * 45 % 360])
@@ -182,7 +183,9 @@ struct Preferences: View {
     }
   }
   func review(_ method: String = "", _ input: Row = [:]) {
+    reviewing = true
     store.perform {
+      defer { reviewing = false }
       if !method.isEmpty { try await store.feature("approvals", method, input) }
       approvals = try await store.feature("approvals", "settings") as? Row ?? [:]
     }
@@ -208,14 +211,17 @@ struct Preferences: View {
         review("saveRule", ["ask": ask, "text": rule])
         rule = ""
       }.disabled(rule.isEmpty, reason: "Enter a rule to add it.")
-    }.onAppear { review() }
+    }.disabled(
+      reviewing || approvals.isEmpty,
+      reason: reviewing ? "Loading approval settings…" : "Connect to a server to load the rules."
+    ).onAppear { review() }
     Section("Commands") {
-      ForEach(store.hosts, id: \.uid) { host in
-        let may = approvals.row("computers").row(host.uid).str("may")
+      ForEach(approvals.rows("choices"), id: \.uid) { host in
+        let may = host.str("may")
         Picker(
           host.str("name"),
           selection: Binding(
-            get: { may.isEmpty ? "always" : may },
+            get: { may },
             set: { value in
               review("setComputer", ["id": host.uid, "name": host.str("name"), "may": value])
             })
@@ -225,7 +231,7 @@ struct Preferences: View {
           Text("Never").tag("never")
         }
       }
-    }
+    }.disabled(reviewing, reason: "Updating command permissions…")
   }
 }
 

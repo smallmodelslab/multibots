@@ -1,3 +1,5 @@
+import type { RuntimeState } from "@wrkrsh/multibots-runtime";
+
 // What a bot asks the user leave for, and the user's settings of when it
 // does, as the runtime keeps them (src/runtime/features/approvals.ts) and
 // windows show them.
@@ -62,6 +64,19 @@ export const defaultMay: May = "always";
 // name is all there is, by that.
 export const computerId = (computer: { id?: string; name: string }) =>
   computer.id ?? `name:${computer.name}`;
+
+// The computers bots may run commands on: the user's servers, then those only
+// Multidesktop reaches.
+export const computersOf = ({ hosts, multidesktop }: RuntimeState) => {
+  const servers = hosts.filter(({ server }) => server);
+  const names = new Set(servers.map(({ name }) => name.toLowerCase()));
+  return [
+    ...servers,
+    ...(multidesktop.computers ?? [])
+      .filter((name) => !names.has(name.toLowerCase()))
+      .map((name) => ({ name })),
+  ].map((computer) => ({ id: computerId(computer), name: computer.name }));
+};
 
 // What the user chose for a computer, by the ids it was chosen under: as a
 // server and by its name alone, which is all a bot that reaches it over

@@ -91,6 +91,7 @@ struct Dictate: View {
   @Published var status = "Connecting…"
   @Published var muted = false
   @Published var controlling = false
+  @Published private(set) var refusal = ""
   @Published var remoteSize = CGSize.zero
   private var serial = 2
   @Published var pushToTalk = false
@@ -155,8 +156,11 @@ struct Dictate: View {
       let payload: Row = [
         screen ? "hostId" : "botId": id, "sdp": own ? NSNull() as Any : offer.sdp,
       ]
-      let answer =
+      // Dismissing the sheet cancels its task. Keep the creation reply so
+      // close() can end a session that was still starting when we left.
+      let answer = try await Task { @MainActor in
         try await app.store.command(screen ? "screen.view" : "voice.start", payload) as? Row ?? [:]
+      }.value
       stopCommand =
         screen
         ? ("screen.close", ["hostId": id, "session": answer.str("session")])
@@ -199,10 +203,10 @@ struct Dictate: View {
         guard control?.readyState == .open else {
           throw CrossyChannel.Failure("The screen didn’t connect.")
         }
-        send([
+        try send([
           "id": 1, "type": "request", "op": "quality", "fps": 0, "scale": 1, "local_cursor": false,
         ])
-        send(["id": 2, "type": "request", "op": "stream", "video": true, "audio": false])
+        try send(["id": 2, "type": "request", "op": "stream", "video": true, "audio": false])
       }
       while !ended {
         switch conn.connectionState {
@@ -224,6 +228,7 @@ struct Dictate: View {
   nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
     if dataChannel.readyState == .closed {
       Task { @MainActor in
+        guard !self.ended else { return }
         self.close()
         self.status = "Disconnected"
       }
@@ -237,6 +242,22 @@ struct Dictate: View {
       let size = row.row("screen").isEmpty ? row : row.row("screen")
       let bounds = CGSize(width: size.num("width"), height: size.num("height"))
       Task { @MainActor in self.remoteSize = bounds }
+    } else if row.str("type") == "reply" && !row.flag("ok") {
+      let id = row.num("id")
+      let reason = row.str("error")
+      Task { @MainActor in self.refused(id, reason) }
+    }
+  }
+  private func refused(_ id: Int, _ reason: String) {
+    guard !ended else { return }
+    let message = reason.isEmpty ? "The remote computer refused the screen request." : reason
+    desktopLog.error("Screen request \(id) failed: \(message)")
+    if id == 1 || id == 2 {
+      status = message
+      close()
+    } else {
+      controlling = false
+      refusal = message
     }
   }
   func take(_ host: String) async throws {
@@ -244,16 +265,20 @@ struct Dictate: View {
     try await app.store.command(
       "feature",
       ["feature": "takeover", "hostId": host, "name": "take", "input": ["session": session]])
+    refusal = ""
     controlling = !ended
   }
   func input(_ events: [Row]) {
     guard controlling, !ended, control?.readyState == .open else { return }
     serial += 1
-    send(["id": serial, "type": "request", "op": "input", "events": events])
+    do { try send(["id": serial, "type": "request", "op": "input", "events": events]) } catch {
+      refused(serial, error.localizedDescription)
+    }
   }
-  private func send(_ request: Row) {
-    if let bytes = try? JSONSerialization.data(withJSONObject: request) {
-      control?.sendData(RTCDataBuffer(data: bytes, isBinary: false))
+  private func send(_ request: Row) throws {
+    let bytes = try JSONSerialization.data(withJSONObject: request)
+    guard control?.sendData(RTCDataBuffer(data: bytes, isBinary: false)) == true else {
+      throw CrossyChannel.Failure("Couldn’t send the screen request to the remote computer.")
     }
   }
   func hear(_ audio: String, id: String) {
@@ -398,6 +423,9 @@ struct CallView: View {
       }
       Text(dialog.item.str("name")).font(.title2.bold())
       Text(session.status).foregroundStyle(.secondary)
+      if !session.refusal.isEmpty {
+        Text(session.refusal).foregroundStyle(.red).textSelection(.enabled)
+      }
       HStack {
         if dialog.kind != "screen" && session.status == "Connected" {
           if session.pushToTalk {

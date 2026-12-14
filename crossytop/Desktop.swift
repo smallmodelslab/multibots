@@ -380,9 +380,9 @@ struct Draft: Equatable {
     let seen = notifications.row(bot.uid).row("seen")
     if bot.group { return false }
     if seen["id"] is NSNull {
-      return last.str("role") != "user" || last.num("at") <= seen.num("at")
+      return !last.isOwnMessage || last.num("at") <= seen.num("at")
     }
-    return !last.isEmpty && last.str("role") != "user" && !last.flag("known")
+    return !last.isEmpty && !last.isOwnMessage && !last.flag("known")
       && last.uid != seen.str("id")
   }
   func edit(_ row: Row) {

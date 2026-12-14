@@ -2,10 +2,28 @@
 // using the same installer and wire protocol as the other desktop clients.
 import { linksOf } from "../src/features/library/links";
 import { attachedIn } from "../src/shared/features/library";
-import { describeTrigger } from "../src/shared/routines";
+import { describeOne, describeTrigger } from "../src/shared/routines";
+import {
+  computersOf,
+  mayOn,
+  type ApprovalSettings,
+} from "../src/shared/features/approvals";
+import { teamBotId } from "../src/shared/features/team";
+import {
+  startsOf,
+  type Template,
+  type TemplateCard,
+} from "../src/shared/features/templates";
+import type { SuggestedRoutine } from "../src/shared/features/primary";
 import { voices, languages, speeds } from "../src/shared/voice";
 import { createInterface } from "node:readline";
-import type { Args, Method, ResultOf } from "@wrkrsh/multibots-runtime";
+import type {
+  Args,
+  Card,
+  Command,
+  Method,
+  ResultOf,
+} from "@wrkrsh/multibots-runtime";
 import {
   Connection,
   dataFolder,
@@ -78,11 +96,60 @@ async function board(
 
 type Request = { id: number } & (
   | { method: "board"; args: [string, WhiteboardEdit | null] }
-  | { [M in Method]: { method: M; args: Args<M> } }[Method]
+  | { method: "call"; args: [Command] }
+  | { [M in Exclude<Method, "call">]: { method: M; args: Args<M> } }[Exclude<
+      Method,
+      "call"
+    >]
 );
+
+// Keep presentation fields out of the original template used when adding a bot.
+function starts(template: Template) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return template.routines.map((routine) => startsOf(routine, zone));
+}
+
+function presentCard(card: Card) {
+  if (card.state !== "waiting") return card;
+  if (card.kind === "template") {
+    const { template } = card.data as TemplateCard;
+    if (template) return { ...card, starts: starts(template) };
+  }
+  if (card.kind === "suggested-routine") {
+    const { triggers } = card.data as SuggestedRoutine;
+    const filters = triggers.flatMap(
+      (trigger) => describeOne(trigger, null, undefined).narrowed,
+    );
+    return { ...card, filters };
+  }
+  return card;
+}
 
 async function respond(client: Connection, request: Request) {
   if (request.method === "board") return board(client, ...request.args);
+  if (request.method === "call" && request.args[0]?.type === "feature") {
+    const command = request.args[0];
+    const result = await client.call("call", command);
+    const { feature, name } = command;
+    if (feature === "team" && (name === "create" || name === "join")) {
+      return teamBotId(result as string);
+    }
+    if (feature === "templates" && name === "read" && result) {
+      return { template: result, starts: starts(result as Template) };
+    }
+    if (feature === "approvals" && name === "settings") {
+      const settings = result as ApprovalSettings;
+      const computers = computersOf(await client.call("state"));
+      return {
+        ...settings,
+        choices: computers.map((computer) => ({
+          ...computer,
+          may: mayOn(settings, computer),
+        })),
+      };
+    }
+    return result;
+  }
   if (request.method === "call" && request.args[0]?.type === "bot.get") {
     const detail = (await client.call(
       "call",
@@ -96,6 +163,11 @@ async function respond(client: Connection, request: Request) {
     );
     return {
       ...detail,
+      messages: detail.messages.map((message) =>
+        message.cards
+          ? { ...message, cards: message.cards.map(presentCard) }
+          : message,
+      ),
       links: linksOf(detail.messages),
       libraryFiles: detail.files.filter(
         ({ path }) => !path.startsWith(attachedIn) || sent.has(path),
