@@ -479,14 +479,8 @@ const placed = async (
 
 // The destination belongs to the call the user approves. A tab number alone
 // can refer to a different site by the time a paused run resumes.
-const destination = (website?: string) => {
-  const origin = website && originOf(website);
-  if (!origin)
-    throw new Error(
-      "Give the website of the fields in the tab, including its scheme and port.",
-    );
-  return origin;
-};
+const websiteNeeded =
+  "Give the website of the fields in the tab, including its scheme and port.";
 
 const tabTools = (run: Run) => ({
   fill_from_vault: tool({
@@ -500,7 +494,15 @@ const tabTools = (run: Run) => ({
         .describe(
           "Required for a tab: the exact website of its fields, including scheme and port",
         ),
-    }),
+    })
+      .refine(
+        ({ app, tab }) => tab !== undefined || !!app?.trim(),
+        "Give the tab or the app the fields are in.",
+      )
+      .refine(
+        ({ tab, website }) => tab === undefined || !!originOf(website ?? ""),
+        websiteNeeded,
+      ),
     execute: async ({ item: id, website, ...target }) => {
       const { botId, host } = run;
       const item = (await read(host))[id];
@@ -530,7 +532,9 @@ const tabTools = (run: Run) => ({
         });
         return "The user is asked whether it goes in there. End your run: you are woken if they let it.";
       }
-      const expected = destination(website);
+      // A call paused by an earlier release may not have named a website.
+      const expected = originOf(website ?? "");
+      if (!expected) throw new Error(websiteNeeded);
       if (place.origin !== expected)
         throw new Error(
           `The page moved. Its fields are at ${place.origin} now. Check the page and request a new fill for the correct website.`,
@@ -660,7 +664,7 @@ export const vault = defineFeature<VaultCommands>({
             value:
               input.app && input.tab === undefined
                 ? `${input.app} on ${input.computer ?? host.name}`
-                : `${destination(input.website)} in Chrome on ${host.name}`,
+                : `${originOf(input.website ?? "")} in Chrome on ${host.name}`,
           },
           ...(input.submit
             ? [{ label: "Then", value: "It sends the form" }]

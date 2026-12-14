@@ -475,16 +475,21 @@ test("contact info can only go to the origin the user approved, even after a pau
   try {
     const item = await saveContact(one);
     const { id: botId } = await one.bots.handle(bot("Ada"));
+    const input = {
+      fields: [{ kind: "email", ref: 3 }],
+      item,
+      submit: true,
+      tab: 1,
+    };
+    says.push({ input, tool: "fill_from_vault" });
+    await send(one, botId, "Use Home");
+    const missing = await rested(one, botId, 1);
+    assert.ok(!missing.messages.some(({ cards }) => cards?.length));
+    assert.match(asked.at(-1)!, /Give the website/);
     const attempt = async (before: number, destination: string) => {
       says.push(
         {
-          input: {
-            fields: [{ kind: "email", ref: 3 }],
-            item,
-            submit: true,
-            tab: 1,
-            website,
-          },
+          input: { ...input, website },
           tool: "fill_from_vault",
         },
         JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
@@ -497,11 +502,11 @@ test("contact info can only go to the origin the user approved, even after a pau
       await decide(one, botId, "once");
       await rested(one, botId, before + 2);
     };
-    await attempt(0, "https://shop.example:444");
+    await attempt(1, "https://shop.example:444");
     assert.deepEqual(filled, []);
     assert.match(asked.at(-1)!, /page moved/i);
     origin = website;
-    await attempt(2, website);
+    await attempt(3, website);
     assert.deepEqual(filled, [website]);
     assert.ok(!asked.join("\n").includes("ada@private.example"));
   } finally {
