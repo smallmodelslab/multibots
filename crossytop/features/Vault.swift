@@ -104,7 +104,7 @@ struct VaultRequest: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(secret ? data.str("name") : data.str("where")).font(.title2.bold())
-      Text(data.str("why"))
+      if !data.str("why").isEmpty { Text(data.str("why")) }
       if secret {
         Text(data.str("description"))
         SecureField("Value", text: answer(0)).crossyField()
@@ -123,7 +123,13 @@ struct VaultRequest: View {
           Text("The form will also be submitted.").foregroundStyle(.orange)
         }
         if !data.row("item").isEmpty {
-          Text("Use " + data.row("item").str("name"))
+          LabeledContent("Vault item", value: data.row("item").str("name"))
+          if place.str("kind") == "app" {
+            Text(
+              "Check the website in the app before filling. Multibots can’t verify which site the app is showing."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+          }
         } else {
           ForEach(data.rows("fields").indices, id: \.self) { i in
             let field = data.rows("fields")[i]

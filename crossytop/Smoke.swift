@@ -60,6 +60,44 @@ extension AppDelegate {
       try await CrossyScreenshot.save(windows[0]!, to: path)
     #endif
   }
+  func checkBoard(_ id: String, sample: URL) async throws {
+    let board = try await store.board(
+      id, ["add": [["type": "rectangle", "x": 10, "y": 10, "width": 60, "height": 40]]])
+    precondition(board.count == 1)
+    let restored = try await store.board(id, nil)
+    precondition(restored.first?.width == 60)
+    let stroke = try await store.board(
+      id, ["add": [["type": "line", "points": [[100, 100], [20, 20]]]]])
+    let line = stroke.first { $0.type == "line" }!
+    precondition(line.contains(CGPoint(x: 40, y: 40), images: [:], tolerance: 5))
+    precondition(!line.contains(CGPoint(x: 130, y: 130), images: [:], tolerance: 5))
+    _ = try await store.board(id, ["remove": [line.id]])
+    let imageID = UUID().uuidString
+    let boardFile = [
+      "id": imageID, "mimeType": "image/png",
+      "dataURL": "data:image/png;base64," + (try Data(contentsOf: sample)).base64EncodedString(),
+    ]
+    try await store.command("whiteboard.addFile", ["botId": id, "file": boardFile])
+    let imageElement: Row = [
+      "id": UUID().uuidString, "type": "image", "fileId": imageID,
+      "x": 120, "y": 50, "width": 86, "height": 86, "version": 1, "versionNonce": 2,
+      "updated": Int(Date().timeIntervalSince1970 * 1000), "isDeleted": false, "index": NSNull(),
+    ]
+    try await store.command("whiteboard.save", ["botId": id, "elements": [imageElement]])
+    let photo = try await store.board(id, nil).first { $0.fileId == imageID }!
+    let point = CGPoint(x: 150, y: 80)
+    precondition(!photo.contains(point, images: [:], tolerance: 5))
+    let image = try await store.boardImage(id, imageID)
+    precondition(photo.contains(point, images: [imageID: image], tolerance: 5))
+    // The runtime starts the renderer itself, without opening the board in the app.
+    guard let png = try await store.command("whiteboard.image", ["botId": id]) as? String,
+      let data = Data(base64Encoded: png), let pixels = NSBitmapImageRep(data: data),
+      // Center of the red avatar, including the 16 pt margin at 2×.
+      let center = pixels.colorAt(x: pixels.pixelsWide - 118, y: pixels.pixelsHigh - 118)?
+        .usingColorSpace(.deviceRGB),
+      center.saturationComponent > 0.1
+    else { throw CrossyChannel.Failure("The runtime couldn't render the whiteboard image.") }
+  }
   func smokeTest() async throws {
     try await until("runtime") {
       store.status == .ready && store.hosts.contains { $0.flag("server") }
@@ -128,36 +166,9 @@ extension AppDelegate {
       }
       try await store.command("bot.send", ["botId": other.uid, "text": text, "uploads": []])
     }
-    let board = try await store.board(
-      id, ["add": [["type": "rectangle", "x": 10, "y": 10, "width": 60, "height": 40]]])
-    precondition(board.count == 1)
-    let restored = try await store.board(id, nil)
-    precondition(restored.first?.width == 60)
-    let stroke = try await store.board(
-      id, ["add": [["type": "line", "points": [[100, 100], [20, 20]]]]])
-    let line = stroke.first { $0.type == "line" }!
-    precondition(line.contains(CGPoint(x: 40, y: 40), images: [:], tolerance: 5))
-    precondition(!line.contains(CGPoint(x: 130, y: 130), images: [:], tolerance: 5))
-    _ = try await store.board(id, ["remove": [line.id]])
     let sample = Bundle.main.url(
       forResource: "0-none-none", withExtension: "png", subdirectory: "avatars")!
-    let imageID = UUID().uuidString
-    let boardFile = [
-      "id": imageID, "mimeType": "image/png",
-      "dataURL": "data:image/png;base64," + (try Data(contentsOf: sample)).base64EncodedString(),
-    ]
-    try await store.command("whiteboard.addFile", ["botId": id, "file": boardFile])
-    let imageElement: Row = [
-      "id": UUID().uuidString, "type": "image", "fileId": imageID,
-      "x": 120, "y": 50, "width": 86, "height": 86, "version": 1, "versionNonce": 2,
-      "updated": Int(Date().timeIntervalSince1970 * 1000), "isDeleted": false, "index": NSNull(),
-    ]
-    try await store.command("whiteboard.save", ["botId": id, "elements": [imageElement]])
-    let photo = try await store.board(id, nil).first { $0.fileId == imageID }!
-    let point = CGPoint(x: 150, y: 80)
-    precondition(!photo.contains(point, images: [:], tolerance: 5))
-    let image = try await store.boardImage(id, imageID)
-    precondition(photo.contains(point, images: [imageID: image], tolerance: 5))
+    try await checkBoard(id, sample: sample)
     let data = Data("A local test".utf8).base64EncodedString()
     let message =
       try await store.command(
@@ -267,7 +278,7 @@ extension AppDelegate {
       store.messages.contains { $0.str("text") == "Keyboard message" }
     }
     let sent = store.messages.first { $0.str("text") == "Keyboard message" }!
-    let draft = Draft(text: "Unsent text", reply: .init(sent), files: [sample])
+    let draft = Draft(text: "Unsent text", reply: .init(replyingTo: sent), files: [sample])
     store.drafts[id] = draft
     store.drafts[id]?.edit = .init(sent)
     store.drafts[id]?.input = "Edited with Return"
@@ -282,7 +293,26 @@ extension AppDelegate {
     }
     store.drafts[id] = nil
     let found = try await store.feature("search", "find", ["query": "Swiss"]) as! Row
-    precondition(!found.rows("messages").isEmpty)
+    let hit = found.rows("messages").first { $0.str("messageId") == message.uid }!
+    model.v_board = id
+    try await until("open board") { window.firstResponder as? CrossyDraftView == nil }
+    store.select(hit.str("botId"), message: hit.str("messageId"))
+    try await until("search returns to the first message from the same bot’s board") {
+      guard self.model.v_board.isEmpty, store.jump.isEmpty,
+        let split = window.contentView?.firstView(NSSplitView.self),
+        let scroll = split.arrangedSubviews[1].firstView(NSScrollView.self)
+      else { return false }
+      return scroll.documentVisibleRect.minY < 8
+    }
+    let forwarded =
+      try await store.command(
+        "bot.send",
+        [
+          "botId": another.uid, "text": "", "uploads": [],
+          "forwarded": ["author": "Scout", "text": sent.words],
+        ]) as! Row
+    precondition(
+      forwarded.words == sent.words && Draft.Message(replyingTo: forwarded).text == sent.words)
     let file = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MULTIBOTS_HOME"]!)
       .appendingPathComponent(
         "large.txt")

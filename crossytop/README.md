@@ -20,6 +20,10 @@ A normal launch connects to the local Multibots service and can install the
 verified stable runtime if needed. With `MULTIBOTS_HOME` set, the app connects
 only to a runtime already running in that directory.
 
+The app registers its bundled whiteboard renderer with the local runtime.
+Bots can request a PNG even after you close the window. The renderer and
+the editor share the same native drawing code for shapes, text and images.
+
 ## Check the app
 
 ```sh

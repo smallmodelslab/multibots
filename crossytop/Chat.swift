@@ -216,11 +216,12 @@ struct Conversation: View {
             .trackReadingPosition($following)
             .clipped()
             .onAppear { scroll(proxy) }
-            .onChange(of: store.jump) { _ in scroll(proxy) }
+            .onChange(of: store.jump) { target in
+              if !target.isEmpty { scroll(proxy) }
+            }
             .onChange(of: store.messages.last?.uid) { _ in
-              if store.messages.last?.isOwnMessage == true && store.jump.isEmpty {
-                following = true
-              }
+              if !store.jump.isEmpty { return scroll(proxy) }
+              if store.messages.last?.isOwnMessage == true { following = true }
               if following { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .task(id: viewport.size) {
@@ -260,8 +261,10 @@ struct Conversation: View {
   func scroll(_ proxy: ScrollViewProxy) {
     guard !store.messages.isEmpty else { return }
     let target = store.jump
+    guard target.isEmpty || store.messages.contains(where: { $0.uid == target }) else { return }
     following = target.isEmpty
     proxy.scrollTo(target.isEmpty ? "bottom" : target, anchor: target.isEmpty ? .bottom : .center)
+    if !target.isEmpty { store.jump = "" }
   }
   var composer: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -426,14 +429,16 @@ struct Bubble: View {
           Text("To " + message.row("to").str("name")).font(.caption).foregroundStyle(.secondary)
             .padding(.leading, 10)
         }
-        ForEach(["replyTo", "forwarded"], id: \.self) { key in
-          if let quote = message[key] as? Row {
-            Label(
-              quote.str("text"),
-              systemImage: key == "replyTo" ? "arrowshape.turn.up.left" : "arrowshape.turn.up.right"
-            )
+        if let quote = message["replyTo"] as? Row {
+          Label(quote.str("text"), systemImage: "arrowshape.turn.up.left")
             .lineLimit(2).foregroundStyle(.secondary)
-          }
+        }
+        if let forwarded = message["forwarded"] as? Row {
+          Label(
+            "Forwarded from " + forwarded.str("author"), systemImage: "arrowshape.turn.up.right"
+          )
+          .font(.caption).foregroundStyle(.secondary)
+          Text(forwarded.str("text")).textSelection(.enabled)
         }
         if !message.str("text").isEmpty
           && !message.rows("cards").contains(where: {
@@ -576,30 +581,38 @@ struct Bubble: View {
       }.padding(.top, reactions.isEmpty ? (turn.first ? 6 : 0) : 14)
         .contextMenu {
           Button("Reply") {
-            store.drafts[id, default: Draft()].reply = .init(message)
+            store.drafts[id, default: Draft()].reply = .init(replyingTo: message)
             store.composerFocus += 1
           }
           .disabled(
             store.drafts[id]?.edit != nil || store.sending.contains(id),
             reason: "Finish the current edit or send first.")
-          Button("Copy") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(message.str("text"), forType: .string)
-          }
-          Menu("Forward to") {
-            ForEach(store.bots, id: \.uid) { bot in
-              Button(store.name(bot)) {
-                let author =
-                  mine
-                  ? store.state.str("user")
-                  : from.isEmpty ? store.name(store.current) : from.str("name")
-                store.perform {
-                  try await store.command(
-                    "bot.send",
-                    [
-                      "botId": bot.uid, "text": "", "uploads": [],
-                      "forwarded": ["author": author, "text": message.str("text")],
-                    ])
+          if !message.words.isEmpty {
+            Button("Copy") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(message.words, forType: .string)
+            }
+            Menu("Forward to") {
+              let others = store.bots.filter {
+                $0.uid != id && store.team($0.uid)?.flag("gone") != true
+              }
+              if others.isEmpty {
+                Text("No other bots")
+              }
+              ForEach(others, id: \.uid) { bot in
+                Button(store.name(bot)) {
+                  let author =
+                    mine
+                    ? store.state.str("user")
+                    : from.isEmpty ? store.name(store.current) : from.str("name")
+                  store.perform {
+                    try await store.command(
+                      "bot.send",
+                      [
+                        "botId": bot.uid, "text": "", "uploads": [],
+                        "forwarded": ["author": author, "text": message.words],
+                      ])
+                  }
                 }
               }
             }
@@ -639,5 +652,13 @@ struct Bubble: View {
 }
 extension Dictionary where Key == String, Value == Any {
   var isOwnMessage: Bool { str("role") == "user" && row("from").isEmpty }
+  // The runtime keeps a separate body for drafts and forwarded messages.
+  // A files card's text is just a fallback for clients without file support.
+  var words: String {
+    guard self["files"] == nil else { return "" }
+    let draft = row("draft").str("text")
+    if !draft.isEmpty { return draft }
+    return str("text").isEmpty ? row("forwarded").str("text") : str("text")
+  }
   var selfPath: String { str("path") }
 }

@@ -16,7 +16,10 @@ struct Sharing: View {
       } else if row.isEmpty {
         createTeam
       } else {
-        team
+        ScrollView {
+          VStack(alignment: .leading, spacing: 12) { team }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(maxHeight: 460)
       }
       Button("Close") { store.dialog = nil }.keyboardShortcut(.cancelAction)
     }.padding(22).frame(width: 420).disabled(busy, reason: "Updating the team…")
@@ -91,16 +94,26 @@ struct Sharing: View {
           link = member?.str("link") ?? ""
         }
       }.disabled(name.isEmpty, reason: "Enter the new member’s name.")
-      Text(link).textSelection(.enabled)
+      if !link.isEmpty { Text(link).textSelection(.enabled) }
       ForEach(row.rows("members"), id: \.uid) { member in
         Text(member.str("name") + " " + member.str("link")).textSelection(.enabled)
       }
-      ForEach(row.rows("lessons").filter { $0.flag("waiting") }, id: \.uid) { lesson in
-        Text(lesson.str("text"))
+      let lessons = row.rows("lessons")
+      ForEach(lessons.filter { $0.flag("waiting") }, id: \.uid) { lesson in
+        VStack(alignment: .leading, spacing: 5) {
+          Text("Suggested by " + lesson.str("by")).font(.headline)
+          Text(lesson.str("text")).textSelection(.enabled)
+          if let old = lessons.first(where: { $0.uid == lesson.str("replaces") }) {
+            Text("Replaces “\(old.str("text"))”").foregroundStyle(.secondary).textSelection(
+              .enabled)
+          }
+        }
         HStack {
           ForEach([true, false], id: \.self) { keep in
             Button(keep ? "Approve" : "Dismiss") {
+              busy = true
               store.perform {
+                defer { busy = false }
                 try await store.feature(
                   "team", "ask",
                   [

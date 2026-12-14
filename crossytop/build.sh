@@ -41,10 +41,14 @@ unzip -q "$zip" "$mac/*" -d "$work"
 mv "$work/$mac/WebRTC.framework" "$app/Frameworks/"
 bun avatars.ts "$app/Resources/avatars"
 bun build --compile bridge.ts --outfile "$app/Helpers/MultibotsBridge"
-xcrun swiftc ${flags[@]+"${flags[@]}"} -parse-as-library -target "$(uname -m)-apple-macosx13.0" \
+target="$(uname -m)-apple-macosx13.0"
+xcrun swiftc -parse-as-library -target "$target" RenderBoard.swift features/BoardScene.swift \
+  -o "$app/Helpers/RenderBoard"
+xcrun swiftc ${flags[@]+"${flags[@]}"} -parse-as-library -target "$target" \
   -F "$app/Frameworks" -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   "$work/App.swift" -o "$app/MacOS/Multibots"
 codesign -f -s - "$app/Helpers/MultibotsBridge"
+codesign -f -s - "$app/Helpers/RenderBoard"
 codesign -f -s - "$app/Frameworks/WebRTC.framework"
 codesign -f -s - "$work/$name"
 codesign --verify --deep --strict "$work/$name"

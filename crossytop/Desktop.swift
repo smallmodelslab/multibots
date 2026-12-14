@@ -41,6 +41,15 @@ struct Draft: Equatable {
       id = row.uid
       text = row.str("text")
     }
+
+    init(replyingTo row: Row) {
+      id = row.uid
+      text =
+        row.words.isEmpty
+        ? (row.rows("attachments") + row.rows("files")).map { $0.str("name") }.joined(
+          separator: ", ")
+        : row.words
+    }
   }
   var text = ""
   var reply: Message?
@@ -199,6 +208,12 @@ struct Draft: Equatable {
         status = .ready
         retry = 0
         refresh()
+        let renderer = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/RenderBoard")
+        do {
+          _ = try await c.request("registerRenderer", [[renderer.path]])
+        } catch {
+          if channel === c { show(error) }
+        }
       } catch { c.close(error) }
     }
   }
@@ -247,10 +262,10 @@ struct Draft: Equatable {
       && hosts.contains { $0.uid == bot.str("server") && $0.strings("can").contains("templates") }
   }
   func select(_ id: String, message: String = "") {
+    app.model.v_board = ""
     if id != selected {
       detail = [:]
       inspectorTab = .activity
-      app.model.v_board = ""
     }
     selected = id
     jump = message
