@@ -28,6 +28,15 @@ import { triggers } from "./triggers";
 // What starts a routine, on servers of ../rig.ts.
 
 const minute = 60_000;
+const weekdays = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
 const real = Date.now;
 let ahead = 0;
 before(() => {
@@ -87,7 +96,9 @@ test(
         title: "Price",
         triggers: [
           {
-            days: ["monday"],
+            // Three days off, so the hours this test moves through never
+            // reach it.
+            days: [weekdays[(new Date().getDay() + 3) % 7]!],
             kind: "weekly",
             time: "08:00",
           },
