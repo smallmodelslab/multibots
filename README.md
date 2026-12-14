@@ -388,7 +388,9 @@ detail:
   password manager's CSV file, or in a card a bot shows. Bots list it by name
   and use what is in it without being told it. A login goes only into a page
   of its own website, or one under it, in the bot's Chrome tab, and a password
-  only into a password field. The extension checks the frame's origin, fills
+  only into a password field. A fill from the vault names the website it
+  goes to. If the fields move to another origin while approval is pending,
+  the fill stops. The extension checks the frame's origin, fills
   the fields and shows them as dots. It leaves passwords out of all it tells
   bots, pictures too, until Chrome closes, and codes out of what it tells of
   their tab. An app on the screen can't be told its site, so the user lets each

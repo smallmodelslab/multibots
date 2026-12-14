@@ -477,14 +477,31 @@ const placed = async (
   return { place, where: `${app} on ${computer ?? host.name}` };
 };
 
+// The destination belongs to the call the user approves. A tab number alone
+// can refer to a different site by the time a paused run resumes.
+const destination = (website?: string) => {
+  const origin = website && originOf(website);
+  if (!origin)
+    throw new Error(
+      "Give the website of the fields in the tab, including its scheme and port.",
+    );
+  return origin;
+};
+
 const tabTools = (run: Run) => ({
   fill_from_vault: tool({
     description:
       "Fill fields with a login or contact info from the vault, by its [id] in list_vault. You aren't shown what went in. A login goes only into a page of its own website; in an app on the screen, whose site can't be told, the user is asked first.",
     inputSchema: whereSchema(run, fieldKinds.slice(0, -2), {
       item: z.string().describe("Its [id] in list_vault"),
+      website: z
+        .string()
+        .optional()
+        .describe(
+          "Required for a tab: the exact website of its fields, including scheme and port",
+        ),
     }),
-    execute: async ({ item: id, ...target }) => {
+    execute: async ({ item: id, website, ...target }) => {
       const { botId, host } = run;
       const item = (await read(host))[id];
       if (item?.kind !== "login" && item?.kind !== "contact")
@@ -513,6 +530,11 @@ const tabTools = (run: Run) => ({
         });
         return "The user is asked whether it goes in there. End your run: you are woken if they let it.";
       }
+      const expected = destination(website);
+      if (place.origin !== expected)
+        throw new Error(
+          `The page moved. Its fields are at ${place.origin} now. Check the page and request a new fill for the correct website.`,
+        );
       if (item.kind === "login" && !isAt(place.origin, item.website))
         throw new Error(
           `That login is for ${siteName(item.website)}, and these fields are on ${where}. If that is the right page, ask with ask_to_fill, and the user decides.`,
@@ -614,7 +636,10 @@ export const vault = defineFeature<VaultCommands>({
   // A fill names the login or contact info as the user knows it, not by its
   // id, and never what is in it, and the site of the page it goes into.
   shown: {
-    fill_from_vault: async (input: Where & { item: string }, run) => {
+    fill_from_vault: async (
+      input: Where & { item: string; website?: string },
+      run,
+    ) => {
       const { host } = run;
       const item = (await read(host))[input.item];
       if (item?.kind !== "login" && item?.kind !== "contact") return null;
@@ -632,9 +657,10 @@ export const vault = defineFeature<VaultCommands>({
           },
           {
             label: "Where",
-            value: input.app
-              ? `${input.app} on ${input.computer ?? host.name}`
-              : `${(await placed(run, input)).where} in Chrome on ${host.name}`,
+            value:
+              input.app && input.tab === undefined
+                ? `${input.app} on ${input.computer ?? host.name}`
+                : `${destination(input.website)} in Chrome on ${host.name}`,
           },
           ...(input.submit
             ? [{ label: "Then", value: "It sends the form" }]

@@ -470,7 +470,12 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
 
     // Not a login of another site.
     const refused = await run("Sign in", {
-      input: { fields: fields(outline), item: elsewhere.id, tab: opened },
+      input: {
+        fields: fields(outline),
+        item: elsewhere.id,
+        tab: opened,
+        website: fixtures.url,
+      },
       tool: "fill_from_vault",
     });
     assert.match(refused.read, /That login is for example\.com/);
@@ -482,6 +487,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
         fields: [{ ...fields(outline)[0], kind: "password" }],
         item: login.id,
         tab: opened,
+        website: fixtures.url,
       },
       tool: "fill_from_vault",
     });
@@ -489,7 +495,12 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
 
     // Filled, and still hidden once the page shows its password field.
     const filled = await run("Sign in", {
-      input: { fields: fields(outline), item: login.id, tab: opened },
+      input: {
+        fields: fields(outline),
+        item: login.id,
+        tab: opened,
+        website: fixtures.url,
+      },
       tool: "fill_from_vault",
     });
     assert.match(filled.read, /Filled\./);
@@ -545,6 +556,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
         fields: fields(await look()).slice(1),
         item: otherLogin.id,
         tab: opened,
+        website: fixtures.url,
       },
       tool: "fill_from_vault",
     });
@@ -655,6 +667,7 @@ test("contact info fills an address, lists included, and reads as dots", async (
           ],
           item: home!.id,
           tab,
+          website: fixtures.url,
         },
         tool: "fill_from_vault",
       },

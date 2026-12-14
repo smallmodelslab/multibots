@@ -410,6 +410,7 @@ test("a fill the user is asked about names the login as they know it, without it
           ],
           item: login!.id,
           tab: 1,
+          website: "https://shop.example",
         },
         tool: "fill_from_vault",
       },
@@ -430,6 +431,79 @@ test("a fill the user is asked about names the login as they know it, without it
     assert.ok(!card.text.includes(login!.id));
     for (const said of [asked.join("\n"), kept])
       assert.ok(!said.includes(password));
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+const saveContact = async (one: Server) => {
+  await ask(one, "saveContact", {
+    ...(Object.fromEntries(
+      Object.keys(contactFields).map((field) => [field, ""]),
+    ) as { [field in ContactField]: string }),
+    email: "ada@private.example",
+    hint: "",
+    nickname: "Home",
+  });
+  const [contact] = (await ask(one, "list", null)).contacts;
+  return contact!.id;
+};
+
+test("contact info can only go to the origin the user approved, even after a pause", async () => {
+  const dir = await folder();
+  const says: Said[] = [];
+  const asked: string[] = [];
+  const filled: string[] = [];
+  const website = "https://shop.example";
+  let origin = website;
+  const one = await started(
+    server({
+      asked,
+      browser: {
+        send: (async (command: { action: string; origin: string }) => {
+          if (command.action === "fill") filled.push(command.origin);
+          return { origin, tab: 1, title: "Shop", url: origin };
+        }) as never,
+        state: () => ({ connected: true, setUp: true }),
+      },
+      dir,
+      features: [approvals, vault],
+      says,
+    }),
+  );
+  try {
+    const item = await saveContact(one);
+    const { id: botId } = await one.bots.handle(bot("Ada"));
+    const attempt = async (before: number, destination: string) => {
+      says.push(
+        {
+          input: {
+            fields: [{ kind: "email", ref: 3 }],
+            item,
+            submit: true,
+            tab: 1,
+            website,
+          },
+          tool: "fill_from_vault",
+        },
+        JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
+      );
+      await send(one, botId, "Use Home at the shop");
+      await rested(one, botId, before + 1);
+      const { card } = await waiting(one, botId);
+      assert.match(card.text, /shop\.example in Chrome/);
+      origin = destination;
+      await decide(one, botId, "once");
+      await rested(one, botId, before + 2);
+    };
+    await attempt(0, "https://shop.example:444");
+    assert.deepEqual(filled, []);
+    assert.match(asked.at(-1)!, /page moved/i);
+    origin = website;
+    await attempt(2, website);
+    assert.deepEqual(filled, [website]);
+    assert.ok(!asked.join("\n").includes("ada@private.example"));
   } finally {
     await one.bots.close();
     await rm(dir, { force: true, recursive: true });
@@ -466,24 +540,17 @@ test("a fill given both a tab and an app is asked about as a page's, and fills n
     }),
   );
   try {
-    await ask(one, "saveContact", {
-      ...(Object.fromEntries(
-        Object.keys(contactFields).map((field) => [field, ""]),
-      ) as { [field in ContactField]: string }),
-      email: "ada@private.example",
-      hint: "",
-      nickname: "",
-    });
-    const [contact] = (await ask(one, "list", null)).contacts;
+    const item = await saveContact(one);
     const { id: botId } = await one.bots.handle(bot("Ada"));
     says.push(
       {
         input: {
           app: "Anything",
           fields: [{ kind: "email", ref: 3 }],
-          item: contact!.id,
+          item,
           submit: true,
           tab: 1,
+          website: "https://elsewhere.example",
         },
         tool: "fill_from_vault",
       },
