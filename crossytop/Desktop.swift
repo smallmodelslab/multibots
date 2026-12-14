@@ -104,6 +104,10 @@ struct Draft: Equatable {
   private var teamRefresh: Task<Void, Never>?
   var hosts: [Row] { state.rows("hosts") }
   func team(_ id: String) -> Row? { teams.first { $0.row("chat").uid == id } }
+  func teamHold(_ id: String) -> String? {
+    guard let team = team(id), team.flag("gone") else { return nil }
+    return "You’re no longer a member of \(team.str("name"))."
+  }
   func hidden(_ id: String) -> Bool { roster.row("hidden").row(id).flag("hidden") }
   func organize(_ field: String, _ id: String, _ key: String, _ value: Any) {
     var record = roster.row(field).row(id)
@@ -375,7 +379,8 @@ struct Draft: Equatable {
     return hosts.first { $0.uid == bot.str("server") }?.strings("can").contains("library") ?? false
   }
   var canAttach: Bool {
-    !selected.isEmpty && drafts[selected]?.edit == nil && !sending.contains(selected)
+    !selected.isEmpty && teamHold(selected) == nil && drafts[selected]?.edit == nil
+      && !sending.contains(selected)
   }
 
   func attach(_ urls: [URL]) {
@@ -465,7 +470,9 @@ struct Draft: Equatable {
       searchFocus += 1
     case "attach":
       guard canAttach else {
-        notice = "Finish editing or sending the current message before attaching files."
+        notice =
+          teamHold(selected)
+          ?? "Finish editing or sending the current message before attaching files."
         return
       }
       let panel = NSOpenPanel()

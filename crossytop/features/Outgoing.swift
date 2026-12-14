@@ -1,3 +1,41 @@
+struct MessageDraft: View {
+  let fields: Row
+  let draft: Row
+  @State private var deciding = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("iMessage to " + draft.str("to")).font(.headline)
+      if let address = draft["address"] as? String, address != draft.str("to") {
+        Text(address).foregroundStyle(.secondary)
+      }
+      Text(draft.str("text")).textSelection(.enabled)
+      if let outcome = draft["outcome"] as? String { Text(outcome).foregroundStyle(.secondary) }
+      if let holds = draft["holds"] as? Row {
+        if let error = draft["error"] as? String {
+          Text("Not sent. " + error).foregroundStyle(.red).textSelection(.enabled)
+        }
+        HStack {
+          ForEach([false, true], id: \.self) { send in
+            let hold = holds.str(send ? "send" : "decline")
+            let action = draft.str("state") == "failed" ? "Try Again" : "Send Message"
+            Button(send ? action : "Don’t Send") {
+              guard !deciding else { return }
+              deciding = true
+              app.store.perform {
+                defer { deciding = false }
+                try await app.store.command(
+                  "draft.decide", fields.merging(["send": send]) { _, new in new })
+              }
+            }.disabled(deciding || !hold.isEmpty, reason: deciding ? "Saving your decision…" : hold)
+          }
+        }
+        if !holds.str("send").isEmpty { Text(holds.str("send")).foregroundStyle(.secondary) }
+      }
+    }.padding(12).background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+  }
+}
+
 struct Outgoing: View {
   let item: Row
   @ObservedObject var store = app.store

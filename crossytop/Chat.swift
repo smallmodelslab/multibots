@@ -153,12 +153,32 @@ struct Conversation: View {
   @State var composing = false
   @State private var following = true
   var draft: Draft { store.drafts[id] ?? Draft() }
-  var connected: Bool { store.hosts.contains { $0.flag("online") && !$0.str("model").isEmpty } }
+  // A team uses its hosted model. A local bot can move to another server
+  // unless it is pinned or already in a call.
+  private var needsModel: Row? {
+    let bot = store.current
+    guard !bot.group, store.team(id) == nil,
+      let host = store.hosts.first(where: { $0.uid == bot.str("server") }),
+      host.str("model").isEmpty
+    else { return nil }
+    if !bot.str("call").isEmpty || bot.row("runsOn").uid == host.uid { return host }
+    if store.state.str("cloud") == "offline"
+      || store.hosts.contains(where: { $0.flag("server") && !$0.str("model").isEmpty })
+    {
+      return nil
+    }
+    return host
+  }
+  private var unavailable: String? { store.teamHold(id) }
   var busy: Bool { store.sending.contains(id) }
   var body: some View {
     let writers = store.writers(in: store.current)
+    let setup = needsModel
     VStack(spacing: 0) {
-      if !store.messages.isEmpty && !connected {
+      if let setup, !setup.flag("self") {
+        Text("Connect a model on \(setup.str("name")) so \(store.name(store.current)) can reply.")
+          .foregroundStyle(.secondary).padding(6)
+      } else if !store.messages.isEmpty && setup != nil {
         Button("Connect a model to get replies…") { store.action("settings") }.buttonStyle(.link)
           .padding(6)
       }
@@ -166,7 +186,7 @@ struct Conversation: View {
         VStack(spacing: 12) {
           Avatar(bot: store.current, size: 104)
           Text(store.name(store.current)).font(.system(size: 27, weight: .bold, design: .rounded))
-          if !connected {
+          if setup?.flag("self") == true {
             Text("Choose how this Mac runs your bots.").foregroundStyle(.secondary)
             HStack {
               Button("Sign In with ChatGPT") {
@@ -253,6 +273,7 @@ struct Conversation: View {
           }
         }
       }
+      if let unavailable { Text(unavailable).foregroundStyle(.secondary).padding(6) }
       composer.padding([.horizontal, .bottom], 6)
     }.onAppear {
       composing = true
@@ -267,7 +288,7 @@ struct Conversation: View {
       _ in markVisible()
     }
     .dropDestination(for: URL.self) { urls, _ in
-      guard !busy, draft.edit == nil, urls.contains(where: \.isFileURL) else { return false }
+      guard store.canAttach, urls.contains(where: \.isFileURL) else { return false }
       store.attach(urls)
       return true
     }
@@ -338,12 +359,12 @@ struct Conversation: View {
         }
       }
     }
-    .disabled(busy, reason: "Sending your message…")
+    .disabled(busy || unavailable != nil, reason: unavailable ?? "Sending your message…")
     .padding(.horizontal, 6)
     .padding(.bottom, 6)
   }
   var ready: Bool {
-    !busy
+    !busy && unavailable == nil
       && (!draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || (draft.edit == nil && !draft.files.isEmpty))
   }
@@ -461,7 +482,7 @@ struct Bubble: View {
           .font(.caption).foregroundStyle(.secondary)
           Text(forwarded.str("text")).textSelection(.enabled)
         }
-        if !message.str("text").isEmpty
+        if message["draft"] == nil && !message.str("text").isEmpty
           && !message.rows("cards").contains(where: {
             $0.str("kind") == "page"
               || (["approval", "template"].contains($0.str("kind")) && $0.str("state") == "waiting")
@@ -499,16 +520,8 @@ struct Bubble: View {
           }.buttonStyle(.plain).help("Save a Copy…")
         }
         if message.flag("edited") { Text("Edited").font(.caption).foregroundStyle(.secondary) }
-        if message.row("draft").str("state") == "waiting" {
-          Text("Message to \(message.row("draft").str("to"))").bold()
-          Text(message.row("draft").str("text")).textSelection(.enabled)
-          HStack {
-            ForEach([false, true], id: \.self) { send in
-              Button(send ? "Send Message" : "Don’t Send") {
-                decide("draft.decide", ["send": send])
-              }
-            }
-          }
+        if let draft = message["draft"] as? Row {
+          MessageDraft(fields: fields, draft: draft)
         }
         ForEach(message.rows("cards"), id: \.uid) { card in
           if card.str("kind") == "approval" {
@@ -615,7 +628,7 @@ struct Bubble: View {
             }
             Menu("Forward to") {
               let others = store.bots.filter {
-                $0.uid != id && store.team($0.uid)?.flag("gone") != true
+                $0.uid != id && store.teamHold($0.uid) == nil
               }
               if others.isEmpty {
                 Text("No other bots")

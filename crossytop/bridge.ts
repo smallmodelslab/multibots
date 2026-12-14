@@ -17,12 +17,15 @@ import {
 import type { SuggestedRoutine } from "../src/shared/features/primary";
 import { voices, languages, speeds } from "../src/shared/voice";
 import { createInterface } from "node:readline";
-import type {
-  Args,
-  Card,
-  Command,
-  Method,
-  ResultOf,
+import {
+  draftHolds,
+  draftOutcome,
+  undecided,
+  type Args,
+  type Card,
+  type Command,
+  type Method,
+  type ResultOf,
 } from "@wrkrsh/multibots-runtime";
 import {
   Connection,
@@ -156,6 +159,9 @@ async function respond(client: Connection, request: Request) {
       request.args[0],
     )) as ResultOf<"bot.get">;
     if (!detail) return null;
+    const hosts = detail.messages.some(({ draft }) => undecided(draft))
+      ? (await client.call("state")).hosts
+      : [];
     const sent = new Set(
       detail.messages.flatMap(
         ({ files }) => files?.map((file) => file.path) ?? [],
@@ -163,11 +169,15 @@ async function respond(client: Connection, request: Request) {
     );
     return {
       ...detail,
-      messages: detail.messages.map((message) =>
-        message.cards
-          ? { ...message, cards: message.cards.map(presentCard) }
-          : message,
-      ),
+      messages: detail.messages.map(({ cards, draft, ...message }) => ({
+        ...message,
+        cards: cards?.map(presentCard),
+        draft: draft && {
+          ...draft,
+          outcome: draftOutcome(draft),
+          holds: undecided(draft) ? draftHolds(draft, detail.bot, hosts) : null,
+        },
+      })),
       links: linksOf(detail.messages),
       libraryFiles: detail.files.filter(
         ({ path }) => !path.startsWith(attachedIn) || sent.has(path),
