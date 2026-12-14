@@ -703,7 +703,9 @@ private final class CrossyDraftView: NSTextView {
     var dropFiles: (([URL]) -> Void)?
     var submit: (() -> Void)?
     var changed: ((String) -> Void)?
-    var focusChanged: ((Bool) -> Void)?
+    var focusBinding: Binding<Bool>? {
+        didSet { requestFocus() }
+    }
     var behavior: CrossyReturnBehavior = .send {
         didSet { if behavior != oldValue { retry = nil } }
     }
@@ -751,16 +753,30 @@ private final class CrossyDraftView: NSTextView {
         super.setSelectedRange(range, affinity: affinity, stillSelecting: stillSelecting)
     }
 
+    // SwiftUI can update an editor before the split view has attached it.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        requestFocus()
+    }
+
+    private func requestFocus() {
+        guard let window, window.firstResponder !== self, focusBinding?.wrappedValue == true else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isEditable, self.focusBinding?.wrappedValue == true else { return }
+            self.window?.makeFirstResponder(self)
+        }
+    }
+
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
-        focusChanged?(true)
+        if focusBinding?.wrappedValue == false { focusBinding?.wrappedValue = true }
         return true
     }
 
     override func resignFirstResponder() -> Bool {
         retry = nil
         guard super.resignFirstResponder() else { return false }
-        focusChanged?(false)
+        if focusBinding?.wrappedValue == true { focusBinding?.wrappedValue = false }
         return true
     }
 
@@ -838,17 +854,12 @@ private struct CrossyDraftEditor: NSViewRepresentable {
         view.dropFiles = dropFiles
         view.submit = submit
         view.changed = { text = $0 }
-        view.focusChanged = { if focus.wrappedValue != $0 { focus.wrappedValue = $0 } }
         if view.string != text && !view.hasMarkedText() {
             view.string = text
             view.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
             view.scrollRangeToVisible(view.selectedRange())
         }
-        if focus.wrappedValue && view.isEditable && view.window?.firstResponder !== view {
-            DispatchQueue.main.async { [weak view] in
-                if let view, focus.wrappedValue { view.window?.makeFirstResponder(view) }
-            }
-        }
+        view.focusBinding = focus
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {

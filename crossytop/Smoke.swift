@@ -334,8 +334,19 @@ extension AppDelegate {
     try await capture("chat-light")
     store.drafts[id] = Draft(text: "Keyboard message")
     try await capture("draft")
-    model.v_board = id
-    try await until("board before attaching") { window.firstResponder as? CrossyDraftView == nil }
+    func openBoard() async throws {
+      self.model.v_board = id
+      try await until("whiteboard canvas in the conversation pane") {
+        let pane = split.arrangedSubviews[1]
+        guard let scroll = pane.firstView(NSScrollView.self), let canvas = scroll.documentView
+        else {
+          return false
+        }
+        return pane.firstView(CrossyDraftView.self) == nil
+          && canvas.bounds.width > scroll.bounds.width
+      }
+    }
+    try await openBoard()
     store.attach([sample, sample])
     try await until("attached from whiteboard") {
       self.model.v_board.isEmpty && window.firstResponder is CrossyDraftView
@@ -370,8 +381,7 @@ extension AppDelegate {
         && (window.firstResponder as? CrossyDraftView)?.string == draft.text
     }
     store.drafts[id] = nil
-    model.v_board = id
-    try await until("board before routine") { window.firstResponder as? CrossyDraftView == nil }
+    try await openBoard()
     let routines = Routines(bot: id)
     routines.start()
     routines.start()
@@ -381,8 +391,7 @@ extension AppDelegate {
     store.drafts[id] = nil
     let found = try await store.feature("search", "find", ["query": "Swiss"]) as! Row
     let hit = found.rows("messages").first { $0.str("messageId") == message.uid }!
-    model.v_board = id
-    try await until("open board") { window.firstResponder as? CrossyDraftView == nil }
+    try await openBoard()
     try await capture("whiteboard")
     store.select(hit.str("botId"), message: hit.str("messageId"))
     try await until("search returns to the first message from the same bot’s board") {
