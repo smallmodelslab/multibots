@@ -490,6 +490,7 @@ const tabTools = (run: Run) => ({
       item: z.string().describe("Its [id] in list_vault"),
       website: z
         .string()
+        .transform((url) => originOf(url) ?? "")
         .optional()
         .describe(
           "Required for a tab: the exact website of its fields, including scheme and port",
@@ -500,7 +501,7 @@ const tabTools = (run: Run) => ({
         "Give the tab or the app the fields are in.",
       )
       .refine(
-        ({ tab, website }) => tab === undefined || !!originOf(website ?? ""),
+        ({ tab, website }) => tab === undefined || !!website,
         websiteNeeded,
       ),
     execute: async ({ item: id, website, ...target }) => {
@@ -533,9 +534,8 @@ const tabTools = (run: Run) => ({
         return "The user is asked whether it goes in there. End your run: you are woken if they let it.";
       }
       // A call paused by an earlier release may not have named a website.
-      const expected = originOf(website ?? "");
-      if (!expected) throw new Error(websiteNeeded);
-      if (place.origin !== expected)
+      if (!website) throw new Error(websiteNeeded);
+      if (place.origin !== website)
         throw new Error(
           `The page moved. Its fields are at ${place.origin} now. Check the page and request a new fill for the correct website.`,
         );
@@ -664,7 +664,7 @@ export const vault = defineFeature<VaultCommands>({
             value:
               input.app && input.tab === undefined
                 ? `${input.app} on ${input.computer ?? host.name}`
-                : `${originOf(input.website ?? "")} in Chrome on ${host.name}`,
+                : `${input.website} in Chrome on ${host.name}`,
           },
           ...(input.submit
             ? [{ label: "Then", value: "It sends the form" }]

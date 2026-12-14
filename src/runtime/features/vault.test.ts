@@ -486,27 +486,34 @@ test("contact info can only go to the origin the user approved, even after a pau
     const missing = await rested(one, botId, 1);
     assert.ok(!missing.messages.some(({ cards }) => cards?.length));
     assert.match(asked.at(-1)!, /Give the website/);
-    const attempt = async (before: number, destination: string) => {
+    const request = async (replies: number) => {
       says.push(
         {
-          input: { ...input, website },
+          input: { ...input, website: website + "/" },
           tool: "fill_from_vault",
         },
         JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
       );
       await send(one, botId, "Use Home at the shop");
-      await rested(one, botId, before + 1);
+      await rested(one, botId, replies);
       const { card } = await waiting(one, botId);
       assert.match(card.text, /shop\.example in Chrome/);
-      origin = destination;
-      await decide(one, botId, "once");
-      await rested(one, botId, before + 2);
     };
-    await attempt(1, "https://shop.example:444");
+    await request(2);
+    origin = "https://shop.example:444";
+    await decide(one, botId, "once");
+    await rested(one, botId, 3);
     assert.deepEqual(filled, []);
     assert.match(asked.at(-1)!, /page moved/i);
     origin = website;
-    await attempt(3, website);
+    await request(4);
+    says.push({ input: { ...input, website }, tool: "fill_from_vault" });
+    await decide(one, botId, "deny");
+    await rested(one, botId, 5);
+    assert.match(asked.at(-1)!, /The user denied exactly this/);
+    await request(6);
+    await decide(one, botId, "once");
+    await rested(one, botId, 7);
     assert.deepEqual(filled, [website]);
     assert.ok(!asked.join("\n").includes("ada@private.example"));
   } finally {
