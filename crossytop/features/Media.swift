@@ -51,33 +51,52 @@ import WebRTC
   }
 }
 
-struct Dictate: View {
-  let id: String
-  @StateObject var mic = Microphone()
-  @ObservedObject var store = app.store
-  @State var pending = false
-  var body: some View {
-    Button {
-      pending = true
+extension Conversations {
+  var dictationHold: String? {
+    guard let host = hosts.first(where: { $0.uid == current.str("server") }), host.flag("online")
+    else { return "Connect the computer running \(name(current)) to dictate." }
+    if host.flag("cloud") { return "Choose one of your computers under Runs on to dictate." }
+    if !host.strings("can").contains("voice:hears") {
+      return "Sign in with ChatGPT or add a transcription model in Settings on \(host.str("name"))."
+    }
+    return nil
+  }
+}
+
+extension Conversation {
+  var dictating: Bool { pendingDictation || mic.recording }
+
+  var dictate: some View {
+    let label = mic.recording ? "Stop and Transcribe" : "Dictate"
+    let hold =
+      pendingDictation ? "Waiting for dictation…" : mic.recording ? nil : store.dictationHold
+    return Button {
+      pendingDictation = true
       store.perform {
-        defer { pending = false }
+        defer { pendingDictation = false }
+        guard store.selected == id else { return }
         if mic.recording {
           let audio = try mic.finish()
           guard
             let text = try await store.feature("voice", "transcribe", ["audio": audio], bot: id)
               as? String
           else { throw CrossyChannel.Failure("The voice service returned no transcript.") }
-          store.drafts[id, default: Draft()].text += text
+          let draft = store.drafts[id]?.text ?? ""
+          let space = draft.last?.isWhitespace == false && text.first?.isWhitespace == false
+          store.drafts[id, default: Draft()].text += (space ? " " : "") + text
         } else {
           try await mic.start()
           if store.selected != id { mic.discard() }
         }
       }
     } label: {
-      Image(systemName: mic.recording ? "stop.fill" : "waveform").frame(width: 16, height: 21)
+      if pendingDictation {
+        ProgressView().controlSize(.small)
+      } else {
+        Image(systemName: mic.recording ? "stop.fill" : "waveform").frame(width: 16, height: 21)
+      }
     }
-    .help(pending ? "Waiting for dictation…" : mic.recording ? "Stop and Transcribe" : "Dictate")
-    .disabled(pending).onDisappear { mic.discard() }
+    .accessibilityLabel(label).disabled(hold != nil).help(hold ?? label)
   }
 }
 

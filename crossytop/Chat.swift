@@ -193,6 +193,8 @@ struct Conversation: View {
   let id: String
   @ObservedObject var store = app.store
   @State var composing = false
+  @StateObject var mic = Microphone()
+  @State var pendingDictation = false
   @State private var following = true
   var draft: Draft { store.drafts[id] ?? Draft() }
   // A team uses its hosted model. A local bot can move to another server
@@ -224,7 +226,15 @@ struct Conversation: View {
         Button("Connect a model to get replies…") { store.action("settings") }.buttonStyle(.link)
           .padding(6)
       }
-      if store.messages.isEmpty && writers.isEmpty {
+      if store.detail.isEmpty {
+        Group {
+          if store.refreshing {
+            ProgressView("Loading messages…")
+          } else {
+            Button("Retry Loading Messages") { store.refresh() }
+          }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if store.messages.isEmpty && writers.isEmpty {
         VStack(spacing: 12) {
           Avatar(bot: store.current, size: 104)
           Text(store.name(store.current)).font(.system(size: 27, weight: .bold, design: .rounded))
@@ -331,8 +341,9 @@ struct Conversation: View {
       composing = true
       markVisible()
     }
+    .onDisappear { mic.discard() }
     .onChange(of: store.composerFocus) { _ in composing = true }
-    .onChange(of: store.messages.last?.uid) { _ in markVisible() }
+    .onChange(of: visibleLatest) { _ in markVisible() }
     .onReceive(
       NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
     ) { _ in markVisible() }
@@ -345,10 +356,13 @@ struct Conversation: View {
       return true
     }
   }
+  private var visibleLatest: String? {
+    let last = store.current.row("last").str(store.current.group ? "messageId" : "id")
+    return !last.isEmpty && store.messages.last?.uid == last ? last : nil
+  }
   private func markVisible() {
-    guard NSApp.isActive, app.windows[0]?.isKeyWindow == true, store.selected == id,
-      let last = store.messages.last,
-      last.uid == store.current.row("last").str(store.current.group ? "messageId" : "id")
+    guard NSApp.isActive, app.windows[0]?.isKeyWindow == true, app.model.v_board.isEmpty,
+      store.selected == id, visibleLatest != nil
     else { return }
     store.markSeen(store.current)
   }
@@ -380,6 +394,7 @@ struct Conversation: View {
         placeholder: "Message \(store.name(store.current))",
         text: Binding(get: { draft.input }, set: { store.drafts[id, default: Draft()].input = $0 }),
         focus: $composing, editing: draft.edit != nil,
+        showSendButtonOnInput: !dictating,
         attachments: draft.edit == nil ? draft.files : [],
         preview: StandardAttachmentPreview(cropImageToFill: true, alwaysShowRemoveButton: true),
         expandComposerToIncludePreviews: true,
@@ -395,9 +410,10 @@ struct Conversation: View {
         ).accessibilityLabel("Attach Files"),
         send: send
       ) {
-        if draft.edit == nil && !store.current.group && store.team(id) == nil {
-          if store.supports("voice:hears") { Dictate(id: id) }
-          if let host = store.hosts.first(where: { $0.uid == store.current.str("server") }),
+        if dictating || (draft.edit == nil && !store.current.group && store.team(id) == nil) {
+          dictate
+          if !dictating,
+            let host = store.hosts.first(where: { $0.uid == store.current.str("server") }),
             !host.row("voice").isEmpty
           {
             Button {
@@ -416,7 +432,7 @@ struct Conversation: View {
     .padding(.bottom, 6)
   }
   var ready: Bool {
-    !busy && unavailable == nil
+    !busy && !dictating && unavailable == nil
       && (!draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || (draft.edit == nil && !draft.files.isEmpty))
   }

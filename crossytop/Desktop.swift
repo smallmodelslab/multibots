@@ -79,7 +79,8 @@ struct Draft: Equatable {
   @Published var compactTitle = false
   @Published var voiceOptions = Row()
   @Published var updatingComputers = false
-  @Published var detail = Row()
+  @Published private var details = [String: Row]()
+  @Published private(set) var refreshing = false
   @Published var notice = ""
   enum Status: Equatable {
     case connecting(String)
@@ -94,7 +95,6 @@ struct Draft: Equatable {
   @Published var drafts = [String: Draft]()
   @Published var sending = Set<String>()
   var channel: CrossyChannel?
-  private var refreshing = false
   private var dirty = false
   private var pendingFeatures = Set<String>()
   private var retry = 0
@@ -113,6 +113,7 @@ struct Draft: Equatable {
     perform { try await self.feature("roster", "change", [field: [id: record]]) }
   }
   var current: Row { (bots + groups).first { $0.uid == selected } ?? [:] }
+  var detail: Row { details[selected] ?? [:] }
   var messages: [Row] { detail.rows("messages") }
   func members(_ group: Row) -> [Row] {
     group.strings("members").compactMap { id in bots.first { $0.uid == id } }
@@ -186,6 +187,7 @@ struct Draft: Equatable {
     c.disconnected = { [weak self, weak c] error in
       guard let self, self.channel === c else { return }
       self.channel = nil
+      self.details.removeAll()
       self.teamRefresh?.cancel()
       self.libraryRevision += 1
       app.model.v_board = ""
@@ -281,10 +283,7 @@ struct Draft: Equatable {
   }
   func select(_ id: String, message: String = "") {
     app.model.v_board = ""
-    if id != selected {
-      detail = [:]
-      inspectorTab = .activity
-    }
+    if id != selected { inspectorTab = .activity }
     selected = id
     jump = message.isEmpty ? nil : .message(message)
     app.model.v_selected = !id.isEmpty
@@ -358,6 +357,10 @@ struct Draft: Equatable {
           if !inspectorItems.keys.allSatisfy(active.contains) {
             inspectorItems = inspectorItems.filter { active.contains($0.key) }
           }
+          let chats = active.union(groups.map(\.uid))
+          if !details.keys.allSatisfy(chats.contains) {
+            details = details.filter { chats.contains($0.key) }
+          }
           updateBadge()
           if current.isEmpty {
             let saved = UserDefaults.standard.string(forKey: "conversation") ?? ""
@@ -373,8 +376,11 @@ struct Draft: Equatable {
             current.group
             ? try await feature("groups", "get", ["groupId": id])
             : try await command("bot.get", ["botId": id])
+          guard let history = result as? Row, history["messages"] is [Row] else {
+            throw CrossyChannel.Failure("The server returned no history for conversation \(id).")
+          }
+          details[id] = history
           if selected == id {
-            detail = result as? Row ?? [:]
             if case .message(let target) = requested, requested == jump,
               !messages.contains(where: { $0.uid == target })
             {

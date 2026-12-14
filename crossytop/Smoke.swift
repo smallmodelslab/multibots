@@ -270,7 +270,7 @@ extension AppDelegate {
       store.messages.last?.str("text") == "Any reference material?"
     }
     model.v_inspector = true
-    try await until("dictation available") { self.store.supports("voice:hears") }
+    try await until("dictation available") { self.store.dictationHold == nil }
     let window = windows[0]!
     try await checkLayout(window, details: true)
     let split = window.contentView!.firstView(NSSplitView.self)!
@@ -446,12 +446,15 @@ extension AppDelegate {
       store.groups.contains { $0.uid == group.uid && store.unread($0) }
     }
     store.select(group.uid)
+    precondition(store.detail.isEmpty && store.unread(store.current))
     try await until("group selection") { store.detail.row("group").uid == group.uid }
     store.markSeen(store.current)
     precondition(!store.unread(store.current))
     precondition(store.members(store.current).map(\.uid) == [id, another.uid])
     store.select(id, message: message.uid)
-    try await until("bot selection") { store.detail.row("bot").uid == id }
+    // The previous history must be available before the next network read.
+    precondition(
+      store.detail.row("bot").uid == id && store.messages.contains { $0.uid == message.uid })
     try await until("read the first message before sharing") {
       guard let scroll = split.arrangedSubviews[1].firstView(NSScrollView.self) else {
         return false

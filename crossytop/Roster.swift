@@ -236,7 +236,6 @@ struct RosterView: View {
     return Button {
       if !selected || !app.model.v_board.isEmpty {
         store.select(bot.uid)
-        store.markSeen(bot)
       }
       if !query.isEmpty { query = "" }
     } label: {

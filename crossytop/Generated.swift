@@ -978,7 +978,7 @@ private struct CrossyMessageComposer<Leading: View, Accessories: View>: View {
                         .frame(width: 22, height: 22).background(Color.accentColor, in: Circle())
                 }.buttonStyle(.plain).help(label).accessibilityLabel(Text(verbatim: label))
                     .padding(3)
-            } else if !ready {
+            } else {
                 accessories().buttonStyle(.plain).foregroundStyle(.secondary).frame(height: 28)
             }
         }
