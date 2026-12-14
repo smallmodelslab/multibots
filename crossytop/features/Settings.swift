@@ -6,6 +6,8 @@ struct Preferences: View {
   @State private var code = ""
   @State private var invite = ""
   @State private var cloudKey = ""
+  @State private var confirmServer = false
+  @State private var confirmCloud = false
   @State private var compt = ""
   @State private var query = ""
   @State private var plugins = [Row]()
@@ -44,11 +46,46 @@ struct Preferences: View {
       }.padding(.horizontal)
     }.padding(.vertical, 16).frame(width: 550, height: 500)
   }
+  private var keepCloud: String? {
+    if store.state.str("cloud") == "offline" {
+      return "Multibots Cloud is offline. Try again when it’s reachable."
+    }
+    if !store.hosts.contains(where: { $0.flag("server") && !$0.flag("cloud") }) {
+      return "Turn on server mode on one of your computers first so it can keep your bots."
+    }
+    return nil
+  }
+
+  private func updateComputers(_ change: @escaping @MainActor () async throws -> Void) {
+    guard !store.updatingComputers else { return }
+    store.updatingComputers = true
+    store.perform {
+      defer { store.updatingComputers = false }
+      try await change()
+    }
+  }
+  private func setServer(_ on: Bool) {
+    updateComputers { try await store.rpc("setServer", [on]) }
+  }
   @ViewBuilder var computers: some View {
     Section("Computers") {
       Toggle(
         "Use this Mac as a server",
-        isOn: Binding(get: { local.flag("server") }, set: { call("setServer", [$0]) }))
+        isOn: Binding(
+          get: { local.flag("server") },
+          set: { on in
+            if on { setServer(true) } else { confirmServer = true }
+          })
+      )
+      .confirmationDialog(
+        "Turn off server mode?", isPresented: $confirmServer, titleVisibility: .visible
+      ) {
+        Button("Turn Off", role: .destructive) { setServer(false) }
+      } message: {
+        Text(
+          "This Mac stops running bots and removes its local copies once your other servers have them."
+        )
+      }
       ForEach(store.hosts, id: \.uid) { host in
         if host.str("screen") == "ready" {
           Button("View " + host.str("name")) { store.dialog = Dialog("screen", host) }
@@ -64,29 +101,54 @@ struct Preferences: View {
       HStack {
         TextField("Code from another computer", text: $code)
         Button("Pair") {
-          call("pair", [code])
-          code = ""
-        }.disabled(code.isEmpty, reason: "Enter the pairing code from your other computer.")
+          updateComputers {
+            try await store.rpc("pair", [code])
+            code = ""
+          }
+        }
+        .disabled(code.isEmpty, reason: "Enter the pairing code from your other computer.")
       }
-    }
+    }.disabled(store.updatingComputers, reason: "Updating your computers…")
     Section("Multibots Cloud · " + store.state.str("cloud")) {
       let off = store.state.str("cloud") == "off"
       if off { TextField("Invite", text: $invite) }
       SecureField("Anthropic API key", text: $cloudKey)
       HStack {
         Button(off ? "Turn On" : "Change Key") {
-          if off {
-            call("turnOnCloud", [invite, cloudKey])
-          } else {
-            call("changeCloudKey", [cloudKey])
+          updateComputers {
+            if off {
+              try await store.rpc("turnOnCloud", [invite, cloudKey])
+            } else {
+              try await store.rpc("changeCloudKey", [cloudKey])
+            }
+            cloudKey = ""
+            invite = ""
           }
-          cloudKey = ""
         }.disabled(
           cloudKey.isEmpty || (off && invite.isEmpty),
           reason: off ? "Enter an invite and API key." : "Enter the new API key.")
-        if !off { Button("Turn Off") { call("turnOffCloud") } }
+        if !off {
+          Button("Turn Off…") { confirmCloud = true }
+            .disabled(keepCloud != nil, reason: keepCloud ?? "")
+            .confirmationDialog(
+              "Turn off Multibots Cloud?", isPresented: $confirmCloud, titleVisibility: .visible
+            ) {
+              Button("Turn Off", role: .destructive) {
+                updateComputers {
+                  if let reason = keepCloud { throw CrossyChannel.Failure(reason) }
+                  try await store.rpc("turnOffCloud")
+                }
+              }
+            } message: {
+              Text(
+                "This affects all paired computers. Once a computer has every bot, Multibots Cloud deletes its copies and any files over 10 MB created there. Those files may exist only in the cloud."
+              )
+            }
+        }
       }
-    }
+      if !off, let reason = keepCloud { Text(reason).foregroundStyle(.secondary) }
+    }.disabled(store.updatingComputers, reason: "Updating your computers…")
+    if store.updatingComputers { ProgressView("Updating your computers…").controlSize(.small) }
   }
   @ViewBuilder var general: some View {
     Toggle(

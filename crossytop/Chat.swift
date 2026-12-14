@@ -156,12 +156,13 @@ struct Conversation: View {
   var connected: Bool { store.hosts.contains { $0.flag("online") && !$0.str("model").isEmpty } }
   var busy: Bool { store.sending.contains(id) }
   var body: some View {
+    let writers = store.writers(in: store.current)
     VStack(spacing: 0) {
       if !store.messages.isEmpty && !connected {
         Button("Connect a model to get replies…") { store.action("settings") }.buttonStyle(.link)
           .padding(6)
       }
-      if store.messages.isEmpty && store.current.str("working").isEmpty {
+      if store.messages.isEmpty && writers.isEmpty {
         VStack(spacing: 12) {
           Avatar(bot: store.current, size: 104)
           Text(store.name(store.current)).font(.system(size: 27, weight: .bold, design: .rounded))
@@ -194,16 +195,36 @@ struct Conversation: View {
                       .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                       .padding(.vertical, 7)
                   }
-                  Bubble(id: id, turn: turn, maximumWidth: min(680, viewport.size.width * 0.72)).id(
-                    turn.id)
+                  if store.current.group, let note = turn.message.groupNote {
+                    Text(note).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                      .padding(.vertical, 6).textSelection(.enabled).id(turn.id)
+                  } else {
+                    Bubble(id: id, turn: turn, maximumWidth: min(680, viewport.size.width * 0.72))
+                      .id(
+                        turn.id)
+                  }
                 }
-                if !store.current.str("working").isEmpty {
+                if store.current.group {
+                  ForEach(store.members(store.current), id: \.uid) { bot in
+                    if bot.rows("asking").contains(where: { $0.str("on") == "groups:" + id }) {
+                      Button("Review request from " + store.name(bot)) { store.select(bot.uid) }
+                    }
+                  }
+                }
+                if !writers.isEmpty {
                   HStack {
                     ProgressView().controlSize(.small)
-                    Text(store.current.str("working")).foregroundStyle(.secondary)
+                    VStack(alignment: .leading) {
+                      ForEach(writers, id: \.uid) { bot in
+                        let who = store.current.group ? store.name(bot) + " · " : ""
+                        Text(who + bot.str("working")).foregroundStyle(.secondary)
+                      }
+                    }
                     Spacer()
                     Button("Stop") {
-                      store.perform { try await store.command("bot.stop", ["botId": id]) }
+                      for bot in writers {
+                        store.perform { try await store.command("bot.stop", ["botId": bot.uid]) }
+                      }
                     }
                   }
                   if !store.detail.str("recap").isEmpty {
@@ -652,6 +673,14 @@ struct Bubble: View {
 }
 extension Dictionary where Key == String, Value == Any {
   var isOwnMessage: Bool { str("role") == "user" && row("from").isEmpty }
+  var groupNote: String? {
+    let from = row("from").str("name")
+    let text = str("text")
+    if str("role") == "error" && from.isEmpty { return text }
+    guard let passed = self["passed"] as? Row else { return nil }
+    let names = passed.rows("to").map { $0.str("name") }.formatted(.list(type: .and))
+    return "\(from) passed this to \(names)" + (text.isEmpty ? "" : "\n" + text)
+  }
   // The runtime keeps a separate body for drafts and forwarded messages.
   // A files card's text is just a fallback for clients without file support.
   var words: String {

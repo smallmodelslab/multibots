@@ -62,7 +62,15 @@ extension AppDelegate {
   }
   func checkBoard(_ id: String, sample: URL) async throws {
     let board = try await store.board(
-      id, ["add": [["type": "rectangle", "x": 10, "y": 10, "width": 60, "height": 40]]])
+      id,
+      [
+        "add": [
+          [
+            "type": "rectangle", "x": -90, "y": -80, "width": 60, "height": 40,
+            "strokeColor": "#e03131", "backgroundColor": "#2f9e44",
+          ]
+        ]
+      ])
     precondition(board.count == 1)
     let restored = try await store.board(id, nil)
     precondition(restored.first?.width == 60)
@@ -92,6 +100,11 @@ extension AppDelegate {
     // The runtime starts the renderer itself, without opening the board in the app.
     guard let png = try await store.command("whiteboard.image", ["botId": id]) as? String,
       let data = Data(base64Encoded: png), let pixels = NSBitmapImageRep(data: data),
+      // The green rectangle starts outside the original canvas at (-90, -80).
+      let fill = pixels.colorAt(x: 92, y: 72)?.usingColorSpace(.deviceRGB),
+      fill.greenComponent > fill.redComponent && fill.greenComponent > fill.blueComponent,
+      let edge = pixels.colorAt(x: 32, y: 72)?.usingColorSpace(.deviceRGB),
+      edge.redComponent > edge.greenComponent,
       // Center of the red avatar, including the 16 pt margin at 2×.
       let center = pixels.colorAt(x: pixels.pixelsWide - 118, y: pixels.pixelsHigh - 118)?
         .usingColorSpace(.deviceRGB),
@@ -296,6 +309,7 @@ extension AppDelegate {
     let hit = found.rows("messages").first { $0.str("messageId") == message.uid }!
     model.v_board = id
     try await until("open board") { window.firstResponder as? CrossyDraftView == nil }
+    try await capture("whiteboard")
     store.select(hit.str("botId"), message: hit.str("messageId"))
     try await until("search returns to the first message from the same bot’s board") {
       guard self.model.v_board.isEmpty, store.jump.isEmpty,

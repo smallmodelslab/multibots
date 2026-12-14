@@ -81,6 +81,7 @@ struct Draft: Equatable {
   @Published var inspectorItems = [String: InspectorItems]()
   @Published var inspectorTab = InspectorTab.activity
   @Published var voiceOptions = Row()
+  @Published var updatingComputers = false
   @Published var detail = Row()
   @Published var notice = ""
   enum Status: Equatable {
@@ -114,6 +115,12 @@ struct Draft: Equatable {
   var messages: [Row] { detail.rows("messages") }
   func members(_ group: Row) -> [Row] {
     group.strings("members").compactMap { id in bots.first { $0.uid == id } }
+  }
+  func writers(in chat: Row) -> [Row] {
+    if !chat.group { return chat.str("working").isEmpty ? [] : [chat] }
+    return bots.filter {
+      !$0.str("working").isEmpty && $0.str("workingOn") == "groups:" + chat.uid
+    }
   }
   func name(_ row: Row) -> String {
     if !row.str("name").isEmpty { return row.str("name") }

@@ -9,6 +9,8 @@ struct BoardItem: Decodable, Identifiable {
   let points: [[CGFloat]]?
   let containerId, fileId: String?
   let fontSize, angle: CGFloat?
+  let strokeColor, backgroundColor: String?
+  let strokeWidth, opacity: Double?
   var rect: CGRect { CGRect(x: x, y: y, width: width, height: height).standardized }
 
   // A line starts at (x,y). Its other points may be to the left or above it.
@@ -92,18 +94,48 @@ struct BoardScene {
   let elements: [BoardItem]
   let images: [String: NSImage]
 
+  var bounds: CGRect { elements.reduce(.null) { $0.union($1.bounds) } }
+
+  // Excalidraw stores its palette as CSS hex. Use the system foreground
+  // for the default ink so it stays visible on the Mac's dark canvas.
+  private func color(_ value: String?) -> Color? {
+    guard let value else { return nil }
+    switch value.lowercased() {
+    case "transparent": return .clear
+    case "red": return .red
+    case "green": return .green
+    case "blue": return .blue
+    case "black": return .black
+    case "white": return .white
+    default: break
+    }
+    guard value.hasPrefix("#") else { return nil }
+    var hex = String(value.dropFirst())
+    if hex.count == 3 || hex.count == 4 { hex = hex.map { "\($0)\($0)" }.joined() }
+    if hex.count == 6 { hex += "ff" }
+    guard hex.count == 8, let rgba = UInt32(hex, radix: 16) else { return nil }
+    func component(_ shift: Int) -> Double { Double((rgba >> shift) & 255) / 255 }
+    return Color(
+      .sRGB, red: component(24), green: component(16), blue: component(8), opacity: component(0))
+  }
+
   func draw(in context: GraphicsContext) {
     for item in elements {
       var layer = context
       layer.concatenate(item.rotation)
+      layer.opacity = (item.opacity ?? 100) / 100
+      let ink: Color =
+        item.strokeColor == "#1e1e1e" ? .primary : color(item.strokeColor) ?? .primary
       if item.type == "text", let text = item.text {
         layer.draw(
-          Text(text).font(.system(size: item.fontSize ?? 20)), at: item.rect.origin,
+          Text(text).font(.system(size: item.fontSize ?? 20)).foregroundColor(ink),
+          at: item.rect.origin,
           anchor: .topLeading)
       } else if item.type == "image", let file = item.fileId, let image = images[file] {
         layer.draw(Image(nsImage: image), in: item.rect)
       } else if let path = item.path {
-        layer.stroke(path, with: .foreground, lineWidth: 2)
+        if let fill = color(item.backgroundColor) { layer.fill(path, with: .color(fill)) }
+        layer.stroke(path, with: .color(ink), lineWidth: item.strokeWidth ?? 2)
       }
     }
   }

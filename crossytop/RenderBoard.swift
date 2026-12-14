@@ -27,7 +27,7 @@ struct RenderBoard: Decodable {
       images[file.id] = try file.image()
     }
     let scene = BoardScene(elements: visible, images: images)
-    let bounds = visible.reduce(CGRect.null) { $0.union($1.bounds) }
+    let bounds = scene.bounds
     guard !bounds.isNull else { throw CocoaError(.fileReadCorruptFile) }
     let area = bounds.insetBy(dx: -16, dy: -16)
     let scale = min(2, 1600 / max(area.width, area.height))

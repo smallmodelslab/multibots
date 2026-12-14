@@ -18,6 +18,11 @@ struct LiveBoard: View {
   ]
 
   var body: some View {
+    let scene = BoardScene(elements: elements, images: images)
+    let area = scene.bounds.insetBy(dx: -24, dy: -24)
+      .union(CGRect(x: 0, y: 0, width: 2200, height: 1600))
+    let transform = CGAffineTransform(scaleX: scale, y: scale)
+      .translatedBy(x: -area.minX, y: -area.minY)
     VStack {
       HStack {
         Picker("Tool", selection: $tool) {
@@ -34,17 +39,17 @@ struct LiveBoard: View {
       if !error.isEmpty { Text(error).foregroundStyle(.red) }
       ScrollView([.horizontal, .vertical]) {
         Canvas { context, _ in
-          context.scaleBy(x: scale, y: scale)
-          BoardScene(elements: elements, images: images).draw(in: context)
+          context.concatenate(transform)
+          scene.draw(in: context)
           if let path = BoardItem.path(tool, points) {
             context.stroke(path, with: .foreground, lineWidth: 2)
           }
-        }.frame(width: 2200 * scale, height: 1600 * scale)
+        }.frame(width: area.width * scale, height: area.height * scale)
           .contentShape(Rectangle()).gesture(
             DragGesture(minimumDistance: 0)
               .onChanged { event in
                 if !saving {
-                  points.append(CGPoint(x: event.location.x / scale, y: event.location.y / scale))
+                  points.append(event.location.applying(transform.inverted()))
                 }
               }.onEnded { _ in finish() })
       }.background(Color(nsColor: .textBackgroundColor))

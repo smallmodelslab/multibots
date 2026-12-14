@@ -216,7 +216,7 @@ struct RosterView: View {
     let selected = store.selected == bot.uid
     let last = bot.row("last")
     let indicator = Group {
-      if !bot.str("working").isEmpty {
+      if !store.writers(in: bot).isEmpty {
         ProgressView().controlSize(.mini)
       } else if bot.num("waiting") + bot.num("drafts") > 0 {
         Image(systemName: "exclamationmark.bubble.fill").accessibilityLabel("Decision needed")
