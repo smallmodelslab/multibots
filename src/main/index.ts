@@ -285,8 +285,9 @@ let reaching: Promise<void> | null = null;
 const reach = () =>
   (reaching ??= (async () => {
     for (let tries = 1; ; tries += 1) {
+      let connection: Connection | undefined;
       try {
-        const connection = await ensureRuntime({
+        connection = await ensureRuntime({
           channel: updates().channel(),
           client: `Multibots ${app.getVersion()}`,
           onProgress: setStatus,
@@ -322,6 +323,7 @@ const reach = () =>
         tellFeatures({ botId: null });
         return;
       } catch (error) {
+        connection?.close();
         logError("runtime", "Multibots' runtime could not be reached.", {
           error,
         });
