@@ -1,3 +1,12 @@
+struct InspectorItems {
+  var libraryRevision: Int?
+  var pages = [Row]()
+  var pins = [String]()
+  var skillsRevision: Int?
+  var skills = [Row]()
+  var choices = Row()
+}
+
 enum InspectorTab: String, CaseIterable {
   case activity = "Activity"
   case library = "Library"
@@ -21,7 +30,7 @@ struct InspectorView: View {
         }.buttonStyle(.plain).help("Edit \(store.name(bot))")
         if bot.group {
           InspectorSection("Members") {
-            ForEach(store.bots.filter { bot.strings("members").contains($0.uid) }, id: \.uid) {
+            ForEach(store.members(bot), id: \.uid) {
               member in
               Button {
                 store.select(member.uid)

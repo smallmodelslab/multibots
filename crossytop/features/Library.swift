@@ -1,8 +1,9 @@
 struct BotLibrary: View {
   let bot: Row
   @ObservedObject var store = app.store
-  @State private var pages = [Row]()
-  @State private var pins = [String]()
+  private var library: InspectorItems { store.inspectorItems[bot.uid] ?? InspectorItems() }
+  private var pages: [Row] { library.pages }
+  private var pins: [String] { library.pins }
   @State private var loading = true
 
   private var canPin: Bool { store.largeFiles(bot.uid) }
@@ -68,7 +69,7 @@ struct BotLibrary: View {
         if !pinned.isEmpty { list("Pinned", pinned, pinned: true) }
         if !others.isEmpty { list("Files and Links", others, pinned: false) }
       } else if pages.isEmpty {
-        if loading {
+        if loading && library.libraryRevision == nil {
           ProgressView().controlSize(.small).padding(.top, 80)
         } else {
           Text("Pages, files, and links from \(store.name(bot)) will appear here.")
@@ -88,19 +89,33 @@ struct BotLibrary: View {
         }.buttonStyle(.link)
       }
     }.task(id: store.libraryRevision) {
+      let revision = store.libraryRevision
+      guard library.libraryRevision != revision else { return }
+      var updated = library
+      var loaded = true
       defer { if !Task.isCancelled { loading = false } }
       let host = store.hosts.first { $0.uid == bot.str("server") }
       if store.team(bot.uid) == nil && host?.strings("can").contains("pages") == true {
         do {
           let result = try await store.feature("pages", "list", bot: bot.uid)
-          if !Task.isCancelled { pages = result as? [Row] ?? [] }
-        } catch { if !Task.isCancelled { store.show(error) } }
+          updated.pages = result as? [Row] ?? []
+        } catch {
+          loaded = false
+          if !Task.isCancelled { store.show(error) }
+        }
       }
       if canPin && !Task.isCancelled {
         do {
           let result = try await store.feature("library", "pins", bot: bot.uid)
-          if !Task.isCancelled { pins = result as? [String] ?? [] }
-        } catch { if !Task.isCancelled { store.show(error) } }
+          updated.pins = result as? [String] ?? []
+        } catch {
+          loaded = false
+          if !Task.isCancelled { store.show(error) }
+        }
+      }
+      if !Task.isCancelled {
+        if loaded { updated.libraryRevision = revision }
+        store.inspectorItems[bot.uid] = updated
       }
     }
   }
@@ -126,8 +141,8 @@ struct BotLibrary: View {
                 store.perform {
                   try await store.feature(
                     "library", "pin", ["id": item.id, "pinned": !pinned], bot: bot.uid)
-                  pins.removeAll { $0 == item.id }
-                  if !pinned { pins.insert(item.id, at: 0) }
+                  store.inspectorItems[bot.uid]?.pins.removeAll { $0 == item.id }
+                  if !pinned { store.inspectorItems[bot.uid]?.pins.insert(item.id, at: 0) }
                 }
               }
             }

@@ -63,10 +63,13 @@ struct Draft: Equatable {
   @Published var teams = [Row]()
   @Published var roster = Row()
   @Published var notifications = Row()
+  @Published private var seenGroups =
+    UserDefaults.standard.dictionary(forKey: "seenGroups") as? [String: String] ?? [:]
   @Published var groups = [Row]()
   @Published var selected = ""
   @Published var boardRevision = 0
   @Published var libraryRevision = 0
+  @Published var inspectorItems = [String: InspectorItems]()
   @Published var inspectorTab = InspectorTab.activity
   @Published var voiceOptions = Row()
   @Published var detail = Row()
@@ -88,6 +91,7 @@ struct Draft: Equatable {
   private var dirty = false
   private var pendingFeatures = Set<String>()
   private var retry = 0
+  private var teamRefresh: Task<Void, Never>?
   var hosts: [Row] { state.rows("hosts") }
   func team(_ id: String) -> Row? { teams.first { $0.row("chat").uid == id } }
   func hidden(_ id: String) -> Bool { roster.row("hidden").row(id).flag("hidden") }
@@ -99,10 +103,13 @@ struct Draft: Equatable {
   }
   var current: Row { (bots + groups).first { $0.uid == selected } ?? [:] }
   var messages: [Row] { detail.rows("messages") }
+  func members(_ group: Row) -> [Row] {
+    group.strings("members").compactMap { id in bots.first { $0.uid == id } }
+  }
   func name(_ row: Row) -> String {
     if !row.str("name").isEmpty { return row.str("name") }
-    return bots.filter { row.strings("members").contains($0.uid) }.map { $0.str("name") }.joined(
-      separator: ", ")
+    let names = members(row).map { $0.str("name") }
+    return names.isEmpty ? "Group" : names.formatted(.list(type: .and))
   }
   func supports(_ feature: String) -> Bool {
     hosts.contains { $0.strings("can").contains(feature) }
@@ -151,6 +158,8 @@ struct Draft: Equatable {
     c.disconnected = { [weak self, weak c] error in
       guard let self, self.channel === c else { return }
       self.channel = nil
+      self.teamRefresh?.cancel()
+      self.libraryRevision += 1
       app.model.v_board = ""
       if case .failed = self.status { return }
       desktopLog.error("Runtime connection closed: \(error.localizedDescription)")
@@ -251,6 +260,24 @@ struct Draft: Equatable {
     UserDefaults.standard.set(id, forKey: "conversation")
     refresh()
   }
+  private func refreshTeams() async throws {
+    // The relay subscription expires after ten minutes. A failed initial
+    // lookup has no live socket, so retry it without waiting for an event.
+    teamRefresh?.cancel()
+    var retrySoon = true
+    defer {
+      if retrySoon || teams.contains(where: { !$0.flag("gone") }) {
+        let delay = retrySoon ? 10 : 4 * 60
+        teamRefresh = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+          self?.refresh(feature: "team")
+        }
+      }
+    }
+    teams = try await feature("team", "list") as? [Row] ?? []
+    retrySoon = teams.contains { !$0.flag("gone") && !$0.flag("live") }
+  }
+
   // One refresh at a time. A push arriving during a read schedules another
   // pass. Never put the response into a newly selected conversation.
   func refresh(feature changed: String = "*") {
@@ -273,7 +300,7 @@ struct Draft: Equatable {
           // Optional features must not prevent the base chat from loading.
           do {
             if needs("groups") { groups = try await feature("groups", "list") as? [Row] ?? [] }
-            if needs("team") { teams = try await feature("team", "list") as? [Row] ?? [] }
+            if needs("team") { try await refreshTeams() }
             if needs("roster") { roster = try await feature("roster", "get") as? Row ?? [:] }
             if needs("notifications") {
               notifications = try await feature("notifications", "get") as? Row ?? [:]
@@ -293,10 +320,11 @@ struct Draft: Equatable {
           }
           notifyChanges(all)
           bots = all
-          let unseen = bots.filter {
-            unread($0) && notifications.row($0.uid)["on"] as? Bool != false
-          }.count
-          NSApp.dockTile.badgeLabel = unseen == 0 ? nil : String(unseen)
+          let active = Set(bots.map(\.uid))
+          if !inspectorItems.keys.allSatisfy(active.contains) {
+            inspectorItems = inspectorItems.filter { active.contains($0.key) }
+          }
+          updateBadge()
           if current.isEmpty {
             let saved = UserDefaults.standard.string(forKey: "conversation") ?? ""
             let visible = (all + groups).filter { !hidden($0.uid) }
@@ -364,8 +392,22 @@ struct Draft: Equatable {
       }
     }
   }
+  private func updateBadge() {
+    let unseen = (bots + groups).filter {
+      unread($0) && notifications.row($0.uid)["on"] as? Bool != false
+    }.count
+    NSApp.dockTile.badgeLabel = unseen == 0 ? nil : String(unseen)
+  }
   func markSeen(_ bot: Row, unread: Bool = false) {
-    guard supports("notifications"), !bot.group, !bot.uid.isEmpty else { return }
+    if bot.group {
+      let last = bot.row("last").str("messageId")
+      guard !last.isEmpty && seenGroups[bot.uid] != last else { return }
+      seenGroups[bot.uid] = last
+      UserDefaults.standard.set(seenGroups, forKey: "seenGroups")
+      updateBadge()
+      return
+    }
+    guard supports("notifications"), !bot.uid.isEmpty else { return }
     let last = bot.row("last").uid
     let seen = notifications.row(bot.uid).row("seen")
     guard unread || (!last.isEmpty && seen.str("id") != last) else { return }
@@ -378,7 +420,10 @@ struct Draft: Equatable {
   func unread(_ bot: Row) -> Bool {
     let last = bot.row("last")
     let seen = notifications.row(bot.uid).row("seen")
-    if bot.group { return false }
+    if bot.group {
+      return !last.isEmpty && last.str("role") != "user"
+        && seenGroups[bot.uid] != last.str("messageId")
+    }
     if seen["id"] is NSNull {
       return !last.isOwnMessage || last.num("at") <= seen.num("at")
     }

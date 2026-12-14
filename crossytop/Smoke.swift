@@ -133,6 +133,31 @@ extension AppDelegate {
     precondition(board.count == 1)
     let restored = try await store.board(id, nil)
     precondition(restored.first?.width == 60)
+    let stroke = try await store.board(
+      id, ["add": [["type": "line", "points": [[100, 100], [20, 20]]]]])
+    let line = stroke.first { $0.type == "line" }!
+    precondition(line.contains(CGPoint(x: 40, y: 40), images: [:], tolerance: 5))
+    precondition(!line.contains(CGPoint(x: 130, y: 130), images: [:], tolerance: 5))
+    _ = try await store.board(id, ["remove": [line.id]])
+    let sample = Bundle.main.url(
+      forResource: "0-none-none", withExtension: "png", subdirectory: "avatars")!
+    let imageID = UUID().uuidString
+    let boardFile = [
+      "id": imageID, "mimeType": "image/png",
+      "dataURL": "data:image/png;base64," + (try Data(contentsOf: sample)).base64EncodedString(),
+    ]
+    try await store.command("whiteboard.addFile", ["botId": id, "file": boardFile])
+    let imageElement: Row = [
+      "id": UUID().uuidString, "type": "image", "fileId": imageID,
+      "x": 120, "y": 50, "width": 86, "height": 86, "version": 1, "versionNonce": 2,
+      "updated": Int(Date().timeIntervalSince1970 * 1000), "isDeleted": false, "index": NSNull(),
+    ]
+    try await store.command("whiteboard.save", ["botId": id, "elements": [imageElement]])
+    let photo = try await store.board(id, nil).first { $0.fileId == imageID }!
+    let point = CGPoint(x: 150, y: 80)
+    precondition(!photo.contains(point, images: [:], tolerance: 5))
+    let image = try await store.boardImage(id, imageID)
+    precondition(photo.contains(point, images: [imageID: image], tolerance: 5))
     let data = Data("A local test".utf8).base64EncodedString()
     let message =
       try await store.command(
@@ -181,6 +206,7 @@ extension AppDelegate {
     try await checkLayout(window, details: true)
     try await capture("chat")
     store.inspectorTab = .library
+    try await until("cached Library") { store.inspectorItems[id]?.pages.first?.uid == pages[0].uid }
     try await capture("library")
     store.dialog = Dialog("page", pages[0].merging(["botId": id]) { _, new in new })
     try await until("rendered page") {
@@ -193,6 +219,7 @@ extension AppDelegate {
     store.dialog = nil
     try await until("closed page") { window.attachedSheet == nil }
     store.inspectorTab = .activity
+    precondition(store.inspectorItems[id]?.pages.first?.uid == pages[0].uid)
     let longName = "Field research and station lettering archive"
     try await store.command("bot.update", ["botId": id, "name": longName])
     try await until("renamed title") { store.current.str("name") == longName }
@@ -223,8 +250,6 @@ extension AppDelegate {
     try await capture("chat-light")
     store.drafts[id] = Draft(text: "Keyboard message")
     try await capture("draft")
-    let sample = Bundle.main.url(
-      forResource: "0-none-none", withExtension: "png", subdirectory: "avatars")!
     store.attach([sample, sample])
     precondition(store.drafts[id]?.files == [sample])
     try await capture("attachments")
@@ -274,8 +299,16 @@ extension AppDelegate {
     try await store.download(id, large.selfPath, to: saved)
     let checked = try Data(contentsOf: saved)
     precondition(checked == bytes)
+    try await store.feature(
+      "groups", "send", ["groupId": group.uid, "text": "Hello Scout", "uploads": []])
+    try await until("group reply") {
+      store.groups.contains { $0.uid == group.uid && store.unread($0) }
+    }
     store.select(group.uid)
     try await until("group selection") { store.detail.row("group").uid == group.uid }
+    store.markSeen(store.current)
+    precondition(!store.unread(store.current))
+    precondition(store.members(store.current).map(\.uid) == [id, another.uid])
     store.select(id)
     try await until("bot selection") { store.detail.row("bot").uid == id }
     // Preview the actual share payload locally and dismiss it without publishing.

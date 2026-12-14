@@ -1,8 +1,8 @@
 struct BotActivity: View {
   let bot: Row
   @ObservedObject var store = app.store
-  @State private var skills = [Row]()
-  @State private var choices = Row()
+  private var items: InspectorItems { store.inspectorItems[bot.uid] ?? InspectorItems() }
+  private var skills: [Row] { items.skills }
 
   private var host: Row? { store.hosts.first { $0.uid == bot.str("server") } }
 
@@ -55,12 +55,12 @@ struct BotActivity: View {
               Toggle(
                 skill.str("name"),
                 isOn: Binding(
-                  get: { choices[skill.uid] as? Bool ?? skill.flag("on") },
+                  get: { items.choices[skill.uid] as? Bool ?? skill.flag("on") },
                   set: { on in
                     store.perform {
                       try await store.feature(
                         "skills", "turn", ["id": skill.uid, "on": on], bot: bot.uid)
-                      if bot.uid == store.selected { choices[skill.uid] = on }
+                      store.inspectorItems[bot.uid]?.choices[skill.uid] = on
                     }
                   }
                 )
@@ -85,13 +85,19 @@ struct BotActivity: View {
       }
     }
     .task(id: store.libraryRevision) {
-      guard host?.strings("can").contains("skills") == true else { return }
+      let revision = store.libraryRevision
+      guard items.skillsRevision != revision, host?.strings("can").contains("skills") == true else {
+        return
+      }
       do {
         let entries = try await store.feature("skills", "library")
         let selections = try await store.feature("skills", "choices", bot: bot.uid)
         if !Task.isCancelled {
-          skills = entries as? [Row] ?? []
-          choices = selections as? Row ?? [:]
+          var updated = items
+          updated.skills = entries as? [Row] ?? []
+          updated.choices = selections as? Row ?? [:]
+          updated.skillsRevision = revision
+          store.inspectorItems[bot.uid] = updated
         }
       } catch { if !Task.isCancelled { store.show(error) } }
     }

@@ -37,7 +37,8 @@ struct Portrait: View {
       Circle().fill(
         Color(hue: Double(bot.num("hue")) / 360, saturation: 0.55, brightness: 0.92).opacity(0.21))
       if bot.group {
-        let members = app.store.bots.filter { bot.strings("members").contains($0.uid) }
+        let members = app.store.members(bot)
+        if members.isEmpty { Avatar(bot: bot, size: size * 0.7) }
         ForEach(Array(members.prefix(2).enumerated()), id: \.element.uid) { index, member in
           Avatar(bot: member, size: size * 0.58)
             .offset(x: size * (index == 0 ? -0.15 : 0.15), y: size * (index == 0 ? -0.13 : 0.13))
@@ -71,7 +72,6 @@ struct RosterView: View {
   @State private var query = ""
   @State private var found = Row()
   @State private var loadedQuery = ""
-  @State private var loadingOlder = false
   @FocusState private var focused: Bool
 
   var matches: [Row] {
@@ -185,25 +185,21 @@ struct RosterView: View {
       }
     }
     let reached = found.row("reached")
-    if loadedQuery == query && (reached["links"] is Int || reached["messages"] is Int) {
-      Button("More Results") {
+    let cursors = ["links", "messages"].map { reached[$0] as? Int }
+    if loadedQuery == query && cursors.contains(where: { $0 != nil }) {
+      NextPage {
         let search = query
-        let before = found
-        loadingOlder = true
-        store.perform {
-          defer { loadingOlder = false }
-          let result =
-            try await store.feature("search", "older", ["query": search, "reached": reached])
-            as? Row ?? [:]
-          guard loadedQuery == search, query == search else { return }
-          let links = before.rows("links")
-          func key(_ row: Row) -> String { row.str("botId") + " " + row.str("url") }
-          let existing = Set(links.map(key))
-          found["links"] = links + result.rows("links").filter { !existing.contains(key($0)) }
-          found["messages"] = before.rows("messages") + result.rows("messages")
-          found["reached"] = result["reached"]
-        }
-      }.disabled(loadingOlder, reason: "Loading older matches…").padding(8)
+        let result =
+          try await store.feature("search", "older", ["query": search, "reached": reached]) as? Row
+          ?? [:]
+        guard !Task.isCancelled, loadedQuery == search, query == search else { return }
+        let links = found.rows("links")
+        func key(_ row: Row) -> String { row.str("botId") + " " + row.str("url") }
+        let existing = Set(links.map(key))
+        found["links"] = links + result.rows("links").filter { !existing.contains(key($0)) }
+        found["messages"] = found.rows("messages") + result.rows("messages")
+        found["reached"] = result["reached"]
+      }.id(cursors)
     }
   }
   func rows(_ list: [Row]) -> some View {

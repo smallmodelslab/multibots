@@ -232,16 +232,30 @@ struct Conversation: View {
         }
       }
       composer.padding([.horizontal, .bottom], 6)
-    }.onAppear { composing = true }
-      .onChange(of: store.composerFocus) { _ in composing = true }
-      .onChange(of: store.messages.last?.uid) { _ in
-        if NSApp.isActive && store.selected == id { store.markSeen(store.current) }
-      }
-      .dropDestination(for: URL.self) { urls, _ in
-        guard !busy, draft.edit == nil, urls.contains(where: \.isFileURL) else { return false }
-        store.attach(urls)
-        return true
-      }
+    }.onAppear {
+      composing = true
+      markVisible()
+    }
+    .onChange(of: store.composerFocus) { _ in composing = true }
+    .onChange(of: store.messages.last?.uid) { _ in markVisible() }
+    .onReceive(
+      NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+    ) { _ in markVisible() }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
+      _ in markVisible()
+    }
+    .dropDestination(for: URL.self) { urls, _ in
+      guard !busy, draft.edit == nil, urls.contains(where: \.isFileURL) else { return false }
+      store.attach(urls)
+      return true
+    }
+  }
+  private func markVisible() {
+    guard NSApp.isActive, app.windows[0]?.isKeyWindow == true, store.selected == id,
+      let last = store.messages.last,
+      last.uid == store.current.row("last").str(store.current.group ? "messageId" : "id")
+    else { return }
+    store.markSeen(store.current)
   }
   func scroll(_ proxy: ScrollViewProxy) {
     guard !store.messages.isEmpty else { return }

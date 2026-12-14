@@ -10,6 +10,7 @@ struct Preferences: View {
   @State private var query = ""
   @State private var plugins = [Row]()
   @State private var cursor: String?
+  @State private var catalogRevision = 0
   @State private var recipes = [Row]()
   @State private var approvals = Row()
   @State private var reviewing = false
@@ -154,10 +155,7 @@ struct Preferences: View {
     }
     if store.state.row("plugins").flag("composio") {
       Section("Apps") {
-        HStack {
-          TextField("Search apps", text: $query).onSubmit { load(nil) }
-          Button("Search") { load(nil) }
-        }
+        TextField("Search apps", text: $query)
         ForEach(plugins.indices, id: \.self) { i in
           let plugin = plugins[i]
           let on = plugin.str("status") == "connected"
@@ -165,22 +163,41 @@ struct Preferences: View {
             Button(on ? "Disconnect" : "Connect…") {
               store.perform {
                 try await store.rpc(on ? "disconnectPlugin" : "connectPlugin", [plugin.str("slug")])
-                load(nil)
+                catalogRevision += 1
               }
             }
           }
         }
-        if let cursor { Button("More") { load(cursor) } }
-      }.onAppear { load(nil) }
+        if let cursor { NextPage { try await load(cursor) }.id(cursor) }
+      }.task(id: AppQuery(text: query, revision: catalogRevision)) {
+        plugins = []
+        cursor = nil
+        do {
+          if !query.isEmpty { try await Task.sleep(nanoseconds: 200_000_000) }
+          try await load(nil)
+        } catch { if !Task.isCancelled { store.show(error) } }
+      }
+      .onChange(of: store.state.row("plugins").strings("connecting")) { _ in catalogRevision += 1 }
     }
   }
-  func load(_ next: String?) {
-    let request: Row = ["search": query, "connected": false, "cursor": (next as Any?) ?? NSNull()]
-    store.perform {
-      guard let page = try await store.rpc("plugins", [request]) as? Row else { return }
-      plugins = (next == nil ? [] : plugins) + page.rows("plugins")
-      cursor = page["cursor"] as? String
+
+  private struct AppQuery: Equatable {
+    let text: String
+    let revision: Int
+  }
+
+  func load(_ next: String?) async throws {
+    let search = query
+    let revision = catalogRevision
+    let request: Row = ["search": search, "connected": false, "cursor": (next as Any?) ?? NSNull()]
+    guard let page = try await store.rpc("plugins", [request]) as? Row else {
+      throw CrossyChannel.Failure("The app catalog returned an invalid list.")
     }
+    guard !Task.isCancelled, search == query, revision == catalogRevision, cursor == next else {
+      return
+    }
+    plugins = (next == nil ? [] : plugins) + page.rows("plugins")
+    cursor = page["cursor"] as? String
   }
   func review(_ method: String = "", _ input: Row = [:]) {
     reviewing = true
