@@ -309,7 +309,7 @@ const reach = () =>
           tellFeatures(change);
         });
         connection.on("open", (url) => {
-          if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+          if (/^https?:\/\//.test(url)) void openLink(url);
         });
         connection.onClose(() => {
           if (runtime !== connection) return;
@@ -344,16 +344,15 @@ const reach = () =>
     reaching = null;
   }));
 
-const reportProblem = async () => {
-  const url = "https://logs.wrkrsh.com/report/multibots";
+const openLink = async (url: string) => {
   try {
     await shell.openExternal(url);
   } catch {
     const { response } = await dialog.showMessageBox({
       buttons: ["Copy link", "Cancel"],
       cancelId: 1,
-      detail: url,
-      message: "Couldn’t open the report form in your browser.",
+      message: "Couldn’t open this link.",
+      detail: "Copy the link to open it in another app.",
       type: "warning",
     });
     if (response === 0) clipboard.writeText(url);
@@ -413,7 +412,7 @@ const setMenu = () => {
       ...(process.platform === "darwin" ? [] : [update]),
       {
         label: "Report a problem",
-        click: () => void reportProblem(),
+        click: () => void openLink("https://logs.wrkrsh.com/report/multibots"),
       },
     ],
   });
@@ -484,7 +483,7 @@ const createWindow = () => {
   // The window only ever shows Multibots; a link opens in the browser.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^(https?:\/\/|mailto:)/.test(url)) void shell.openExternal(url);
+    if (/^(https?:\/\/|mailto:)/.test(url)) void openLink(url);
     return { action: "deny" };
   });
   void load(window);
