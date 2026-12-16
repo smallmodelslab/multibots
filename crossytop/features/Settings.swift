@@ -40,6 +40,7 @@ struct Preferences: View {
         }
       }.formStyle(.grouped)
       HStack {
+        Link("Report a problem", destination: URL(string: "https://logs.wrkrsh.com/report/multibots")!)
         Spacer()
         Button("Done") { store.dialog = nil }.keyboardShortcut(.cancelAction).buttonStyle(
           .borderedProminent)

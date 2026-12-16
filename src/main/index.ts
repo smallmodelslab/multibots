@@ -6,6 +6,7 @@ import {
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -343,6 +344,22 @@ const reach = () =>
     reaching = null;
   }));
 
+const reportProblem = async () => {
+  const url = "https://logs.wrkrsh.com/report/multibots";
+  try {
+    await shell.openExternal(url);
+  } catch {
+    const { response } = await dialog.showMessageBox({
+      buttons: ["Copy link", "Cancel"],
+      cancelId: 1,
+      detail: url,
+      message: "Couldn’t open the report form in your browser.",
+      type: "warning",
+    });
+    if (response === 0) clipboard.writeText(url);
+  }
+};
+
 // Electron's own menu, with updates in the app menu, or Help off macOS.
 // Rebuilt whenever the update state relabels its item.
 const setMenu = () => {
@@ -390,7 +407,16 @@ const setMenu = () => {
         { role: "quit" },
       ],
     });
-  else template.push({ role: "help", submenu: [update] });
+  template.push({
+    role: "help",
+    submenu: [
+      ...(process.platform === "darwin" ? [] : [update]),
+      {
+        label: "Report a problem",
+        click: () => void reportProblem(),
+      },
+    ],
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 };
 
