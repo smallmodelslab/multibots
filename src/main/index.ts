@@ -390,7 +390,17 @@ const setMenu = () => {
         { role: "quit" },
       ],
     });
-  else template.push({ role: "help", submenu: [update] });
+  template.push({
+    role: "help",
+    submenu: [
+      ...(process.platform === "darwin" ? [] : [update]),
+      {
+        label: "Report a problem",
+        click: () =>
+          void shell.openExternal("https://logs.wrkrsh.com/report/multibots"),
+      },
+    ],
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 };
 

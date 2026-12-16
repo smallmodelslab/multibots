@@ -1,6 +1,6 @@
 import { Stack } from "expo-router";
 import { useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 
 import { formatCode, normalizeCode } from "../../src/shared/peer";
 import { addComputer, messageOf, useComputers } from "../src/data";
@@ -144,6 +144,23 @@ export default function Computers() {
             </Note>
           )}
         </View>
+        <Group>
+          <Row
+            first
+            onPress={() =>
+              void Linking.openURL(
+                "https://logs.wrkrsh.com/report/multibots",
+              ).catch((error: unknown) => setProblem(messageOf(error)))
+            }
+          >
+            <Text
+              accessibilityRole="link"
+              style={{ color: colors.blue, fontSize: 17 }}
+            >
+              Report a problem
+            </Text>
+          </Row>
+        </Group>
       </ScrollView>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button disabled={!ready} onPress={add} variant="done">
