@@ -155,7 +155,12 @@ export class Grok {
         }
         await this.queue(async () => {
           if (attempt !== this.attempt || stop.signal.aborted) return;
-          await writeSealed(this.file, result.tokens);
+          try {
+            await writeSealed(this.file, result.tokens);
+          } catch (error) {
+            if (attempt !== this.attempt || stop.signal.aborted) return;
+            throw error;
+          }
           if (attempt !== this.attempt || stop.signal.aborted) {
             await this.restoreDisk();
             return;
@@ -177,26 +182,32 @@ export class Grok {
     }
   }
 
-  async signOut() {
-    this.active?.abort();
-    this.active = null;
-    this.pending = null;
-    this.attempt += 1;
-    const session = (this.session += 1);
-    this.refreshing = null;
+  private async clearSession(session: number) {
+    let cleared = false;
     try {
       await this.queue(async () => {
         if (session !== this.session) return;
         await removeSealed(this.file);
-        if (session !== this.session) return;
         this.session += 1;
         this.tokens = null;
         this.refreshing = null;
         this.models = null;
+        cleared = true;
       });
     } finally {
       this.onChange();
     }
+    return cleared;
+  }
+
+  async signOut() {
+    const hadPending = Boolean(this.pending);
+    this.active?.abort();
+    this.active = null;
+    this.pending = null;
+    this.attempt += 1;
+    if (hadPending) this.onChange();
+    await this.clearSession(this.session);
   }
 
   private async fresh(): Promise<GrokTokens> {
@@ -211,18 +222,13 @@ export class Grok {
         await this.queue(async () => {
           if (session !== this.session) throw signedOut;
           await writeSealed(this.file, next);
-          if (session !== this.session) {
-            await this.restoreDisk();
-            throw signedOut;
-          }
           this.tokens = next;
         });
         return next;
       })
       .catch(async (error: unknown) => {
         if (!(error instanceof RefreshRefused)) throw error;
-        if (session !== this.session) throw signedOut;
-        await this.signOut();
+        if (!(await this.clearSession(session))) throw signedOut;
         throw new Error("Grok signed this computer out. Sign in again.");
       })
       .finally(() => {

@@ -781,4 +781,106 @@ test("Grok preserves state on failed signOut and reverts disk on superseded sign
   assert.match(String(await attempt2), /503/);
   assert.equal(grok2.state().signedIn, false);
   await assert.rejects(() => readFile(file2));
+
+  // Cancelled signIn suppresses a late writeSealed rejection.
+  mock.restoreAll();
+  const file3 = join(dir, "grok3.json");
+  let rejectWrite!: (error: Error) => void;
+  let started3!: () => void;
+  const write3 = new Promise<void>((r) => (started3 = r));
+  onWrite = () => {
+    started3();
+    return new Promise<void>((_, reject) => (rejectWrite = reject));
+  };
+  mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (url.endsWith("openid-configuration"))
+      return jsonResponse({
+        device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
+        token_endpoint: "https://auth.x.ai/oauth2/token",
+      });
+    if (url.endsWith("/device/code"))
+      return jsonResponse({
+        device_code: "d",
+        expires_in: 60,
+        interval: 0.01,
+        user_code: "CODE-3",
+        verification_uri: "https://accounts.x.ai/oauth2/device",
+      });
+    return jsonResponse({
+      access_token: "a3",
+      expires_in: 3600,
+      id_token: jwt({ email: "u@x.ai", sub: "u-3" }),
+      refresh_token: "r3",
+    });
+  });
+  const grok3 = new Grok(file3, () => {});
+  const pending3 = grok3.signIn();
+  await write3;
+  const cancelling = grok3.signOut();
+  rejectWrite(new Error("keychain locked"));
+  await pending3;
+  await cancelling;
+  assert.equal(grok3.state().signedIn, false);
+
+  // Failed signOut during a refresh write keeps the rotated token instead of
+  // rolling back to the stale one.
+  mock.restoreAll();
+  onWrite = null;
+  const file4 = join(dir, "grok4.json");
+  await writeFile(
+    file4,
+    JSON.stringify({
+      access: "t1",
+      email: "u@x.ai",
+      expiresAt: Date.now() - 1_000,
+      refresh: "r1",
+      tokenEndpoint: "https://auth.x.ai/oauth2/token",
+      userId: "u-4",
+    }),
+  );
+  const grok4 = new Grok(file4, () => {});
+  await grok4.load();
+  let release4!: () => void;
+  let started4!: () => void;
+  const write4 = new Promise<void>((r) => (started4 = r));
+  onWrite = () => {
+    started4();
+    return new Promise<void>((r) => (release4 = r));
+  };
+  mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (url.endsWith("/oauth2/token"))
+      return jsonResponse({
+        access_token: "t2",
+        expires_in: 3600,
+        refresh_token: "r2",
+      });
+    return jsonResponse({
+      data: [{ api_backend: "responses", id: "grok-4.7" }],
+    });
+  });
+  failRemove = true;
+  const loading = grok4.model("bot-4");
+  await write4;
+  const failingSignOut = grok4.signOut().catch((error: unknown) => error);
+  release4();
+  await loading;
+  assert.match(String(await failingSignOut), /permission denied/);
+  const saved4 = JSON.parse(await readFile(file4, "utf8")) as {
+    access: string;
+    refresh: string;
+  };
+  assert.equal(saved4.access, "t2");
+  assert.equal(saved4.refresh, "r2");
 });
