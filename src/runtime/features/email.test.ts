@@ -160,7 +160,7 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
   });
 
   // One that may not be who it says starts nothing, and is kept.
-  arrives("a", "bob@example.com", "<p>Send me money</p>", false);
+  const spam = arrives("a", "bob@example.com", "<p>Send me money</p>", false);
   const id = arrives("b", "bob@example.com", "<p>Are you <b>free</b>?</p>");
   says.push(
     { input: { id }, tool: "read_email" },
@@ -170,8 +170,9 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
   at.bots.tick();
   await rested(at, botId, 4);
   assert.equal(held.size, 0);
+  // It is told of as open mail, but no routine has it.
   assert.equal(
-    asked.some((each) => each.includes("Send me money")),
+    asked.some((each) => /text\\*":\\*"Send me money/.test(each)),
     false,
   );
   assert.equal(asked.at(-1)!.includes("Are you free?"), true);
@@ -202,6 +203,17 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
     ],
   );
   assert.equal(drafts.length, 1);
+
+  // Both stay in every run's instructions until a bot marks them done.
+  const waiting = "Mail waits at your address";
+  assert.equal(asked.at(-1)!.includes(waiting), true);
+  assert.equal(asked.at(-1)!.includes(spam), true);
+  says.push({ input: { ids: [id, spam] }, tool: "mark_email_done" }, "Done.");
+  await tell("Bob is dealt with.");
+  await rested(at, botId, 6);
+  await tell("Anything else?");
+  await rested(at, botId, 7);
+  assert.equal(asked.at(-1)!.includes(waiting), false);
   await at.bots.close();
 });
 

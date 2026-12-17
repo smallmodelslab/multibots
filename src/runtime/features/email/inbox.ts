@@ -49,6 +49,42 @@ export const fileOf = (id: string) => `email/${id}.json`;
 const wholeOf = (host: FeatureHost, id: string) =>
   join(host.shared.folder, `${id}.eml`);
 
+// The mail that came, by id, oldest first, and what bots marked done of it:
+// every bot is told of the rest until one does. Each only grows, so servers
+// that change them at once merge them (`mergeOpen`); done mail is forgotten
+// after a while, by the day its id says, as no older write brings it back by
+// then.
+export const openFile = "email/open.json";
+type Open = { ids: string[]; done: string[] };
+const none: Open = { done: [], ids: [] };
+const forgetMs = 90 * 24 * 60 * 60_000;
+const tidy = ({ done, ids }: Open): Open => {
+  const since = new Date(Date.now() - forgetMs).toISOString().slice(0, 10);
+  const kept = done.filter((id) => id.slice(0, 10) >= since);
+  return { done: kept, ids: ids.filter((id) => !done.includes(id)) };
+};
+export const mergeOpen = (older: Open, newer: Open): Open =>
+  tidy({
+    done: [...new Set([...older.done, ...newer.done])],
+    ids: [...new Set([...older.ids, ...newer.ids])],
+  });
+export const openOf = async (host: FeatureHost) =>
+  tidy(await host.shared.read<Open>(openFile, none)).ids;
+// Marks mail done, and settles with which of it was open.
+export const markDone = async (host: FeatureHost, ids: string[]) => {
+  let marked: string[] = [];
+  await host.shared.update<Open>(openFile, none, (open) => {
+    marked = ids.filter(
+      (id) => open.ids.includes(id) && !open.done.includes(id),
+    );
+    return tidy({
+      done: [...new Set([...open.done, ...marked])],
+      ids: open.ids,
+    });
+  });
+  return marked;
+};
+
 // Whether there is an address, known at once.
 export const claimed = (host: FeatureHost) =>
   host.shared.list().includes(addressFile);
@@ -333,9 +369,15 @@ const collect = async (host: FeatureHost) => {
     // One larger than this server takes waits there for one that takes it.
     if (!isMail(fileOf(waiting.id)) || waiting.size > host.largest) continue;
     try {
-      const came =
-        (await mailOf(host, waiting.id)) ??
-        (await keep(host, waiting, secret, name));
+      const kept = await mailOf(host, waiting.id);
+      const came = kept ?? (await keep(host, waiting, secret, name));
+      // Open before it is kept, so mail kept is never left out of it.
+      if (!kept)
+        await host.shared.update<Open>(openFile, none, (open) =>
+          open.ids.includes(came.id) || open.done.includes(came.id)
+            ? open
+            : { ...open, ids: [...open.ids, came.id] },
+        );
       if (!(await host.shared.write(fileOf(came.id), came)))
         throw new Error("A server didn't get an email; the relay keeps it.");
       await host.fire({
