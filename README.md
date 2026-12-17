@@ -377,6 +377,11 @@ detail:
   and whoever uses it, or whose mail bounces or who calls it spam, is skipped
   from then on. One mail goes to 50 people at most with 10 files of 10 MB
   together, and an address writes to 100 people a day, 20 of them new.
+  In place of claiming one, the user can link an address at a domain of
+  their own that Resend receives and sends for, on their Resend API key
+  (Settings, Email): its mail is taken by asking Resend each minute
+  (`src/runtime/features/email/resend.ts`), and sent through Resend, without
+  the relay's notices and daily limits.
   Every bot's instructions say how to write an email, and list the mail that
   came and no bot has marked done (`mark_email_done`), the newest 20, until
   one does.

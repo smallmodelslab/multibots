@@ -36,8 +36,10 @@ export const mostBytes = 10 * 1024 * 1024;
 
 // What windows ask of the feature.
 export type EmailState = {
-  // The user's address, once they claimed one.
+  // The user's address, once they claimed or linked one, and whether its
+  // mail is at the user's own Resend.
   address: string | null;
+  resend: boolean;
   // The domain a new one is at, null while the relay has none or can't be
   // reached, which `error` says; and why the user can't claim one now, or
   // null.
@@ -48,6 +50,10 @@ export type EmailState = {
 export type EmailCommands = {
   state: { input: null; result: EmailState };
   claim: { input: { name: string }; result: { address: string } };
+  linkResend: {
+    input: { key: string; address: string };
+    result: { address: string };
+  };
 };
 
 // What the card that asks to claim an address holds.

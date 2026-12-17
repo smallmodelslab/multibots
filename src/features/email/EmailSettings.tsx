@@ -99,34 +99,135 @@ const ClaimForm = ({
   );
 };
 
+// Links an address at a domain of the user's own that Resend receives and
+// sends for, in place of claiming one.
+const ResendForm = () => {
+  const ids = { address: useId(), key: useId(), problem: useId() };
+  const [address, setAddress] = useState("");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const hold = !address.includes("@")
+    ? "Type an address at your Resend domain"
+    : !key.trim()
+      ? "Paste a Resend API key with full access"
+      : null;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (hold || busy) return;
+    setBusy(true);
+    setProblem(null);
+    email
+      .call("linkResend", { address, key })
+      .catch((error: unknown) => setProblem(messageOf(error)))
+      .finally(() => setBusy(false));
+  };
+  const changed = () => setProblem(null);
+  return (
+    <SettingsSection
+      note="Or use an address at your own domain: Resend receives and sends its mail, on your API key."
+      title="Resend"
+    >
+      <form className="setting" onSubmit={submit}>
+        <div className="setting-row">
+          <label className="setting-label" htmlFor={ids.address}>
+            Address
+          </label>
+          <div className="setting-detail">
+            <Input
+              autoCapitalize="none"
+              autoComplete="off"
+              className="max-w-64"
+              disabled={busy}
+              id={ids.address}
+              onChange={(event) => {
+                setAddress(event.currentTarget.value.trim().toLowerCase());
+                changed();
+              }}
+              placeholder="bots@example.com"
+              spellCheck={false}
+              value={address}
+            />
+          </div>
+        </div>
+        <div className="setting-row">
+          <label className="setting-label" htmlFor={ids.key}>
+            API key
+          </label>
+          <div className="setting-detail">
+            <Input
+              aria-describedby={problem ? ids.problem : undefined}
+              autoComplete="off"
+              className="max-w-64"
+              disabled={busy}
+              id={ids.key}
+              onChange={(event) => {
+                setKey(event.currentTarget.value);
+                changed();
+              }}
+              type="password"
+              value={key}
+            />
+          </div>
+          <div className="setting-action">
+            <Hint label={hold}>
+              <Button
+                disabled={hold !== null || busy}
+                focusableWhenDisabled
+                size="sm"
+                type="submit"
+              >
+                <Spinner spinning={busy} />
+                Link
+              </Button>
+            </Hint>
+          </div>
+        </div>
+        {problem ? (
+          <p
+            className="m-0 pb-3 text-destructive"
+            id={ids.problem}
+            role="alert"
+          >
+            {problem}
+          </p>
+        ) : null}
+      </form>
+    </SettingsSection>
+  );
+};
+
 // The email address of the user's bots, once they claimed one.
 export default function EmailSettings() {
   const state = email.use("state", null);
   const failure = email.useFailure("state", null);
   const address = state?.address;
   return (
-    <SettingsSection
-      note={
-        address
-          ? `Your bots receive, read, search and send mail here, and at its aliases, such as ${address.replace("@", "+receipts@")}.`
-          : "One address for all your bots to receive and send mail at. It can't be changed later."
-      }
-      title="Email"
-    >
-      {address ? (
-        <SettingRow
-          action={<CopyMessage message={address} variant="outline" />}
-          detail={<span className="select-all">{address}</span>}
-          label="Address"
-        />
-      ) : (
-        <ClaimForm
-          closed={state?.closed ?? null}
-          domain={state?.domain ?? null}
-          loading={!state && !failure}
-          unreached={state?.error ?? (state ? null : failure)}
-        />
-      )}
-    </SettingsSection>
+    <>
+      <SettingsSection
+        note={
+          address
+            ? `Your bots receive, read, search and send mail here${state.resend ? ", through your Resend account," : ""} and at its aliases, such as ${address.replace("@", "+receipts@")}.`
+            : "One address for all your bots to receive and send mail at. It can't be changed later."
+        }
+        title="Email"
+      >
+        {address ? (
+          <SettingRow
+            action={<CopyMessage message={address} variant="outline" />}
+            detail={<span className="select-all">{address}</span>}
+            label="Address"
+          />
+        ) : (
+          <ClaimForm
+            closed={state?.closed ?? null}
+            domain={state?.domain ?? null}
+            loading={!state && !failure}
+            unreached={state?.error ?? (state ? null : failure)}
+          />
+        )}
+      </SettingsSection>
+      {state && !address ? <ResendForm /> : null}
+    </>
   );
 }
