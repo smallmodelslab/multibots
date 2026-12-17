@@ -133,7 +133,7 @@ const openMail = async (host: FeatureHost) => {
     await Promise.all(ids.slice(-mostOpen).map((id) => mailOf(host, id)))
   )
     .filter((each) => each !== null)
-    .reverse();
+    .sort((one, other) => other.at - one.at);
   if (!mail.length) return "";
   const more =
     ids.length > mostOpen

@@ -66,7 +66,7 @@ const tidy = ({ done, ids }: Open): Open => {
 export const mergeOpen = (older: Open, newer: Open): Open =>
   tidy({
     done: [...new Set([...older.done, ...newer.done])],
-    ids: [...new Set([...older.ids, ...newer.ids])].sort(),
+    ids: [...new Set([...older.ids, ...newer.ids])],
   });
 export const openOf = async (host: FeatureHost) =>
   tidy(await host.shared.read<Open>(openFile, none)).ids;
