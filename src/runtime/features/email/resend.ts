@@ -27,6 +27,8 @@ const resend = async <T>(key: string, path: string, init: RequestInit = {}) => {
   const body = (await got.json().catch(() => null)) as
     | (T & { message?: string; name?: string })
     | null;
+  // An answer that went but can't be read says nothing of what was done.
+  if (got.ok && !body) throw new Error("Resend's answer couldn't be read.");
   if (!got.ok || !body)
     throw Object.assign(
       new Error(
@@ -93,6 +95,7 @@ const bare = (from: string) =>
 
 type Came = {
   id: string;
+  attachments?: { size: number }[];
   to: string[];
   cc: string[];
   bcc?: string[];
@@ -125,6 +128,9 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
   const retrieve = (id: string) =>
     resend<Whole>(secret, `/emails/receiving/${id}`);
   let failure: unknown = null;
+  // When the oldest mail too large for this server came: it waits for one
+  // that keeps it, and the next look starts no later.
+  let waits = Infinity;
   let cursor = "";
   // Beyond what Resend keeps, the start is refused: then all it keeps.
   let since = `&start_date=${encodeURIComponent(start)}`;
@@ -144,6 +150,14 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
       const at = Date.parse(came.created_at);
       if (at < linked.since || theirs.has(came.id)) continue;
       const id = `${new Date(at).toISOString().slice(0, 10)}-${createHash("sha256").update(`resend ${came.id}`).digest("hex").slice(0, 10)}`;
+      const size = (came.attachments ?? []).reduce(
+        (all, { size }) => all + size,
+        0,
+      );
+      if (size > host.largest) {
+        waits = Math.min(waits, at);
+        continue;
+      }
       try {
         // Mail its header doesn't name it in, as by Bcc or a list, is
         // known by whom Resend received it for.
@@ -195,7 +209,7 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
     if (!page.has_more || !cursor) break;
   }
   if (failure) throw failure;
-  await host.shared.write(cursorFile, { after: began });
+  await host.shared.write(cursorFile, { after: Math.min(began, waits) });
 };
 
 // Sends a letter through Resend, by the key that makes one sent twice go

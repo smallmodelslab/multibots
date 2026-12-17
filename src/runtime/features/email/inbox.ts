@@ -44,6 +44,8 @@ export type Mail = {
 // linked: mail that came before is not theirs to take).
 const addressFile = "email/address.json";
 const secretFile = "email.sealed";
+// The Resend key, apart, so it never stands for the relay's secret.
+const resendFile = "email.resend.sealed";
 type Address = { address: string; name: string; resend?: { since: number } };
 
 const isMail = (file: string) =>
@@ -197,6 +199,10 @@ export const claim = async (host: FeatureHost, name: string) => {
   const fault = nameFault(name);
   if (fault) throw new Error(fault);
   await mustBeOpen(host);
+  // An address linked meanwhile is the bots' instead.
+  const linked = await addressOf(host);
+  if (linked)
+    throw new Error(`Your bots have an address already: ${linked.address}.`);
   const { secret } = await host.shared.update<{ secret: string }>(
     secretFile,
     { secret: "" },
@@ -213,7 +219,10 @@ export const claim = async (host: FeatureHost, name: string) => {
 const holding = async (host: FeatureHost) => {
   const held = await addressOf(host);
   if (!held) return null;
-  const { secret } = await host.shared.read(secretFile, { secret: "" });
+  const { secret } = await host.shared.read(
+    held.resend ? resendFile : secretFile,
+    { secret: "" },
+  );
   return { ...held, secret };
 };
 export type Held = NonNullable<Awaited<ReturnType<typeof holding>>>;
@@ -224,10 +233,11 @@ export const link = async (
   secret: string,
   address: Address,
 ) => {
-  // The address first: a claim under way elsewhere then stops before it
-  // would take the secret for the relay's.
+  const held = await addressOf(host);
+  if (held)
+    throw new Error(`Your bots have an address already: ${held.address}.`);
+  await host.shared.write(resendFile, { secret });
   await host.shared.write(addressFile, address);
-  await host.shared.write(secretFile, { secret });
   return address;
 };
 
