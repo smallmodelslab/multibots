@@ -74,13 +74,19 @@ const tokensOf = (body: Record<string, unknown>, refreshed = ""): Tokens => {
   };
 };
 
+const requestSignal = (ms: number, signal?: AbortSignal) =>
+  signal
+    ? AbortSignal.any([AbortSignal.timeout(ms), signal])
+    : AbortSignal.timeout(ms);
+
 // Asks OpenAI for a code the user enters at verificationUri.
-export const startLogin = async () => {
+export const startLogin = async (signal?: AbortSignal) => {
   const body = await json(
     await fetch(`${auth}/api/accounts/deviceauth/usercode`, {
       body: JSON.stringify({ client_id: clientId }),
       headers: { "content-type": "application/json" },
       method: "POST",
+      signal: requestSignal(refreshMs, signal),
     }),
     "sign-in",
   );
@@ -96,10 +102,13 @@ export const startLogin = async () => {
 
 // Whether the user has entered the code: their tokens once they have, null
 // while they have not.
-export const pollLogin = async (login: {
-  deviceAuthId: string;
-  userCode: string;
-}): Promise<Tokens | null> => {
+export const pollLogin = async (
+  login: {
+    deviceAuthId: string;
+    userCode: string;
+  },
+  signal?: AbortSignal,
+): Promise<Tokens | null> => {
   const response = await fetch(`${auth}/api/accounts/deviceauth/token`, {
     body: JSON.stringify({
       device_auth_id: login.deviceAuthId,
@@ -107,6 +116,7 @@ export const pollLogin = async (login: {
     }),
     headers: { "content-type": "application/json" },
     method: "POST",
+    signal: requestSignal(refreshMs, signal),
   });
   if (response.status === 403 || response.status === 404) return null;
   const body = await json(response, "sign-in").catch((error: Error) => {
@@ -126,6 +136,7 @@ export const pollLogin = async (login: {
         }),
         headers: { "content-type": "application/x-www-form-urlencoded" },
         method: "POST",
+        signal: requestSignal(refreshMs, signal),
       }),
       "sign-in",
     ),
@@ -216,10 +227,7 @@ export const listModels = async (
   const body = await json(
     await fetch(`${codex}/models?client_version=${clientVersion}`, {
       headers: headers(tokens),
-      signal: AbortSignal.any([
-        AbortSignal.timeout(modelsMs),
-        ...(signal ? [signal] : []),
-      ]),
+      signal: requestSignal(modelsMs, signal),
     }),
     "models",
   );
@@ -364,7 +372,7 @@ export type CallableModel = {
 
 // A model of the account's, for a bot: one prompt cache per bot.
 export const chatgptModel = (
-  tokens: Pick<Tokens, "access" | "accountId">,
+  getTokens: () => Promise<Pick<Tokens, "access" | "accountId">>,
   model: ChatgptModel,
   cacheKey: string,
 ): CallableModel => ({
@@ -373,10 +381,20 @@ export const chatgptModel = (
   model: wrapLanguageModel({
     middleware: codexStream,
     model: createOpenAI({
-      apiKey: tokens.access,
+      apiKey: "oauth",
       baseURL: codex,
+      fetch: (async (input, init) => {
+        init?.signal?.throwIfAborted();
+        const current = await getTokens();
+        const merged = new Headers(
+          init?.headers ??
+            (input instanceof Request ? input.headers : undefined),
+        );
+        for (const [name, value] of Object.entries(headers(current)))
+          merged.set(name, value);
+        return globalThis.fetch(input, { ...init, headers: merged });
+      }) as typeof globalThis.fetch,
       headers: {
-        ...headers(tokens),
         "OpenAI-Beta": "responses=experimental",
         "session-id": cacheKey,
       },

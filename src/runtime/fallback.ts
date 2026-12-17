@@ -158,16 +158,20 @@ export const fallback = async (
     };
   });
   let lead: CallableModel | undefined;
+  const failures: string[] = [];
   let missing: unknown;
-  while (!lead && had.length)
+  while (!lead && had.length) {
+    const entry = had[0]!;
     try {
-      lead = await had[0]!.get();
+      lead = await entry.get();
     } catch (error) {
-      if (signal.aborted) throw error;
-      missing ??= error;
+      if (signal.aborted || models.length === 1) throw error;
+      missing = error;
+      failures.push(`${entry.name}: ${messageOf(error)}`);
       had.shift();
     }
-  if (!lead) throw missing;
+  }
+  if (!lead) throw failures.length ? new Error(failures.join("\n")) : missing;
   if (had.length === 1) return lead;
   const { contextWindow } = lead;
   const keeps = new Set<NonNullable<CallableModel["keep"]>>(

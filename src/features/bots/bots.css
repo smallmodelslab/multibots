@@ -254,8 +254,7 @@
   border-end-end-radius: 5px;
 }
 
-/* Who has to sign in to ChatGPT before the bot can answer, over the
-   composer. */
+/* Inline notice shown above the composer (holds, load failures). */
 .conversation-notice {
   color: var(--text-muted);
   margin: 0 auto 8px;

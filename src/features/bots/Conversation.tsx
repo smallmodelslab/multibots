@@ -36,6 +36,7 @@ import {
 import { useFiles } from "../messages/useFiles";
 import { Composer } from "../shell/Composer";
 import { Hint } from "../shell/Hint";
+import { ModelNotice } from "../shell/ModelNotice";
 import {
   HangUpIcon,
   MicrophoneIcon,
@@ -557,16 +558,14 @@ export const Conversation = ({
         </div>
       ) : null}
       {offline ? (
-        <p className="conversation-notice">
-          {host.self ? (
-            <button onClick={onSettings} type="button">
-              Sign in to ChatGPT or Grok
-            </button>
-          ) : (
-            `Sign in to ChatGPT or Grok on ${host.name}`
-          )}{" "}
-          so {bot.name} can answer.
-        </p>
+        <ModelNotice
+          message={
+            host.self
+              ? `Sign in to ChatGPT or Grok so ${bot.name} can answer.`
+              : `Sign in to ChatGPT or Grok on ${host.name} so ${bot.name} can answer.`
+          }
+          onSettings={host.self ? onSettings : undefined}
+        />
       ) : null}
       {other?.hold ? <p className="conversation-notice">{other.hold}</p> : null}
       {mentions.picker}

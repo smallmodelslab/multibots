@@ -200,13 +200,18 @@ export class Grok {
     return cleared;
   }
 
-  async signOut() {
+  // Stops a pending sign-in without clearing an existing saved session.
+  cancel() {
     const hadPending = Boolean(this.pending);
     this.active?.abort();
     this.active = null;
     this.pending = null;
     this.attempt += 1;
     if (hadPending) this.onChange();
+  }
+
+  async signOut() {
+    this.cancel();
     await this.clearSession(this.session);
   }
 
@@ -252,6 +257,15 @@ export class Grok {
     const chosen = choose(models);
     if (!chosen) throw new Error("This Grok account offers no models.");
     this.models = models;
-    return grokModel(tokens, chosen, cacheKey);
+    return grokModel(
+      async () => {
+        signedOut();
+        const current = await this.fresh();
+        signedOut();
+        return current;
+      },
+      chosen,
+      cacheKey,
+    );
   }
 }

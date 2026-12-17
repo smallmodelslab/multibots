@@ -1326,6 +1326,8 @@ export const serve = async (again: string[]) => {
   };
   shutDown = async () => {
     admitting = false;
+    chatgpt.cancel();
+    grok.cancel();
     server.close();
     await Promise.race([drained(), delay(30_000)]);
     for (const client of clients) client.socket.destroy();
