@@ -13,31 +13,40 @@ import {
   type GrokTokens,
 } from "./xai";
 
-const frontierVersion = (id: string): [number, number] | null => {
-  const match = /^grok-(\d+)(?:\.(\d+))?(?:-(?:latest|\d{4}))?$/i.exec(id);
+const frontierRank = (
+  id: string,
+  isDefault: boolean,
+): [number, number, number, number] | null => {
+  const match = /^grok-(\d+)(?:\.(\d+))?(?:-(latest|\d{4}))?$/i.exec(id);
   if (!match) return null;
   const major = Number(match[1]);
   const minor = Number(match[2] ?? 0);
   // grok-4.20 predates the grok-4.5+ frontier numbering.
   if (major < 4 || (major === 4 && (minor < 5 || minor === 20))) return null;
-  return [major, minor];
+  const suffix = match[3]?.toLowerCase();
+  const aliasRank = !suffix ? 2 : suffix === "latest" ? 1 : 0;
+  return [major, minor, aliasRank, isDefault ? 1 : 0];
 };
 
-// Picks the newest frontier Grok release the account lists, else the server's
-// default, else grok-build, else the first listed model.
+const beats = (
+  a: [number, number, number, number],
+  b: [number, number, number, number],
+) => {
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i]! > b[i]!;
+  return false;
+};
+
+// Picks the newest frontier Grok release the account lists (ranking unpinned
+// IDs and -latest ahead of dated snapshots), else the server's default, else
+// grok-build, else the first listed model.
 const choose = (models: GrokModel[]) => {
   let best: GrokModel | undefined;
-  let bestVersion: [number, number] | null = null;
+  let bestRank: [number, number, number, number] | null = null;
   for (const model of models) {
-    const version = frontierVersion(model.id);
-    if (
-      version &&
-      (!bestVersion ||
-        version[0] > bestVersion[0] ||
-        (version[0] === bestVersion[0] && version[1] > bestVersion[1]))
-    ) {
+    const rank = frontierRank(model.id, model.isDefault);
+    if (rank && (!bestRank || beats(rank, bestRank))) {
       best = model;
-      bestVersion = version;
+      bestRank = rank;
     }
   }
   return (
@@ -91,9 +100,9 @@ export class Grok {
     };
   }
 
-  private async save(tokens: GrokTokens) {
-    this.tokens = tokens;
+  private async save(tokens: GrokTokens, session: number) {
     await writeSealed(this.file, tokens);
+    if (session === this.session) this.tokens = tokens;
   }
 
   // Shows a code to enter at xAI and waits until it is entered, it expires,
@@ -134,10 +143,12 @@ export class Grok {
           intervalSeconds += slowDownStepSeconds;
           continue;
         }
+        await writeSealed(this.file, result.tokens);
+        if (attempt !== this.attempt || stop.signal.aborted) return;
         this.session += 1;
         this.refreshing = null;
         this.models = null;
-        await this.save(result.tokens);
+        this.tokens = result.tokens;
         return;
       }
       if (!stop.signal.aborted) throw new Error("The Grok code expired.");
@@ -173,7 +184,8 @@ export class Grok {
     const refresh: Promise<GrokTokens> = refreshTokens(tokens)
       .then(async (next) => {
         if (session !== this.session) throw signedOut;
-        await this.save(next);
+        await this.save(next, session);
+        if (session !== this.session) throw signedOut;
         return next;
       })
       .catch(async (error: unknown) => {
@@ -200,9 +212,9 @@ export class Grok {
     signedOut();
     const models = this.models ?? (await listModels(tokens, signal));
     signedOut();
-    this.models = models;
     const chosen = choose(models);
     if (!chosen) throw new Error("This Grok account offers no models.");
+    this.models = models;
     return grokModel(tokens, chosen, cacheKey);
   }
 }

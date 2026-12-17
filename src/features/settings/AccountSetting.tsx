@@ -94,12 +94,12 @@ export const AccountSetting = ({
         account.signedIn || waiting ? (
           <Button
             onClick={() => {
-              attempt.current += 1;
+              const mine = (attempt.current += 1);
               setStarting(false);
               setError(null);
-              void onSignOut().catch((failure: unknown) =>
-                setError(messageOf(failure)),
-              );
+              void onSignOut().catch((failure: unknown) => {
+                if (mine === attempt.current) setError(messageOf(failure));
+              });
             }}
             size="sm"
             variant="ghost"

@@ -506,7 +506,13 @@ export const Sidebar = ({
                   </MenuItem>
                 ) : null}
                 {grokSignedIn ? (
-                  <MenuItem onClick={() => void bridge.signOutGrok()}>
+                  <MenuItem
+                    onClick={() =>
+                      void bridge
+                        .signOutGrok()
+                        .catch((error: unknown) => toastError(messageOf(error)))
+                    }
+                  >
                     <LogOut aria-hidden size={16} strokeWidth={1.5} />
                     Sign out of Grok
                   </MenuItem>

@@ -8,6 +8,7 @@ import { generateText, tool } from "ai";
 import { mock as bunMock } from "bun:test";
 import { z } from "zod";
 
+let failWrite = false;
 // Keep sealed credential files as plain JSON so tests never touch the OS keyring.
 bunMock.module("./seal", () => ({
   appSealed: async () => [],
@@ -22,6 +23,7 @@ bunMock.module("./seal", () => ({
   sealedFiles: async () => [],
   unseal: async <T>(saved: Buffer) => JSON.parse(saved.toString("utf8")) as T,
   writeSealed: async (file: string, value: unknown) => {
+    if (failWrite) throw new Error("keychain locked");
     await writeFile(file, JSON.stringify(value));
   },
 }));
@@ -29,8 +31,10 @@ bunMock.module("./seal", () => ({
 const { Chatgpt } = await import("./chatgpt");
 const { Grok } = await import("./grok");
 const { OwnModels } = await import("./ownModels");
-const { RefreshRefused } = await import("./codex");
-const { pollLogin, refreshTokens, startLogin } = await import("./xai");
+const { chatgptModel, RefreshRefused } = await import("./codex");
+const { fallback } = await import("./fallback");
+const { grokModel, pollLogin, refreshTokens, startLogin } =
+  await import("./xai");
 
 const dirs: string[] = [];
 const tempDir = async () => {
@@ -40,6 +44,7 @@ const tempDir = async () => {
 };
 
 afterEach(async () => {
+  failWrite = false;
   mock.restoreAll();
   while (dirs.length) await rm(dirs.pop()!, { force: true, recursive: true });
 });
@@ -151,6 +156,8 @@ test("Grok signs in via device code, picks the newest frontier model, and stream
           data: [
             { api_backend: "responses", id: "grok-composer-2.5-fast" },
             { api_backend: "responses", id: "grok-4.20-0309" },
+            { api_backend: "responses", id: "grok-4.7-0115" },
+            { api_backend: "responses", id: "grok-4.7-latest" },
             { api_backend: "image", id: "grok-imagine-image" },
             {
               api_backend: "responses",
@@ -267,6 +274,12 @@ test("Grok signs in via device code, picks the newest frontier model, and stream
             toolName: "ping",
             type: "tool-result",
           },
+          {
+            output: { type: "content", value: [] },
+            toolCallId: "call_2",
+            toolName: "ping",
+            type: "tool-result",
+          },
         ],
         role: "tool",
       },
@@ -304,8 +317,11 @@ test("Grok signs in via device code, picks the newest frontier model, and stream
   const serializedInput = JSON.stringify(input);
   assert.ok(!serializedInput.includes("rs_foreign"));
   assert.ok(serializedInput.includes('"role":"system"'));
-  const callOutput = input.find((item) => item.type === "function_call_output");
-  assert.equal(callOutput?.output, "(see attached media)");
+  const callOutputs = input.filter(
+    (item) => item.type === "function_call_output",
+  );
+  assert.equal(callOutputs[0]?.output, "(see attached media)");
+  assert.equal(callOutputs[1]?.output, "");
   assert.ok(serializedInput.includes("data:image/png;base64,iVBORw0KGgo="));
 });
 
@@ -405,4 +421,257 @@ test("OwnModels appends grok when loading an existing list without it", async ()
     own.bots().map((e) => (typeof e === "string" ? e : e.id)),
     ["grok", "local-1", "chatgpt"],
   );
+});
+
+test("Grok does not cache empty model lists and stays signed out when sealing fails", async () => {
+  const dir = await tempDir();
+  const file = join(dir, "grok.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      access: "tok",
+      email: "u@x.ai",
+      expiresAt: Date.now() + 60 * 60_000,
+      refresh: "ref",
+      tokenEndpoint: "https://auth.x.ai/oauth2/token",
+      userId: "u-1",
+    }),
+  );
+  let calls = 0;
+  mock.method(globalThis, "fetch", async () => {
+    calls += 1;
+    return jsonResponse({
+      data: calls === 1 ? [] : [{ api_backend: "responses", id: "grok-4.7" }],
+    });
+  });
+  const grok = new Grok(file, () => {});
+  await grok.load();
+  await assert.rejects(() => grok.model("bot-1"), /offers no models/i);
+  const chosen = await grok.model("bot-1");
+  assert.equal(chosen.model.modelId, "grok-4.7");
+  assert.equal(calls, 2);
+
+  mock.restoreAll();
+  failWrite = true;
+  const file2 = join(dir, "grok2.json");
+  mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (url.endsWith("openid-configuration"))
+      return jsonResponse({
+        device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
+        token_endpoint: "https://auth.x.ai/oauth2/token",
+      });
+    if (url.endsWith("/device/code"))
+      return jsonResponse({
+        device_code: "d",
+        expires_in: 60,
+        interval: 0.01,
+        user_code: "CODE-1",
+        verification_uri: "https://accounts.x.ai/oauth2/device",
+      });
+    return jsonResponse({
+      access_token: "a",
+      expires_in: 3600,
+      id_token: jwt({ email: "u@x.ai", sub: "u-1" }),
+      refresh_token: "r",
+    });
+  });
+  const grok2 = new Grok(file2, () => {});
+  await assert.rejects(() => grok2.signIn(), /keychain locked/);
+  assert.equal(grok2.state().signedIn, false);
+});
+
+test("Grok reasoning is tagged and stripped when falling back to ChatGPT", async () => {
+  let chatgptCalls = 0;
+  let chatgptBody: Record<string, unknown> | null = null;
+  mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url.startsWith("https://chatgpt.com/")) {
+        chatgptCalls += 1;
+        if (chatgptCalls === 1) return new Response("busy", { status: 429 });
+        chatgptBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return sse([
+          {
+            response: {
+              created_at: 1_700_000_000,
+              id: "resp_c",
+              model: "gpt-6.3-astra",
+              status: "in_progress",
+            },
+            type: "response.created",
+          },
+          {
+            item: {
+              content: [],
+              id: "msg_c",
+              role: "assistant",
+              status: "in_progress",
+              type: "message",
+            },
+            output_index: 0,
+            type: "response.output_item.added",
+          },
+          {
+            content_index: 0,
+            delta: "from chatgpt",
+            item_id: "msg_c",
+            output_index: 0,
+            type: "response.output_text.delta",
+          },
+          {
+            response: {
+              created_at: 1_700_000_000,
+              id: "resp_c",
+              incomplete_details: null,
+              model: "gpt-6.3-astra",
+              output: [],
+              status: "completed",
+              usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
+            },
+            type: "response.completed",
+          },
+        ]);
+      }
+      return sse([
+        {
+          response: {
+            created_at: 1_700_000_000,
+            id: "resp_g",
+            model: "grok-4.7",
+            status: "in_progress",
+          },
+          type: "response.created",
+        },
+        {
+          item: {
+            encrypted_content: "grok_enc_blob",
+            id: "rs_grok",
+            summary: [],
+            type: "reasoning",
+          },
+          output_index: 0,
+          type: "response.output_item.added",
+        },
+        {
+          delta: "thinking",
+          item_id: "rs_grok",
+          output_index: 0,
+          summary_index: 0,
+          type: "response.reasoning_summary_text.delta",
+        },
+        {
+          item: {
+            encrypted_content: "grok_enc_blob",
+            id: "rs_grok",
+            summary: [{ text: "thinking", type: "summary_text" }],
+            type: "reasoning",
+          },
+          output_index: 0,
+          type: "response.output_item.done",
+        },
+        {
+          item: {
+            content: [],
+            id: "msg_g",
+            role: "assistant",
+            status: "in_progress",
+            type: "message",
+          },
+          output_index: 1,
+          type: "response.output_item.added",
+        },
+        {
+          content_index: 0,
+          delta: "from grok",
+          item_id: "msg_g",
+          output_index: 1,
+          type: "response.output_text.delta",
+        },
+        {
+          response: {
+            created_at: 1_700_000_000,
+            id: "resp_g",
+            incomplete_details: null,
+            model: "grok-4.7",
+            output: [],
+            status: "completed",
+            usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
+          },
+          type: "response.completed",
+        },
+      ]);
+    },
+  );
+
+  const combined = await fallback(
+    [
+      {
+        model: () =>
+          chatgptModel(
+            { access: "c", accountId: "a" },
+            {
+              compactAt: null,
+              contextWindow: 400_000,
+              effort: "medium",
+              id: "gpt-6.3-astra",
+            },
+            "bot-1",
+          ),
+        name: "ChatGPT",
+      },
+      {
+        model: () =>
+          grokModel(
+            { access: "g", email: "u@x.ai", userId: "u" },
+            {
+              contextWindow: 500_000,
+              effort: "high",
+              id: "grok-4.7",
+              isDefault: true,
+              quickEffort: "low",
+            },
+            "bot-1",
+          ),
+        name: "Grok",
+      },
+    ],
+    new AbortController().signal,
+    () => 1,
+  );
+
+  const first = await generateText({
+    maxRetries: 0,
+    model: combined.model,
+    prompt: "hi",
+  });
+  assert.equal(first.text, "from grok");
+  const kept = combined.keep!(first.response.messages);
+  assert.ok(!JSON.stringify(kept).includes("grok_enc_blob"));
+
+  // Even unstripped in-memory messages must not send Grok's reasoning to ChatGPT.
+  const second = await generateText({
+    maxRetries: 0,
+    messages: [
+      { content: "hi", role: "user" },
+      ...first.response.messages,
+      { content: "next", role: "user" },
+    ],
+    model: combined.model,
+  });
+  assert.equal(second.text, "from chatgpt");
+  assert.ok(!JSON.stringify(chatgptBody!.input).includes("grok_enc_blob"));
+  assert.ok(!JSON.stringify(chatgptBody!.input).includes("rs_grok"));
 });

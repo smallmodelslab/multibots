@@ -432,9 +432,13 @@ const reasoningItemId = (meta: unknown) => {
   return nonEmpty(openai?.itemId);
 };
 
+const tagGrok = <M extends Record<string, unknown> | undefined>(meta: M) =>
+  ({ ...meta, grok: { owned: true } }) as M & { grok: { owned: true } };
+
 // Streamed Responses calls for Grok's proxy: strips provider-executed tools
-// and encrypted reasoning from other providers, and lifts file parts out of
-// tool results into a following user message (the proxy takes string outputs).
+// and encrypted reasoning from other providers, tags Grok's own reasoning so
+// ChatGPT drops it on fallback, and lifts file parts out of tool results into
+// a following user message (the proxy takes string outputs).
 const grokMiddleware = (
   ownedReasoning: Set<string>,
 ): LanguageModelMiddleware => {
@@ -466,15 +470,18 @@ const grokMiddleware = (
           if (part.type !== "tool-result" || part.output.type !== "content")
             return part;
           const text: string[] = [];
+          let hasFile = false;
           for (const piece of part.output.value)
             if (piece.type === "text") text.push(piece.text);
-            else if (piece.type === "file") files.push(piece);
+            else if (piece.type === "file") {
+              hasFile = true;
+              files.push(piece);
+            }
           return {
             ...part,
             output: {
               type: "text" as const,
-              value:
-                text.join("\n") || (files.length ? "(see attached media)" : ""),
+              value: text.join("\n") || (hasFile ? "(see attached media)" : ""),
             },
           };
         });
@@ -496,8 +503,14 @@ const grokMiddleware = (
                 part.type === "reasoning-start" ||
                 part.type === "reasoning-delta" ||
                 part.type === "reasoning-end"
-              )
+              ) {
                 remember(part.providerMetadata);
+                controller.enqueue({
+                  ...part,
+                  providerMetadata: tagGrok(part.providerMetadata),
+                });
+                return;
+              }
               if (part.type !== "raw") controller.enqueue(part);
               else {
                 const error = grokError(part.rawValue);
@@ -515,9 +528,17 @@ const grokMiddleware = (
         params.abortSignal,
         grokError,
       );
-      for (const part of answer.content)
-        if (part.type === "reasoning") remember(part.providerMetadata);
-      return answer;
+      return {
+        ...answer,
+        content: answer.content.map((part) => {
+          if (part.type !== "reasoning") return part;
+          remember(part.providerMetadata);
+          return {
+            ...part,
+            providerMetadata: tagGrok(part.providerMetadata),
+          };
+        }),
+      };
     },
   };
 };

@@ -581,6 +581,7 @@ export const serve = async (again: string[]) => {
           : methods[method]
       ) as ((...args: unknown[]) => unknown) | undefined;
       if (!run) throw new Error(`The runtime has no ${method}.`);
+      asking = client;
       const result = (await run(...args)) ?? null;
       send(client.socket, {
         id,
@@ -1248,8 +1249,18 @@ export const serve = async (again: string[]) => {
     cancelConnectModel: (attempt) => own.cancelConnect(attempt) as never,
     disconnectModel: (id) =>
       tracked("disconnect-model", () => own.disconnect(id)) as never,
-    orderModels: (list, order) =>
-      tracked("order-models", () => own.order(list, order)) as never,
+    orderModels: (list, order) => {
+      const legacy = (asking?.protocol ?? protocol) < 7;
+      let next = order;
+      if (list === "bots" && legacy && !order.includes("grok")) {
+        const at = own.bots().indexOf("grok");
+        if (at >= 0) {
+          next = [...order];
+          next.splice(Math.min(at, next.length), 0, "grok");
+        }
+      }
+      return tracked("order-models", () => own.order(list, next)) as never;
+    },
     setComposioKey: (key) =>
       tracked("composio-key", () => plugins.setKey(key)) as never,
     plugins: (query) => plugins.plugins(query) as never,
