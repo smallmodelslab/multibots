@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import type {
-  ChatgptState,
+  AccountState,
+  BuiltInModel,
   OwnModel,
   OwnModelKind,
   OwnModelsState,
@@ -213,15 +214,17 @@ const other = { speech: "transcription", transcription: "speech" } as const;
 // voice order. Each order shows at once while it is saved.
 export const ModelOrders = ({
   chatgpt,
+  grok,
   ownModels,
 }: {
-  chatgpt: ChatgptState;
+  chatgpt: AccountState;
+  grok: AccountState;
   ownModels: OwnModelsState;
 }) => {
   // A runtime of a release before has no list for images or videos.
   const { bots, images = [], videos = [], voice } = ownModels;
-  const idOf = (entry: OwnModel | "chatgpt") =>
-    entry === "chatgpt" ? entry : entry.id;
+  const idOf = (entry: OwnModel | BuiltInModel) =>
+    typeof entry === "string" ? entry : entry.id;
   const chat = usePendingOrder(bots.map(idOf), (next) =>
     bridge.orderModels("bots", next),
   );
@@ -242,13 +245,18 @@ export const ModelOrders = ({
   );
   const orderOf = (ids: string[]) =>
     ids.map((id) => byId.get(id)).filter((entry) => entry !== undefined);
-  const voiceOrder = orderOf(voices.order);
+  const voiceOrder = orderOf(voices.order) as (OwnModel | "chatgpt")[];
   const ownVoice = voiceOrder.filter((entry) => entry !== "chatgpt");
-  const fromChatgpt = (detail: string): Source => ({
-    detail: chatgpt.signedIn ? detail : "Not signed in, skipped",
-    id: "chatgpt",
-    name: "ChatGPT",
-    skipped: !chatgpt.signedIn,
+  const fromAccount = (
+    id: BuiltInModel,
+    name: string,
+    account: AccountState,
+    detail: string,
+  ): Source => ({
+    detail: account.signedIn ? detail : "Not signed in, skipped",
+    id,
+    name,
+    skipped: !account.signedIn,
   });
   const fromOwn = (model: OwnModel, missing?: string): Source => ({
     detail: missing ?? hostOf(model.address),
@@ -266,7 +274,12 @@ export const ModelOrders = ({
           lacking ? `Needs a ${other[kind]} model too` : undefined,
         ),
       );
-    const voiceOfChatgpt = fromChatgpt("ChatGPT's voice");
+    const voiceOfChatgpt = fromAccount(
+      "chatgpt",
+      "ChatGPT",
+      chatgpt,
+      "ChatGPT's voice",
+    );
     return voiceOrder[0] === "chatgpt"
       ? [voiceOfChatgpt, ...models]
       : [...models, voiceOfChatgpt];
@@ -275,7 +288,7 @@ export const ModelOrders = ({
   const saveVoice = (kind: Voice) => (ids: string[]) => {
     const reordered = ids.filter((id) => id !== "chatgpt");
     let at = 0;
-    const own = orderOf(voices.latest())
+    const own = (orderOf(voices.latest()) as (OwnModel | "chatgpt")[])
       .filter((entry) => entry !== "chatgpt")
       .map((model) => (model.kind === kind ? reordered[at++]! : model.id));
     voices.save(
@@ -285,13 +298,20 @@ export const ModelOrders = ({
   const allOf = (ids: string[]) =>
     orderOf(ids).map((entry) =>
       entry === "chatgpt"
-        ? fromChatgpt(chatgpt.email ?? "Signed in")
-        : fromOwn(entry),
+        ? fromAccount(
+            "chatgpt",
+            "ChatGPT",
+            chatgpt,
+            chatgpt.email ?? "Signed in",
+          )
+        : entry === "grok"
+          ? fromAccount("grok", "Grok", grok, grok.email ?? "Signed in")
+          : fromOwn(entry),
     );
   return (
     <>
       <Capability
-        empty="Sign in to ChatGPT or add a chat model."
+        empty="Sign in to ChatGPT or Grok, or add a chat model."
         label="Chat"
         save={chat.save}
         sources={allOf(chat.order)}

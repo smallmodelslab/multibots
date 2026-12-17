@@ -1,4 +1,4 @@
-import type { ChatgptState } from "@wrkrsh/multibots-runtime";
+import type { AccountState } from "@wrkrsh/multibots-runtime";
 import {
   chatgptModel,
   codex,
@@ -18,7 +18,7 @@ import { readSealed, removeSealed, writeSealed } from "./seal";
 import { startVoiceCall } from "./voice";
 
 // The model bots run on where the account offers it; else its best.
-const preferred = "gpt-6.1-terra";
+const preferred = "gpt-6.3-astra";
 
 // This computer's ChatGPT sign-in, which its bots run on. It stays on this
 // computer: another computer signs in for itself, since a refresh token
@@ -44,7 +44,7 @@ export class Chatgpt {
     this.tokens = await readSealed<Tokens>(this.file);
   }
 
-  state(): ChatgptState {
+  state(): AccountState {
     return {
       email: this.tokens?.email ?? null,
       signedIn: Boolean(this.tokens),

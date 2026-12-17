@@ -187,7 +187,8 @@ export const App = () => {
             hosts={state.hosts}
             listed={others.bots}
             pane={pane}
-            signedIn={state.chatgpt.signedIn}
+            chatgptSignedIn={state.chatgpt.signedIn}
+            grokSignedIn={state.grok.signedIn}
             update={state.update}
             user={state.user}
           />

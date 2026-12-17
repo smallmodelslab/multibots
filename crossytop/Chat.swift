@@ -245,6 +245,10 @@ struct Conversation: View {
                 store.action("settings")
                 store.perform { try await store.rpc("signIn") }
               }.buttonStyle(.borderedProminent)
+              Button("Sign In with Grok") {
+                store.action("settings")
+                store.perform { try await store.rpc("signInGrok") }
+              }
               Button("Use My Own Model…") { store.action("settings") }
             }.controlSize(.large).padding(.top, 4)
           } else {

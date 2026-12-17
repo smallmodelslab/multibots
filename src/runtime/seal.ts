@@ -339,6 +339,7 @@ export const sealedFiles = async (home: string) => {
   );
   return [
     "chatgpt.json",
+    "grok.json",
     "multiwork.json",
     "own-models.json",
     "pairing.json",

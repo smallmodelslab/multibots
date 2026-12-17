@@ -11,7 +11,7 @@ import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 // update, and one of an older one than the runtime's `minimum` is too old.
 // A feature doesn't raise it: runtimes and GUIs say what they can do by name
 // (`can`).
-export const protocol = 6;
+export const protocol = 7;
 
 // What every runtime that takes features can do: their commands and cards,
 // a message from one bot to another, and the folder all the bots share.
@@ -154,8 +154,8 @@ export type Host = {
   // How many bots it holds now, running or in a voice chat: a bot's next
   // run goes to the server holding the fewest.
   running: number;
-  // What its bots run on first: ChatGPT, or the id of a model the user
-  // hosts; null while it has neither, and its bots cannot answer.
+  // What its bots run on first: ChatGPT, Grok, or the id of a model the user
+  // hosts; null while it has none, and its bots cannot answer.
   model: string | null;
   // What its voice chats run on: ChatGPT's voice mode, or the user's own
   // transcription and speech models with the voices the first speech
@@ -780,7 +780,7 @@ export type Change = {
   feature?: string;
 };
 
-export type ChatgptState = {
+export type AccountState = {
   signedIn: boolean;
   email: string | null;
   // A sign-in waiting for its code to be entered.
@@ -788,12 +788,13 @@ export type ChatgptState = {
 };
 
 // The models this computer's user hosts, each a server behind an
-// OpenAI-style API, in lists with ChatGPT's place ("chatgpt") among them:
-// the bots' models, which bots try in order; the voice's transcription and
-// speech models; and those that make images and videos for the bots, tried in
-// order, without ChatGPT for videos, as it makes none. A voice chat runs on ChatGPT's voice when it comes
-// first, else on the user's models once there is one of each kind, which
-// hearing and speaking each try in order.
+// OpenAI-style API, in lists with ChatGPT's place ("chatgpt") — and Grok's
+// ("grok") for bots — among them: the bots' models, which bots try in order;
+// the voice's transcription and speech models; and those that make images and
+// videos for the bots, tried in order, without ChatGPT for videos, as it makes
+// none. A voice chat runs on ChatGPT's voice when it comes first, else on the
+// user's models once there is one of each kind, which hearing and speaking each
+// try in order.
 export type ModelList = "bots" | "voice" | "images" | "videos";
 export type OwnModelKind =
   | "bots"
@@ -807,7 +808,13 @@ export type OwnModel = {
   model: string;
   address: string;
 };
-export type OwnModelsState = Record<ModelList, (OwnModel | "chatgpt")[]>;
+export type BuiltInModel = "chatgpt" | "grok";
+export type OwnModelsState = {
+  bots: (OwnModel | BuiltInModel)[];
+  voice: (OwnModel | "chatgpt")[];
+  images: (OwnModel | "chatgpt")[];
+  videos: (OwnModel | "chatgpt")[];
+};
 // The context window a chat model is taken to have when neither the user
 // nor its server says.
 export const defaultContextWindow = 128_000;
@@ -899,7 +906,8 @@ export type RuntimeState = {
   user: string;
   // This computer first.
   hosts: Host[];
-  chatgpt: ChatgptState;
+  chatgpt: AccountState;
+  grok: AccountState;
   ownModels: OwnModelsState;
   plugins: PluginsState;
   pairing: PairingState;
@@ -937,6 +945,8 @@ export type Runtime = {
   setServer: (on: boolean) => void;
   signIn: () => void;
   signOut: () => void;
+  signInGrok: () => void;
+  signOutGrok: () => void;
   // Takes another computer's pairing code, or makes a new one (null).
   pair: (code: string | null) => void;
   // Turns Multibots Cloud on for the user's computers, with an invite and the
@@ -960,7 +970,8 @@ export type Runtime = {
   ) => string;
   cancelConnectModel: (attempt: string) => void;
   disconnectModel: (id: string) => void;
-  // A list of models in a new order, by id ("chatgpt" for ChatGPT).
+  // A list of models in a new order, by id ("chatgpt" for ChatGPT, "grok" for
+  // Grok).
   orderModels: (list: ModelList, order: string[]) => void;
   // Checks a Composio key works before keeping it; an empty one removes it.
   setComposioKey: (key: string) => void;

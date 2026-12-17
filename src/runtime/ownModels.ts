@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type {
+  BuiltInModel,
   ModelList,
   OwnModelInput,
   OwnModelKind,
@@ -29,9 +30,19 @@ export type SpeechModel = Saved & { kind: "speech" } & Awaited<
 export type OwnModel =
   | (Saved & { kind: Exclude<OwnModelKind, "speech"> })
   | SpeechModel;
+type BotsEntry = OwnModel | BuiltInModel;
 type Entry = OwnModel | "chatgpt";
-// In the order they are tried; "chatgpt" is ChatGPT's place.
-type Lists = Record<ModelList, Entry[]>;
+// In the order they are tried; "chatgpt" and "grok" are the built-in accounts'
+// places (Grok runs chat alone).
+type Lists = {
+  bots: BotsEntry[];
+  images: Entry[];
+  videos: Entry[];
+  voice: Entry[];
+};
+
+const isBuiltIn = (entry: BotsEntry): entry is BuiltInModel =>
+  typeof entry === "string";
 
 const serverOf = (input: Pick<OwnModelInput, "address" | "key">) => ({
   baseUrl: baseUrlOf(input.address),
@@ -50,19 +61,10 @@ const windowOf = (typed: string) => {
   return tokens;
 };
 
-const idOf = (entry: Entry) => (entry === "chatgpt" ? entry : entry.id);
+const idOf = (entry: BotsEntry) => (isBuiltIn(entry) ? entry : entry.id);
 
 const listOf = (kind: OwnModelKind): ModelList =>
   kind === "transcription" || kind === "speech" ? "voice" : kind;
-
-// Every list, as `change` makes each.
-const each = <T>(lists: Lists, change: (list: Entry[]) => T) =>
-  ({
-    bots: change(lists.bots),
-    images: change(lists.images),
-    videos: change(lists.videos),
-    voice: change(lists.voice),
-  }) satisfies Record<ModelList, T>;
 
 // The models this computer's user hosts, in the order they are tried with
 // ChatGPT among them: the bots', the voice's, and those that make images and
@@ -70,7 +72,7 @@ const each = <T>(lists: Lists, change: (list: Entry[]) => T) =>
 // connects its own.
 export class OwnModels {
   private lists: Lists = {
-    bots: ["chatgpt"],
+    bots: ["chatgpt", "grok"],
     images: ["chatgpt"],
     videos: [],
     voice: ["chatgpt"],
@@ -92,13 +94,19 @@ export class OwnModels {
 
   async load() {
     const saved = await readSealed<{ models?: Partial<Lists> }>(this.file);
-    // One saved before images and videos had lists has neither.
-    this.lists = { ...this.lists, ...saved?.models };
+    const bots = saved?.models?.bots ?? this.lists.bots;
+    // One saved before images and videos had lists has neither; one saved
+    // before Grok support has no "grok" entry yet.
+    this.lists = {
+      ...this.lists,
+      ...saved?.models,
+      bots: bots.includes("grok") ? bots : [...bots, "grok"],
+    };
   }
 
   state(): OwnModelsState {
-    const of = (entry: Entry) =>
-      entry === "chatgpt"
+    const of = <E extends BotsEntry>(entry: E) =>
+      isBuiltIn(entry)
         ? entry
         : {
             address: entry.baseUrl,
@@ -106,7 +114,20 @@ export class OwnModels {
             kind: entry.kind,
             model: entry.model,
           };
-    return each(this.lists, (list) => list.filter(this.settled).map(of));
+    return {
+      bots: this.lists.bots
+        .filter(this.settled)
+        .map(of) as OwnModelsState["bots"],
+      images: this.lists.images
+        .filter(this.settled)
+        .map(of) as OwnModelsState["images"],
+      videos: this.lists.videos
+        .filter(this.settled)
+        .map(of) as OwnModelsState["videos"],
+      voice: this.lists.voice
+        .filter(this.settled)
+        .map(of) as OwnModelsState["voice"],
+    };
   }
 
   async served(address: string, key: string) {
@@ -143,10 +164,11 @@ export class OwnModels {
       const list = listOf(kind);
       this.unsettled.add(model.id);
       try {
-        await this.save({
-          ...this.lists,
-          [list]: [...this.lists[list], model],
-        });
+        await this.save(
+          list === "bots"
+            ? { ...this.lists, bots: [...this.lists.bots, model] }
+            : { ...this.lists, [list]: [...this.lists[list], model] },
+        );
         stop.signal.throwIfAborted();
       } catch (error) {
         // Cancelled while it was saved, or not saved: let go again.
@@ -168,13 +190,19 @@ export class OwnModels {
   }
 
   async disconnect(id: string) {
-    const keep = (entry: Entry) => entry === "chatgpt" || entry.id !== id;
-    await this.save(each(this.lists, (list) => list.filter(keep)));
+    const keep = <E extends BotsEntry>(entry: E) =>
+      isBuiltIn(entry) || entry.id !== id;
+    await this.save({
+      bots: this.lists.bots.filter(keep),
+      images: this.lists.images.filter(keep),
+      videos: this.lists.videos.filter(keep),
+      voice: this.lists.voice.filter(keep),
+    });
   }
 
   // A list in the order given; any it leaves out keep theirs, after it.
   async order(list: ModelList, ids: string[]) {
-    const rank = (entry: Entry) => {
+    const rank = (entry: BotsEntry) => {
       const at = ids.indexOf(idOf(entry));
       return at === -1 ? ids.length : at;
     };
@@ -195,8 +223,8 @@ export class OwnModels {
     return this.lists.bots.filter(this.settled);
   }
 
-  private readonly settled = (entry: Entry) =>
-    entry === "chatgpt" || !this.unsettled.has(entry.id);
+  private readonly settled = (entry: BotsEntry) =>
+    isBuiltIn(entry) || !this.unsettled.has(entry.id);
 
   // A chat model of the user's for a run: with the context window they
   // gave it, else the one its server says now, saved when it changes for
@@ -216,16 +244,19 @@ export class OwnModels {
     const latest =
       this.lists.bots.find(
         (entry): entry is OwnModel =>
-          entry !== "chatgpt" && entry.id === model.id,
+          !isBuiltIn(entry) && entry.id === model.id,
       ) ?? model;
     if (!said || said === latest.contextWindow) return ownChatModel(latest);
     const current = { ...latest, contextWindow: said };
-    const update = (entry: Entry) =>
-      entry !== "chatgpt" && entry.id === model.id ? current : entry;
+    const update = <E extends BotsEntry>(entry: E) =>
+      !isBuiltIn(entry) && entry.id === model.id ? (current as E) : entry;
     // Not saved, it still counts for this run.
-    await this.save(each(this.lists, (list) => list.map(update))).catch(
-      () => {},
-    );
+    await this.save({
+      bots: this.lists.bots.map(update),
+      images: this.lists.images.map(update),
+      videos: this.lists.videos.map(update),
+      voice: this.lists.voice.map(update),
+    }).catch(() => {});
     return ownChatModel(current);
   }
 

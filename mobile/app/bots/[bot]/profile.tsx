@@ -124,7 +124,7 @@ const ComputerTab = ({
       </Row>
       <Row>
         <Label>Model</Label>
-        <Value>{host.model ?? "Not signed in to ChatGPT"}</Value>
+        <Value>{host.model ?? "No model set up"}</Value>
       </Row>
     </Group>
     {detail.commands.length ? (

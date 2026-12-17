@@ -1,0 +1,408 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, mock, test } from "node:test";
+import { openai } from "@ai-sdk/openai";
+import { generateText, tool } from "ai";
+import { mock as bunMock } from "bun:test";
+import { z } from "zod";
+
+// Keep sealed credential files as plain JSON so tests never touch the OS keyring.
+bunMock.module("./seal", () => ({
+  appSealed: async () => [],
+  readSealed: async <T>(file: string) =>
+    readFile(file, "utf8").then(
+      (text) => JSON.parse(text) as T,
+      () => null,
+    ),
+  removeSealed: async (file: string) => {
+    await rm(file, { force: true });
+  },
+  sealedFiles: async () => [],
+  unseal: async <T>(saved: Buffer) => JSON.parse(saved.toString("utf8")) as T,
+  writeSealed: async (file: string, value: unknown) => {
+    await writeFile(file, JSON.stringify(value));
+  },
+}));
+
+const { Chatgpt } = await import("./chatgpt");
+const { Grok } = await import("./grok");
+const { OwnModels } = await import("./ownModels");
+const { RefreshRefused } = await import("./codex");
+const { pollLogin, refreshTokens, startLogin } = await import("./xai");
+
+const dirs: string[] = [];
+const tempDir = async () => {
+  const dir = await mkdtemp(join(tmpdir(), "multibots-grok-"));
+  dirs.push(dir);
+  return dir;
+};
+
+afterEach(async () => {
+  mock.restoreAll();
+  while (dirs.length) await rm(dirs.pop()!, { force: true, recursive: true });
+});
+
+const jwt = (payload: Record<string, unknown>) =>
+  `eyJhbGciOiJFUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
+
+const jsonResponse = (body: unknown, status = 200, extra?: HeadersInit) =>
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", ...extra },
+    status,
+  });
+
+const sse = (events: unknown[]) =>
+  new Response(
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+
+test("Chatgpt prefers gpt-6.3-astra when the account lists it", async () => {
+  const dir = await tempDir();
+  const file = join(dir, "chatgpt.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      access: "tok",
+      accountId: "acct-1",
+      email: "a@example.com",
+      expiresAt: Date.now() + 60 * 60_000,
+      refresh: "ref",
+    }),
+  );
+  mock.method(globalThis, "fetch", async () =>
+    jsonResponse({
+      models: [
+        {
+          context_window: 200_000,
+          default_reasoning_level: "medium",
+          priority: 1,
+          slug: "gpt-6.1-terra",
+          visibility: "list",
+        },
+        {
+          context_window: 400_000,
+          default_reasoning_level: "high",
+          priority: 2,
+          slug: "gpt-6.3-astra",
+          visibility: "list",
+        },
+      ],
+    }),
+  );
+
+  const chatgpt = new Chatgpt(file, () => {});
+  await chatgpt.load();
+  const chosen = await chatgpt.model("bot-1");
+  assert.equal(chosen.model.modelId, "gpt-6.3-astra");
+  assert.equal(chosen.contextWindow, 400_000);
+});
+
+test("Grok signs in via device code, picks the newest frontier model, and streams with proxy headers", async () => {
+  const dir = await tempDir();
+  const file = join(dir, "grok.json");
+  let polls = 0;
+  let capturedBody: Record<string, unknown> | null = null;
+  let capturedHeaders: Headers | null = null;
+  const states: string[] = [];
+
+  mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url === "https://auth.x.ai/.well-known/openid-configuration")
+        return jsonResponse({
+          device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
+          token_endpoint: "https://auth.x.ai/oauth2/token",
+        });
+      if (url === "https://auth.x.ai/oauth2/device/code")
+        return jsonResponse({
+          device_code: "dev-1",
+          expires_in: 300,
+          interval: 0.01,
+          user_code: "ABCD-1234",
+          verification_uri: "https://accounts.x.ai/oauth2/device",
+        });
+      if (url === "https://auth.x.ai/oauth2/token") {
+        polls += 1;
+        if (polls === 1)
+          return jsonResponse({ error: "authorization_pending" }, 400);
+        return jsonResponse({
+          access_token: "opaque-access-token",
+          expires_in: 3600,
+          id_token: jwt({ email: "user@x.ai", sub: "u-42" }),
+          refresh_token: "ref-1",
+        });
+      }
+      if (url === "https://cli-chat-proxy.grok.com/v1/models") {
+        const h = new Headers(init?.headers);
+        assert.equal(h.get("authorization"), "Bearer opaque-access-token");
+        assert.equal(h.get("x-xai-token-auth"), "xai-grok-cli");
+        assert.equal(h.get("x-userid"), "u-42");
+        return jsonResponse({
+          data: [
+            { api_backend: "responses", id: "grok-composer-2.5-fast" },
+            { api_backend: "responses", id: "grok-4.20-0309" },
+            { api_backend: "image", id: "grok-imagine-image" },
+            {
+              api_backend: "responses",
+              context_window: 500_000,
+              id: "grok-4.7",
+              reasoning_efforts: [
+                { value: "low" },
+                { default: true, value: "high" },
+              ],
+              supports_reasoning_effort: true,
+            },
+            { api_backend: "responses", id: "grok-4.5" },
+          ],
+        });
+      }
+      if (url === "https://cli-chat-proxy.grok.com/v1/responses") {
+        capturedHeaders = new Headers(init?.headers);
+        capturedBody = JSON.parse(String(init?.body)) as Record<
+          string,
+          unknown
+        >;
+        return sse([
+          {
+            response: {
+              created_at: 1_700_000_000,
+              id: "resp_1",
+              model: "grok-4.7",
+              status: "in_progress",
+            },
+            type: "response.created",
+          },
+          {
+            item: {
+              content: [],
+              id: "msg_1",
+              role: "assistant",
+              status: "in_progress",
+              type: "message",
+            },
+            output_index: 0,
+            type: "response.output_item.added",
+          },
+          {
+            content_index: 0,
+            delta: "Hello from Grok",
+            item_id: "msg_1",
+            output_index: 0,
+            type: "response.output_text.delta",
+          },
+          {
+            response: {
+              created_at: 1_700_000_000,
+              id: "resp_1",
+              incomplete_details: null,
+              model: "grok-4.7",
+              output: [],
+              status: "completed",
+              usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
+            },
+            type: "response.completed",
+          },
+        ]);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  );
+
+  const grok = new Grok(file, () => {
+    const s = grok.state();
+    if (s.pending) states.push(`pending:${s.pending.code}`);
+    else if (s.signedIn) states.push(`signedIn:${s.email}`);
+  });
+  await grok.signIn();
+  assert.deepEqual(states, ["pending:ABCD-1234", "signedIn:user@x.ai"]);
+  assert.equal(polls, 2);
+
+  const chosen = await grok.model("bot-9");
+  assert.equal(chosen.model.modelId, "grok-4.7");
+  assert.equal(chosen.contextWindow, 500_000);
+
+  const reply = await generateText({
+    messages: [
+      {
+        content: [
+          {
+            providerOptions: { openai: { itemId: "rs_foreign" } },
+            text: "from chatgpt",
+            type: "reasoning",
+          },
+          { text: "earlier", type: "text" },
+          {
+            input: {},
+            toolCallId: "call_1",
+            toolName: "ping",
+            type: "tool-call",
+          },
+        ],
+        role: "assistant",
+      },
+      {
+        content: [
+          {
+            output: {
+              type: "content",
+              value: [
+                {
+                  data: { data: "iVBORw0KGgo=", type: "data" },
+                  mediaType: "image/png",
+                  type: "file",
+                },
+              ],
+            },
+            toolCallId: "call_1",
+            toolName: "ping",
+            type: "tool-result",
+          },
+        ],
+        role: "tool",
+      },
+      { content: "hi", role: "user" },
+    ],
+    model: chosen.model,
+    providerOptions: chosen.providerOptions,
+    system: "You are helpful.",
+    tools: {
+      ping: tool({
+        description: "ping",
+        execute: async () => "pong",
+        inputSchema: z.object({}),
+      }),
+      web_search: openai.tools.webSearch({}),
+    },
+  });
+
+  assert.equal(reply.text, "Hello from Grok");
+  assert.equal(capturedHeaders!.get("x-grok-model-override"), "grok-4.7");
+  assert.equal(capturedHeaders!.get("x-grok-conv-id"), "bot-9");
+  assert.equal(capturedHeaders!.get("x-xai-token-auth"), "xai-grok-cli");
+  assert.equal(capturedBody!.store, false);
+  assert.deepEqual(capturedBody!.reasoning, {
+    effort: "high",
+    summary: "auto",
+  });
+  assert.equal(capturedBody!.prompt_cache_key, "bot-9");
+  const tools = capturedBody!.tools as { type: string; name?: string }[];
+  assert.deepEqual(
+    tools.map((t) => t.name ?? t.type),
+    ["ping"],
+  );
+  const input = capturedBody!.input as Record<string, unknown>[];
+  const serializedInput = JSON.stringify(input);
+  assert.ok(!serializedInput.includes("rs_foreign"));
+  assert.ok(serializedInput.includes('"role":"system"'));
+  const callOutput = input.find((item) => item.type === "function_call_output");
+  assert.equal(callOutput?.output, "(see attached media)");
+  assert.ok(serializedInput.includes("data:image/png;base64,iVBORw0KGgo="));
+});
+
+test("Grok rejects untrusted OAuth discovery URLs and keeps sessions on transient refresh errors", async () => {
+  mock.method(globalThis, "fetch", async () =>
+    jsonResponse({
+      device_authorization_endpoint: "https://evil.example/device",
+      token_endpoint: "https://auth.x.ai/oauth2/token",
+    }),
+  );
+  await assert.rejects(() => startLogin(), /untrusted/i);
+
+  mock.restoreAll();
+  mock.method(globalThis, "fetch", async () =>
+    jsonResponse({ error: "slow_down" }, 400),
+  );
+  assert.deepEqual(
+    await pollLogin({
+      deviceCode: "d",
+      tokenEndpoint: "https://auth.x.ai/oauth2/token",
+    }),
+    { status: "slow_down" },
+  );
+
+  mock.restoreAll();
+  const baseTokens = {
+    access: "old",
+    email: "keep@x.ai",
+    expiresAt: Date.now() - 1_000,
+    refresh: "ref-1",
+    tokenEndpoint: "https://auth.x.ai/oauth2/token",
+    userId: "u-1",
+  };
+
+  // Cloudflare 403 challenge must not sign the user out.
+  mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response("<html>challenge</html>", {
+        headers: { "cf-mitigated": "challenge", "content-type": "text/html" },
+        status: 403,
+      }),
+  );
+  await assert.rejects(
+    () => refreshTokens(baseTokens),
+    (error: unknown) => !(error instanceof RefreshRefused),
+  );
+
+  // Terminal invalid_grant throws RefreshRefused and signs Grok out.
+  mock.restoreAll();
+  const dir = await tempDir();
+  const file = join(dir, "grok.json");
+  await writeFile(file, JSON.stringify(baseTokens));
+  mock.method(globalThis, "fetch", async () =>
+    jsonResponse({ error: "invalid_grant" }, 400),
+  );
+  const grok = new Grok(file, () => {});
+  await grok.load();
+  await assert.rejects(() => grok.model("bot-1"), /signed this computer out/i);
+  assert.equal(grok.state().signedIn, false);
+});
+
+test("OwnModels appends grok when loading an existing list without it", async () => {
+  const dir = await tempDir();
+  const file = join(dir, "own-models.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      models: {
+        bots: [
+          "chatgpt",
+          {
+            baseUrl: "http://localhost:8000/v1",
+            contextWindow: 32_768,
+            id: "local-1",
+            key: null,
+            kind: "bots",
+            model: "qwen",
+            window: null,
+          },
+        ],
+        images: ["chatgpt"],
+        videos: [],
+        voice: ["chatgpt"],
+      },
+    }),
+  );
+  const own = new OwnModels(file, () => {});
+  await own.load();
+  assert.deepEqual(
+    own.bots().map((e) => (typeof e === "string" ? e : e.id)),
+    ["chatgpt", "local-1", "grok"],
+  );
+  await own.order("bots", ["grok", "local-1", "chatgpt"]);
+  assert.deepEqual(
+    own.bots().map((e) => (typeof e === "string" ? e : e.id)),
+    ["grok", "local-1", "chatgpt"],
+  );
+});

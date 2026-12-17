@@ -337,8 +337,7 @@ const ComputerTab = ({
             {host.self ? `${host.name} (this computer)` : host.name}
           </span>
           <span className="pl-3.5 text-muted-foreground">
-            {host.os},{" "}
-            {host.model ? `on ${host.model}` : "not signed in to ChatGPT"}
+            {host.os}, {host.model ? `on ${host.model}` : "no model set up"}
           </span>
         </div>
       </Section>

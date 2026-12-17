@@ -1,12 +1,12 @@
 # Multibots
 
-Bots that run on your own computers, on your ChatGPT subscription or models
-you host. An open alternative to Grok Bot: each bot has a conversation, routines that wake it on
+Bots that run on your own computers, on your ChatGPT or Grok subscription or
+models you host. An open alternative to Grok Bot: each bot has a conversation, routines that wake it on
 a schedule, when their webhook is called, or when an app or a web page changes, a library of the files it keeps, and the computer it runs on.
 
 No service of ours runs the bots. Any of the user's computers running
 Multibots can be a server, which keeps a copy of every bot and runs them with
-its own ChatGPT sign-in or the models it connects; Settings turns server mode
+its own ChatGPT or Grok sign-in or the models it connects; Settings turns server mode
 off on the rest, which then only show the bots, as the phone does. Computers
 find each other over Tailscale and talk directly, so a laptop chats with the
 bots its always-on desktops run, and they run their routines while it sleeps.
@@ -56,7 +56,8 @@ The links always give the newest release. Each installer's SHA-256 is in the
 Then, as the [install guide](https://multibots.ca/docs/) covers in more
 detail:
 
-1. In Settings, sign in to ChatGPT, add models you host, or both.
+1. In Settings, sign in to ChatGPT or Grok, add models you host, or any
+   combination.
 2. To use bots from more than one computer, install
    [Tailscale](https://tailscale.com/download) on each, signed in as the same
    Tailscale user, and copy the pairing code from one computer's Settings
@@ -179,8 +180,9 @@ detail:
   on what a window asks of one, as of any bot, and hear of its changes over a
   WebSocket while a window shows them (`src/runtime/features/team.ts`).
 - **The agent** (`src/runtime/bots.ts`) runs in a server's runtime with the AI SDK
-  on Codex's Responses endpoint (`src/runtime/codex.ts`), on GPT-6.1 Terra where
+  on Codex's Responses endpoint (`src/runtime/codex.ts`), on GPT-6.3 Astra where
   the ChatGPT account offers it and else its best model (`src/runtime/chatgpt.ts`),
+  on Grok's subscription Responses proxy (`src/runtime/xai.ts`, `src/runtime/grok.ts`),
   and the user's own models, in the fallback order Settings sets: each model
   call goes to the first that answers (`src/runtime/fallback.ts`), so a run that loses ChatGPT
   midway carries on with the next. A model further down is had only when a
@@ -407,6 +409,13 @@ detail:
   on its first launch after the update and hands to the runtime, which seals
   it its own way before it starts.
   Each server signs in for itself, since a refresh token works once.
+- **Grok** (`src/runtime/grok.ts`, `src/runtime/xai.ts`) signs in with xAI's
+  device-code OAuth flow (`auth.x.ai`, using xAI's shared public Grok CLI client
+  id) so bots can run chat on a Grok subscription (such as SuperGrok or an
+  eligible X Premium plan) through `cli-chat-proxy.grok.com/v1`. Tokens stay
+  sealed on this computer (`grok.json`), and each server signs in for itself.
+  Grok joins the chat fallback list (`Order`) and does not provide voice chats,
+  transcription, or image/video generation.
 - **Own models** (`src/runtime/ownModels.ts`, `src/runtime/ownServer.ts`) are
   servers behind an OpenAI-style API, such as vLLM, SGLang, Ollama, LM
   Studio, mlx-audio or OpenAI's own: each an address, a model and an

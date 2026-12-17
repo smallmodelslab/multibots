@@ -68,7 +68,7 @@ export default function Computers() {
                       ? host.os
                       : host.model
                         ? `${host.os}, a server on ${host.model}`
-                        : `${host.os}, a server not signed in to ChatGPT`}
+                        : `${host.os}, a server with no model set up`}
                   </Text>
                 </View>
               </Row>

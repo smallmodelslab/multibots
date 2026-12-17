@@ -355,7 +355,7 @@ export const GroupChat = ({
       ) : null}
       {offline ? (
         <p className="conversation-notice">
-          Sign in to ChatGPT in Settings so they can answer.
+          Sign in to ChatGPT or Grok in Settings so they can answer.
         </p>
       ) : null}
       <GroupComposer

@@ -329,31 +329,42 @@ struct Models: View {
   @State private var window = ""
   @State private var attempt = ""
   @State private var offered = [Row]()
-  var body: some View {
-    let account = store.state.row("chatgpt")
-    Section("ChatGPT") {
+  @ViewBuilder private func accountSection(
+    _ title: String, key: String, signIn: String, signOut: String
+  ) -> some View {
+    let account = store.state.row(key)
+    Section(title) {
       if account.flag("signedIn") {
-        LabeledContent(account.str("email")) {
-          Button("Sign Out") { store.perform { try await store.rpc("signOut") } }
+        LabeledContent(account.str("email").isEmpty ? "Signed in" : account.str("email")) {
+          Button("Sign Out") { store.perform { try await store.rpc(signOut) } }
         }
       } else if let url = URL(string: account.row("pending").str("url")), url.scheme == "https" {
         Link("Enter code in browser", destination: url)
-        Text(account.row("pending").str("code")).font(.title2.monospaced()).textSelection(.enabled)
+        HStack {
+          Text(account.row("pending").str("code")).font(.title2.monospaced()).textSelection(.enabled)
+          Spacer()
+          Button("Cancel") { store.perform { try await store.rpc(signOut) } }
+        }
       } else {
-        Button("Sign In with ChatGPT…") { store.perform { try await store.rpc("signIn") } }
+        Button("Sign In with \(title)…") { store.perform { try await store.rpc(signIn) } }
       }
     }
+  }
+  var body: some View {
+    accountSection("ChatGPT", key: "chatgpt", signIn: "signIn", signOut: "signOut")
+    accountSection("Grok", key: "grok", signIn: "signInGrok", signOut: "signOutGrok")
     Section("Model order") {
       ForEach(["bots", "voice", "images", "videos"], id: \.self) { list in
         let entries = store.state.row("ownModels")[list] as? [Any] ?? []
         ForEach(entries.indices.map { ModelPosition(kind: list, index: $0) }) { position in
           let i = position.index
           let entry = entries[i] as? Row
+          let builtIn = entries[i] as? String
           LabeledContent(list.capitalized) {
-            Text(entry?.str("model") ?? "ChatGPT")
+            Text(entry?.str("model") ?? (builtIn == "grok" ? "Grok" : "ChatGPT"))
             if i > 0 {
               Button("Move Up") {
-                var order = entries.map { ($0 as? Row)?.uid ?? "chatgpt" }
+                var order = entries.map { ($0 as? Row)?.uid ?? ($0 as? String) ?? "chatgpt" }
                 order.swapAt(i, i - 1)
                 store.perform { try await store.rpc("orderModels", [list, order]) }
               }
