@@ -240,12 +240,20 @@ struct Conversation: View {
           Text(store.name(store.current)).font(.system(size: 27, weight: .bold, design: .rounded))
           if setup?.flag("self") == true {
             Text("Choose how this Mac runs your bots.").foregroundStyle(.secondary)
-            HStack {
+            let choices = Group {
               Button("Sign In with ChatGPT") {
                 store.action("settings")
                 store.perform { try await store.rpc("signIn") }
               }.buttonStyle(.borderedProminent)
+              Button("Sign In with Grok") {
+                store.action("settings")
+                store.perform { try await store.rpc("signInGrok") }
+              }
               Button("Use My Own Model…") { store.action("settings") }
+            }
+            ViewThatFits(in: .horizontal) {
+              HStack { choices }.fixedSize()
+              VStack { choices }
             }.controlSize(.large).padding(.top, 4)
           } else {
             Text(

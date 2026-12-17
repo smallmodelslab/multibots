@@ -170,6 +170,9 @@ export const fallback = async (
   if (!lead) throw missing;
   if (had.length === 1) return lead;
   const { contextWindow } = lead;
+  const keeps = new Set<NonNullable<CallableModel["keep"]>>(
+    lead.keep ? [lead.keep] : [],
+  );
   const each = <T>(
     options: Options,
     call: (model: CallableModel, options: Options) => PromiseLike<T>,
@@ -179,7 +182,7 @@ export const fallback = async (
       ({ name }) => name,
       async ({ get }) => {
         const model = await get();
-        return call(model, {
+        const result = await call(model, {
           ...options,
           prompt:
             model.contextWindow < contextWindow
@@ -196,11 +199,18 @@ export const fallback = async (
             ? (model.quick ?? model.providerOptions)
             : model.providerOptions,
         });
+        if (model.keep) keeps.add(model.keep);
+        return result;
       },
       () => Boolean(options.abortSignal?.aborted),
     );
   return {
     ...lead,
+    keep: (messages) => {
+      let kept = messages;
+      for (const clean of keeps) kept = clean(kept);
+      return kept;
+    },
     model: {
       doGenerate: (options) =>
         each(options, ({ model }, own) => model.doGenerate(own)),

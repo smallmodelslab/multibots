@@ -106,7 +106,8 @@ export const Sidebar = ({
   pane,
   update,
   user,
-  signedIn,
+  chatgptSignedIn,
+  grokSignedIn,
 }: {
   active: Bot | null;
   // The user's bots and the features' own, as the sidebar shows them.
@@ -121,7 +122,8 @@ export const Sidebar = ({
   pane: Pane | null;
   update: UpdateState;
   user: string;
-  signedIn: boolean;
+  chatgptSignedIn: boolean;
+  grokSignedIn: boolean;
 }) => {
   const bots = useMemo(
     () => own && [...own, ...others.map(({ bot }) => bot)],
@@ -475,7 +477,7 @@ export const Sidebar = ({
             <span className="sidebar-profile-text">
               <span className="sidebar-profile-name">{user}</span>
               {self.server && !self.model ? (
-                <span className="sidebar-profile-note">Sign in to ChatGPT</span>
+                <span className="sidebar-profile-note">Connect a model</span>
               ) : null}
             </span>
           </MenuTrigger>
@@ -494,20 +496,34 @@ export const Sidebar = ({
                 {label}
               </MenuItem>
             ))}
-            {!self.server ? null : signedIn ? (
+            {!self.server ? null : chatgptSignedIn || grokSignedIn ? (
               <>
                 <MenuSeparator />
-                <MenuItem onClick={() => void bridge.signOut()}>
-                  <LogOut aria-hidden size={16} strokeWidth={1.5} />
-                  Sign out of ChatGPT
-                </MenuItem>
+                {chatgptSignedIn ? (
+                  <MenuItem onClick={() => void bridge.signOut()}>
+                    <LogOut aria-hidden size={16} strokeWidth={1.5} />
+                    Sign out of ChatGPT
+                  </MenuItem>
+                ) : null}
+                {grokSignedIn ? (
+                  <MenuItem
+                    onClick={() =>
+                      void bridge
+                        .signOutGrok()
+                        .catch((error: unknown) => toastError(messageOf(error)))
+                    }
+                  >
+                    <LogOut aria-hidden size={16} strokeWidth={1.5} />
+                    Sign out of Grok
+                  </MenuItem>
+                ) : null}
               </>
             ) : (
               <>
                 <MenuSeparator />
                 <MenuItem onClick={() => openPane("settings")}>
                   <LogIn aria-hidden size={16} strokeWidth={1.5} />
-                  Sign in to ChatGPT
+                  Connect a model
                 </MenuItem>
               </>
             )}

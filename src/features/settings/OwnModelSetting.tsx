@@ -329,7 +329,7 @@ export const OwnModelSettings = ({
   const [adding, setAdding] = useState(false);
   const models = Object.values(ownModels)
     .flat()
-    .filter((entry) => entry !== "chatgpt");
+    .filter((entry): entry is OwnModel => typeof entry !== "string");
   return (
     <>
       {models.map((model) => {

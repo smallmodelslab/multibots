@@ -560,10 +560,10 @@ export const Conversation = ({
         <p className="conversation-notice">
           {host.self ? (
             <button onClick={onSettings} type="button">
-              Sign in to ChatGPT
+              Sign in to ChatGPT or Grok
             </button>
           ) : (
-            `Sign in to ChatGPT on ${host.name}`
+            `Sign in to ChatGPT or Grok on ${host.name}`
           )}{" "}
           so {bot.name} can answer.
         </p>

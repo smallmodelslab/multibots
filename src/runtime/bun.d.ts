@@ -8,3 +8,8 @@ declare module "bun:ffi" {
     symbols: Symbols,
   ): { symbols: { [Name in keyof Symbols]: (...args: number[]) => number } };
 }
+declare module "bun:test" {
+  export const mock: {
+    module: (id: string, factory: () => Record<string, unknown>) => void;
+  };
+}

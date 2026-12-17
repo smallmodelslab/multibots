@@ -1,14 +1,14 @@
 import { Check, Copy } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { ChatgptState } from "@wrkrsh/multibots-runtime";
-import { bridge, messageOf } from "../data";
+import type { AccountState } from "@wrkrsh/multibots-runtime";
+import { messageOf } from "../data";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SettingRow } from "./SettingRow";
 
-// The code to enter at OpenAI, once there is one.
-const DeviceCode = ({ pending }: { pending: ChatgptState["pending"] }) => {
+// The device code to enter at the provider, once there is one.
+const DeviceCode = ({ pending }: { pending: AccountState["pending"] }) => {
   const [copied, setCopied] = useState<string | null>(null);
   return (
     <div className="flex flex-col gap-1 pb-3">
@@ -58,27 +58,29 @@ const DeviceCode = ({ pending }: { pending: ChatgptState["pending"] }) => {
   );
 };
 
-// The ChatGPT account this computer's bots and voice chats run on, with
-// what it does for the setting it is shown in (`note`). Signing in shows a
-// code to enter at OpenAI, and finishes by itself once it is entered.
-export const ChatgptSetting = ({
-  chatgpt,
+// A subscription account (ChatGPT or Grok) on this computer, signed in with a
+// device code that finishes by itself once entered.
+export const AccountSetting = ({
+  account,
   note,
+  onSignIn,
+  onSignOut,
 }: {
-  chatgpt: ChatgptState;
+  account: AccountState;
   note: string;
+  onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
 }) => {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Each sign-in begun or cancelled, so one cancelled settles unseen.
   const attempt = useRef(0);
-  const waiting = starting || Boolean(chatgpt.pending);
+  const waiting = starting || Boolean(account.pending);
   const signIn = () => {
     const mine = (attempt.current += 1);
     setError(null);
     setStarting(true);
-    bridge
-      .signIn()
+    onSignIn()
       .catch((failure: unknown) => {
         if (mine === attempt.current) setError(messageOf(failure));
       })
@@ -89,17 +91,20 @@ export const ChatgptSetting = ({
   return (
     <SettingRow
       action={
-        chatgpt.signedIn || waiting ? (
+        account.signedIn || waiting ? (
           <Button
             onClick={() => {
-              attempt.current += 1;
+              const mine = (attempt.current += 1);
               setStarting(false);
-              void bridge.signOut();
+              setError(null);
+              void onSignOut().catch((failure: unknown) => {
+                if (mine === attempt.current) setError(messageOf(failure));
+              });
             }}
             size="sm"
             variant="ghost"
           >
-            {chatgpt.signedIn && !waiting ? "Sign out" : "Cancel"}
+            {account.signedIn && !waiting ? "Sign out" : "Cancel"}
           </Button>
         ) : (
           <Button onClick={signIn} size="sm">
@@ -109,16 +114,16 @@ export const ChatgptSetting = ({
       }
       detail={
         error ? (
-          <span className="text-destructive">{error}</span>
-        ) : chatgpt.signedIn ? (
-          (chatgpt.email ?? "Signed in")
+          <span className="text-destructive select-text">{error}</span>
+        ) : account.signedIn ? (
+          (account.email ?? "Signed in")
         ) : (
           note
         )
       }
       label="Account"
     >
-      {waiting ? <DeviceCode pending={chatgpt.pending} /> : null}
+      {waiting ? <DeviceCode pending={account.pending} /> : null}
     </SettingRow>
   );
 };

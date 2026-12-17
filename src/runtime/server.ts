@@ -59,6 +59,7 @@ import {
 import { Bots, mergeConversations, type Server as BotServer } from "./bots";
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
+import { Grok } from "./grok";
 import { Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
@@ -211,9 +212,23 @@ const trackedAs = (command: Command) => {
 type Client = {
   socket: Socket;
   name: string;
+  protocol: number;
   limited: boolean;
   can: Set<string>;
 };
+
+// GUIs from before protocol 7 only recognize "chatgpt" as a built-in entry in
+// ownModels.bots.
+const stateFor = (client: Client, value: RuntimeState): RuntimeState =>
+  client.protocol >= 7
+    ? value
+    : {
+        ...value,
+        ownModels: {
+          ...value.ownModels,
+          bots: value.ownModels.bots.filter((entry) => entry !== "grok"),
+        },
+      };
 
 // What this runtime can do beyond its protocol, by name.
 const canDo = [featuresName, looksName, ...features.map(({ name }) => name)];
@@ -238,6 +253,7 @@ const withoutIt = (file: string) =>
 // What a computer goes without when the user moves one of the others out.
 const lost: { [file: string]: string } = {
   "chatgpt.json": "you sign in to ChatGPT again",
+  "grok.json": "you sign in to Grok again",
   "own-models.json": "you connect your own models again",
   "pairing.json":
     "this computer gets a new pairing code, and you copy your other computers' code into its Settings again",
@@ -251,6 +267,7 @@ const needed = (file: string) =>
 const held = (file: string) =>
   ({
     "chatgpt.json": "your ChatGPT sign-in",
+    "grok.json": "your Grok sign-in",
     "multiwork.json": "this computer's Multiwork link",
     "own-models.json": "your own models",
     "pairing.json": "your pairing with your other computers",
@@ -340,7 +357,12 @@ export const serve = async (again: string[]) => {
     value: RuntimeEvents[E],
   ) => {
     for (const client of clients)
-      if (!client.limited) send(client.socket, { event, value });
+      if (!client.limited)
+        send(client.socket, {
+          event,
+          value:
+            event === "state" ? stateFor(client, value as RuntimeState) : value,
+        });
   };
   const openFor = (client: Client | null) => (url: string) => {
     const full = [...clients].filter((client) => !client.limited);
@@ -383,6 +405,7 @@ export const serve = async (again: string[]) => {
     user: userName(),
     hosts: [],
     chatgpt: { email: null, pending: null, signedIn: false },
+    grok: { email: null, pending: null, signedIn: false },
     ownModels: { bots: [], images: [], videos: [], voice: [] },
     plugins: { composio: false, connecting: [] },
     pairing: { code: "", unpaired: [] },
@@ -558,7 +581,15 @@ export const serve = async (again: string[]) => {
           : methods[method]
       ) as ((...args: unknown[]) => unknown) | undefined;
       if (!run) throw new Error(`The runtime has no ${method}.`);
-      send(client.socket, { id, result: (await run(...args)) ?? null });
+      asking = client;
+      const result = (await run(...args)) ?? null;
+      send(client.socket, {
+        id,
+        result:
+          method === "state" && result
+            ? stateFor(client, result as RuntimeState)
+            : result,
+      });
     } catch (error) {
       send(client.socket, {
         error: error instanceof Error ? error.message : String(error),
@@ -620,6 +651,7 @@ export const serve = async (again: string[]) => {
         can: new Set(),
         limited: !(hello.theirs >= minimum && hello.theirs <= protocol),
         name: hello.client,
+        protocol: hello.theirs,
         socket,
       };
       clients.add(client);
@@ -656,6 +688,7 @@ export const serve = async (again: string[]) => {
     peers.hostChanged();
   };
   const chatgpt = new Chatgpt(join(home, "chatgpt.json"), hostChanged);
+  const grok = new Grok(join(home, "grok.json"), hostChanged);
   const own = new OwnModels(join(home, "own-models.json"), hostChanged);
   // What it writes down and reads out outside voice chats.
   const voice = serverVoice(chatgpt, own);
@@ -683,13 +716,24 @@ export const serve = async (again: string[]) => {
   let bots: Bots | null = null;
   let serving = false;
   const self = (): HostInfo => {
-    const signedIn = chatgpt.state().signedIn;
-    const [calls] = own.voice(signedIn);
-    const first = own.bots().find((entry) => entry !== "chatgpt" || signedIn);
+    const chatgptIn = chatgpt.state().signedIn;
+    const grokIn = grok.state().signedIn;
+    const [calls] = own.voice(chatgptIn);
+    const first = own
+      .bots()
+      .find(
+        (entry) =>
+          (entry !== "chatgpt" || chatgptIn) && (entry !== "grok" || grokIn),
+      );
     return {
       can: voice.hears() ? [...canDo, hearsName] : canDo,
       id: hostId,
-      model: first === "chatgpt" ? "ChatGPT" : (first?.model ?? null),
+      model:
+        first === "chatgpt"
+          ? "ChatGPT"
+          : first === "grok"
+            ? "Grok"
+            : (first?.model ?? null),
       name,
       os: osName,
       protocol,
@@ -900,15 +944,38 @@ export const serve = async (again: string[]) => {
     const made = new Bots({
       disk: localDisk,
       largest: largestFile,
-      models: (botId, signal) =>
-        own.bots().map((entry) =>
+      models: (botId, signal) => {
+        const chatgptIn = chatgpt.state().signedIn;
+        const grokIn = grok.state().signedIn;
+        const active = own
+          .bots()
+          .filter(
+            (entry) =>
+              (entry !== "chatgpt" || chatgptIn) &&
+              (entry !== "grok" || grokIn),
+          );
+        if (!active.length)
+          return [
+            {
+              model: () => {
+                throw new Error(
+                  "Sign in to ChatGPT or Grok, or add a model in Settings.",
+                );
+              },
+              name: "Model",
+            },
+          ];
+        return active.map((entry) =>
           entry === "chatgpt"
             ? { model: () => chatgpt.model(botId, signal), name: "ChatGPT" }
-            : {
-                model: () => own.chatModel(entry, signal),
-                name: entry.model,
-              },
-        ),
+            : entry === "grok"
+              ? { model: () => grok.model(botId, signal), name: "Grok" }
+              : {
+                  model: () => own.chatModel(entry, signal),
+                  name: entry.model,
+                },
+        );
+      },
       reach:
         "You may use the rest of the user's computers as the user would; ask before anything destructive or irreversible outside your folder.",
       shell: localShell((...args) => computer!.remoteShell(...args)),
@@ -1096,6 +1163,7 @@ export const serve = async (again: string[]) => {
   const state = (): RuntimeState => ({
     version: VERSION,
     chatgpt: chatgpt.state(),
+    grok: grok.state(),
     ownModels: own.state(),
     plugins: plugins.state(),
     hosts: [
@@ -1120,6 +1188,7 @@ export const serve = async (again: string[]) => {
   const pushState = async () => emit("state", state());
 
   await chatgpt.load();
+  await grok.load();
   await own.load();
   await plugins.load();
   await multiwork.load();
@@ -1161,6 +1230,8 @@ export const serve = async (again: string[]) => {
     setServer: (on) => tracked("server", () => setServer(on)) as never,
     signIn: () => tracked("sign-in", () => chatgpt.signIn()) as never,
     signOut: () => tracked("sign-out", () => chatgpt.signOut()) as never,
+    signInGrok: () => tracked("sign-in-grok", () => grok.signIn()) as never,
+    signOutGrok: () => tracked("sign-out-grok", () => grok.signOut()) as never,
     pair: (code) => tracked("pair", () => peers.pair(code)) as never,
     turnOnCloud: (invite, key) =>
       tracked("turn-on-cloud", () =>
@@ -1178,8 +1249,29 @@ export const serve = async (again: string[]) => {
     cancelConnectModel: (attempt) => own.cancelConnect(attempt) as never,
     disconnectModel: (id) =>
       tracked("disconnect-model", () => own.disconnect(id)) as never,
-    orderModels: (list, order) =>
-      tracked("order-models", () => own.order(list, order)) as never,
+    orderModels: (list, order) => {
+      const legacy = (asking?.protocol ?? protocol) < 7;
+      let next = order;
+      if (list === "bots" && legacy && !order.includes("grok")) {
+        const live = own
+          .bots()
+          .map((entry) => (typeof entry === "string" ? entry : entry.id));
+        const at = live.indexOf("grok");
+        if (at >= 0) {
+          const liveSet = new Set(live);
+          const seen = new Set<string>();
+          next = order.filter((id) => {
+            if (!liveSet.has(id) || seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          });
+          for (const id of live)
+            if (id !== "grok" && !seen.has(id)) next.push(id);
+          next.splice(Math.min(at, next.length), 0, "grok");
+        }
+      }
+      return tracked("order-models", () => own.order(list, next)) as never;
+    },
     setComposioKey: (key) =>
       tracked("composio-key", () => plugins.setKey(key)) as never,
     plugins: (query) => plugins.plugins(query) as never,
