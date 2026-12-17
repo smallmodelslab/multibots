@@ -49,6 +49,17 @@ export const fileOf = (id: string) => `email/${id}.json`;
 const wholeOf = (host: FeatureHost, id: string) =>
   join(host.shared.folder, `${id}.eml`);
 
+// The mail come that no bot has marked done yet, by id, oldest first: every
+// bot is told of it until one does.
+const openFile = "email/open.json";
+type Open = { ids: string[] };
+export const openOf = async (host: FeatureHost) =>
+  (await host.shared.read<Open>(openFile, { ids: [] })).ids;
+export const markDone = (host: FeatureHost, done: string[]) =>
+  host.shared.update<Open>(openFile, { ids: [] }, ({ ids }) => ({
+    ids: ids.filter((id) => !done.includes(id)),
+  }));
+
 // Whether there is an address, known at once.
 export const claimed = (host: FeatureHost) =>
   host.shared.list().includes(addressFile);
@@ -333,9 +344,13 @@ const collect = async (host: FeatureHost) => {
     // One larger than this server takes waits there for one that takes it.
     if (!isMail(fileOf(waiting.id)) || waiting.size > host.largest) continue;
     try {
-      const came =
-        (await mailOf(host, waiting.id)) ??
-        (await keep(host, waiting, secret, name));
+      const kept = await mailOf(host, waiting.id);
+      const came = kept ?? (await keep(host, waiting, secret, name));
+      // Open before it is kept, so mail kept is never left out of it.
+      if (!kept)
+        await host.shared.update<Open>(openFile, { ids: [] }, ({ ids }) => ({
+          ids: ids.includes(came.id) ? ids : [...ids, came.id],
+        }));
       if (!(await host.shared.write(fileOf(came.id), came)))
         throw new Error("A server didn't get an email; the relay keeps it.");
       await host.fire({

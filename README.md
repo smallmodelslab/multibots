@@ -377,6 +377,9 @@ detail:
   and whoever uses it, or whose mail bounces or who calls it spam, is skipped
   from then on. One mail goes to 50 people at most with 10 files of 10 MB
   together, and an address writes to 100 people a day, 20 of them new.
+  Every bot's instructions say how to write an email, and list the mail that
+  came and no bot has marked done (`mark_email_done`), the newest 20, until
+  one does.
 - **Handoffs** (`src/runtime/features/handoffs.ts`) let a bot message
   another with files from its folder. The other wakes, does the work, and can
   message back later, which wakes the first; neither waits. Each message is in
