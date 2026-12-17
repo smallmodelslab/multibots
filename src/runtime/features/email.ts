@@ -36,6 +36,7 @@ import {
   type Along,
   type Mail,
 } from "./email/inbox";
+import { linkResend } from "./email/resend";
 
 // The bots' own email address: one for all of a user's, claimed once, which
 // they receive at, read, search and send from, and whose mail starts
@@ -404,7 +405,7 @@ export const email = defineFeature<EmailCommands>({
     return {
       claim_email_address: tool({
         description:
-          "Asks the user, on a card, to claim an email address for all their bots, to receive, read, search and send mail at. There is one for good: it can't be changed or given up. Ask them what name they want first.",
+          "Asks the user, on a card, to claim an email address for all their bots, to receive, read, search and send mail at. There is one for good: it can't be changed or given up. Ask them what name they want first. One with a domain of their own at Resend can link it under Settings, Email, instead.",
         inputSchema: z.object({
           name: z
             .string()
@@ -445,6 +446,9 @@ export const email = defineFeature<EmailCommands>({
       const { address } = await claim(host, name);
       return { address };
     },
+    linkResend: async ({ address, key }, { host }) => ({
+      address: (await linkResend(host, key, address)).address,
+    }),
     state: async (_input, { host }) => {
       const held = await addressOf(host);
       if (held)
@@ -453,15 +457,22 @@ export const email = defineFeature<EmailCommands>({
           closed: null,
           domain: null,
           error: null,
+          resend: Boolean(held.resend),
         };
       try {
-        return { address: null, error: null, ...(await opening(host)) };
+        return {
+          address: null,
+          error: null,
+          resend: false,
+          ...(await opening(host)),
+        };
       } catch (error) {
         return {
           address: null,
           closed: null,
           domain: null,
           error: error instanceof Error ? error.message : String(error),
+          resend: false,
         };
       }
     },

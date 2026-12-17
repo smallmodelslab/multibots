@@ -5,6 +5,7 @@ import { nameFault } from "../../../shared/features/email";
 import type { FeatureHost } from "../../features";
 import { MaybeSent } from "../../plugins";
 import { relay } from "../../relay";
+import { collectResend, sendResend } from "./resend";
 import { wordsOf } from "./words";
 
 // The bots' email address, at the relay (relay/src/mail.ts), and their mail,
@@ -38,10 +39,12 @@ export type Mail = {
 };
 
 // Who the bots are, and the secret that says so, which every server of the
-// user's has, sealed.
+// user's has, sealed: the relay's, or the user's own Resend API key for an
+// address of theirs that Resend receives at (`resend`, with when it was
+// linked: mail that came before is not theirs to take).
 const addressFile = "email/address.json";
 const secretFile = "email.sealed";
-type Address = { address: string; name: string };
+type Address = { address: string; name: string; resend?: { since: number } };
 
 const isMail = (file: string) =>
   /^email\/\d{4}-\d\d-\d\d-[\da-f]{10}\.json$/.test(file);
@@ -213,6 +216,18 @@ const holding = async (host: FeatureHost) => {
   const { secret } = await host.shared.read(secretFile, { secret: "" });
   return { ...held, secret };
 };
+export type Held = NonNullable<Awaited<ReturnType<typeof holding>>>;
+
+// Makes an address the bots', with the secret that has its mail.
+export const link = async (
+  host: FeatureHost,
+  secret: string,
+  address: Address,
+) => {
+  await host.shared.write(secretFile, { secret });
+  await host.shared.write(addressFile, address);
+  return address;
+};
 
 // The words kept of one mail: more is in the mail as it came.
 const mostWords = 200_000;
@@ -289,13 +304,23 @@ const keep = async (
   secret: string,
   name: string,
 ): Promise<Mail> => {
-  const { at, id } = waiting;
-  const answer = await ask(host, `/${name}/${id}`, { secret });
+  const answer = await ask(host, `/${name}/${waiting.id}`, { secret });
   if (!answer.ok)
     throw new Error(`The relay answered ${answer.status} for a mail.`);
   const bytes = new Uint8Array(await answer.arrayBuffer());
   if (bytes.byteLength !== waiting.size)
     throw new Error("An email was cut short on its way from the relay.");
+  return kept(host, waiting, bytes);
+};
+
+// A mail as it came, kept in the folder the bots share, and what is read of
+// it.
+export const kept = async (
+  host: FeatureHost,
+  waiting: Omit<Waiting, "size">,
+  bytes: Uint8Array,
+): Promise<Mail> => {
+  const { at, id } = waiting;
   await host.disk.mkdir(host.shared.folder, { recursive: true });
   await host.disk.writeFile(wholeOf(host, id), bytes);
   await host.shared.scan();
@@ -360,6 +385,7 @@ const keep = async (
 const collect = async (host: FeatureHost) => {
   const held = await holding(host);
   if (!held) return;
+  if (held.resend) return collectResend(host, held);
   const { name, secret } = held;
   const { mail } = await said<{ mail: Waiting[] }>(
     ask(host, `/${name}`, { secret }),
@@ -369,36 +395,7 @@ const collect = async (host: FeatureHost) => {
     // One larger than this server takes waits there for one that takes it.
     if (!isMail(fileOf(waiting.id)) || waiting.size > host.largest) continue;
     try {
-      const kept = await mailOf(host, waiting.id);
-      const came = kept ?? (await keep(host, waiting, secret, name));
-      // Open before it is kept, so mail kept is never left out of it.
-      if (!kept)
-        await host.shared.update<Open>(openFile, none, (open) =>
-          open.ids.includes(came.id) || open.done.includes(came.id)
-            ? open
-            : { ...open, ids: [...open.ids, came.id] },
-        );
-      if (!(await host.shared.write(fileOf(came.id), came)))
-        throw new Error("A server didn't get an email; the relay keeps it.");
-      await host.fire({
-        at: came.at,
-        id: came.id,
-        items: [
-          {
-            authenticated: came.authenticated,
-            cc: came.cc,
-            files: came.files.map(({ name }) => name),
-            from: came.from.address,
-            id: came.id,
-            name: came.from.name,
-            named: came.named,
-            subject: came.subject,
-            text: clip(came.text, 20_000),
-            to: came.to,
-          },
-        ],
-        on: "email",
-      });
+      await arrived(host, waiting.id, () => keep(host, waiting, secret, name));
       await ask(host, `/${name}/${waiting.id}`, { method: "DELETE", secret });
     } catch (error) {
       failure ??= error;
@@ -407,11 +404,53 @@ const collect = async (host: FeatureHost) => {
   if (failure) throw failure;
 };
 
+// Keeps a mail that came, unless it is kept already, and starts the routines
+// that wait for it: again, harmlessly, for one taken before that failed on
+// the way.
+export const arrived = async (
+  host: FeatureHost,
+  id: string,
+  take: () => Promise<Mail>,
+) => {
+  const before = await mailOf(host, id);
+  const came = before ?? (await take());
+  // Open before it is kept, so mail kept is never left out of it.
+  if (!before)
+    await host.shared.update<Open>(openFile, none, (open) =>
+      open.ids.includes(came.id) || open.done.includes(came.id)
+        ? open
+        : { ...open, ids: [...open.ids, came.id] },
+    );
+  if (!(await host.shared.write(fileOf(came.id), came)))
+    throw new Error("A server didn't get an email; it is taken again.");
+  await host.fire({
+    at: came.at,
+    id: came.id,
+    items: [
+      {
+        authenticated: came.authenticated,
+        cc: came.cc,
+        files: came.files.map(({ name }) => name),
+        from: came.from.address,
+        id: came.id,
+        name: came.from.name,
+        named: came.named,
+        subject: came.subject,
+        text: clip(came.text, 20_000),
+        to: came.to,
+      },
+    ],
+    on: "email",
+  });
+};
+
 // Silence this long means the connection died, as it does when the computer
 // sleeps, though nothing closed it.
 const silentMs = 75_000;
-// How often a server that keeps no connection looks.
+// How often a server that keeps no connection looks, and one whose mail
+// Resend has, which says nothing when mail comes.
 const lookMs = 5 * 60_000;
+const resendMs = 60_000;
 
 // Takes the mail as it comes, on the one server that does: by a connection
 // the relay says so on, or by looking now and then.
@@ -424,13 +463,15 @@ export class Inbox {
   private failed = "";
   // When it last looked, on a server that keeps no connection.
   private looked = 0;
+  // Its mail is at Resend.
+  private resend = false;
 
   constructor(private readonly host: FeatureHost) {}
 
   // When such a server looks next, however often it wakes before.
   next(now: number) {
     return this.host.leads() && claimed(this.host)
-      ? Math.max(now, this.looked + lookMs)
+      ? Math.max(now, this.looked + (this.resend ? resendMs : lookMs))
       : null;
   }
 
@@ -438,9 +479,11 @@ export class Inbox {
   async look() {
     const held = this.host.leads() ? await holding(this.host) : null;
     if (!held) return this.close();
-    if (this.host.sleeps) {
+    this.resend = Boolean(held.resend);
+    if (this.host.sleeps || this.resend) {
+      if (this.resend) this.close();
       const now = Date.now();
-      if (now < this.looked + lookMs) return;
+      if (now < this.looked + (this.resend ? resendMs : lookMs)) return;
       this.looked = now;
       this.due = true;
     } else if (this.socket && Date.now() - this.socket.heard < silentMs) {
@@ -525,6 +568,37 @@ export type Along = {
   forward: string | null;
 };
 
+// Has the relay send a letter, and says whom it went to.
+const relayed = async (
+  host: FeatureHost,
+  held: Held,
+  whole: object,
+  key: string,
+) => {
+  let answer: Response;
+  try {
+    answer = await ask(host, `/${held.name}`, {
+      body: JSON.stringify({ ...whole, key }),
+      method: "POST",
+      secret: held.secret,
+    });
+  } catch {
+    throw new MaybeSent(unreached);
+  }
+  const body = await fieldsOf(answer);
+  const result = body as {
+    failed?: string[];
+    sent?: string[];
+    skipped?: string[];
+    why?: string;
+  };
+  if (!answer.ok || !Array.isArray(result.sent)) {
+    const said = refusal(body, answer.status);
+    throw answer.status >= 500 ? new MaybeSent(said) : new Error(said);
+  }
+  return result as typeof result & { sent: string[] };
+};
+
 // Sends a letter from the address. `asked` is the same for the same letter,
 // and one sent twice goes once. Settles with what the bot is told.
 export const deliver = async (
@@ -585,31 +659,13 @@ export const deliver = async (
   const key = createHash("sha256")
     .update(JSON.stringify([asked, whole]))
     .digest("hex");
-  let answer: Response;
-  try {
-    answer = await ask(host, `/${held.name}`, {
-      body: JSON.stringify({ ...whole, key }),
-      method: "POST",
-      secret: held.secret,
-    });
-  } catch {
-    throw new MaybeSent(unreached);
-  }
-  const body = await fieldsOf(answer);
-  const { failed, sent, skipped, why } = body as {
-    failed?: string[];
-    sent?: string[];
-    skipped?: string[];
-    why?: string;
-  };
-  if (!answer.ok || !Array.isArray(sent)) {
-    const said = refusal(body, answer.status);
-    throw answer.status >= 500 ? new MaybeSent(said) : new Error(said);
-  }
+  const from = alias ? held.address.replace("@", `+${alias}@`) : held.address;
+  const { failed, sent, skipped, why } = held.resend
+    ? { sent: await sendResend(held.secret, from, whole, key) }
+    : await relayed(host, held, whole, key);
   const now = Date.now();
   const went = (to: string[]) =>
     to.filter((each) => sent.includes(each.toLowerCase()));
-  const from = alias ? held.address.replace("@", `+${alias}@`) : held.address;
   const id = `${new Date(now).toISOString().slice(0, 10)}-${key.slice(0, 10)}`;
   await host.shared.write(fileOf(id), {
     at: now,
