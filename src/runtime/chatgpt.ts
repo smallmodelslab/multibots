@@ -20,6 +20,20 @@ import { startVoiceCall } from "./voice";
 // The model bots run on where the account offers it; else its best.
 const preferred = "gpt-6.3-astra";
 
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((done) => {
+    if (signal.aborted) return done();
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      done();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      done();
+    };
+    signal.addEventListener("abort", stop, { once: true });
+  });
+
 // This computer's ChatGPT sign-in, which its bots run on. It stays on this
 // computer: another computer signs in for itself, since a refresh token
 // works once and two holders would sign each other out. What a sign-in,
@@ -30,15 +44,30 @@ export class Chatgpt {
   private tokens: Tokens | null = null;
   private session = 0;
   private attempt = 0;
-  private pending: { code: string; url: string; cancel: () => void } | null =
-    null;
+  private pending: { code: string; url: string } | null = null;
+  private active: AbortController | null = null;
   private refreshing: Promise<Tokens> | null = null;
   private models: ChatgptModel[] | null = null;
+  private disk = Promise.resolve();
 
   constructor(
     private readonly file: string,
     private readonly onChange: () => void,
   ) {}
+
+  private queue<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.disk.then(run, run);
+    this.disk = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
+  private async restoreDisk() {
+    if (this.tokens) await writeSealed(this.file, this.tokens).catch(() => {});
+    else await removeSealed(this.file).catch(() => {});
+  }
 
   async load() {
     this.tokens = await readSealed<Tokens>(this.file);
@@ -48,67 +77,106 @@ export class Chatgpt {
     return {
       email: this.tokens?.email ?? null,
       signedIn: Boolean(this.tokens),
-      pending: this.pending
-        ? { code: this.pending.code, url: this.pending.url }
-        : null,
+      pending: this.pending ? { ...this.pending } : null,
     };
   }
 
-  private async save(tokens: Tokens) {
-    this.tokens = tokens;
-    await writeSealed(this.file, tokens);
+  // Stops a pending sign-in without clearing an existing saved session.
+  cancel() {
+    const hadPending = Boolean(this.pending);
+    this.active?.abort();
+    this.active = null;
+    this.pending = null;
+    this.attempt += 1;
+    if (hadPending) this.onChange();
   }
 
   // Shows a code to enter at OpenAI and waits until it is entered, it
-  // expires, or the user signs out.
+  // expires, or the user cancels or signs out.
   async signIn() {
-    this.pending?.cancel();
+    this.active?.abort();
     this.pending = null;
     const attempt = (this.attempt += 1);
-    const login = await startLogin();
-    if (attempt !== this.attempt) return;
-    let cancelled = false;
-    this.pending = {
-      code: login.userCode,
-      url: verificationUri,
-      cancel: () => {
-        cancelled = true;
-      },
-    };
+    const stop = new AbortController();
+    this.active = stop;
+    let login: Awaited<ReturnType<typeof startLogin>>;
+    try {
+      login = await startLogin(stop.signal);
+    } catch (error) {
+      if (attempt !== this.attempt || stop.signal.aborted) return;
+      throw error;
+    }
+    if (attempt !== this.attempt || stop.signal.aborted) return;
+    this.pending = { code: login.userCode, url: verificationUri };
     this.onChange();
     const until = Date.now() + loginMs;
     try {
-      while (!cancelled && Date.now() < until) {
-        await new Promise((done) =>
-          setTimeout(done, login.intervalSeconds * 1000),
+      while (!stop.signal.aborted && Date.now() < until) {
+        const waitMs = Math.min(
+          Math.max(0, login.intervalSeconds) * 1000,
+          until - Date.now(),
         );
-        if (cancelled) return;
-        const tokens = await pollLogin(login);
-        if (cancelled) return;
+        await sleep(waitMs, stop.signal);
+        if (stop.signal.aborted) return;
+        let tokens: Tokens | null;
+        try {
+          tokens = await pollLogin(login, stop.signal);
+        } catch (error) {
+          if (attempt !== this.attempt || stop.signal.aborted) return;
+          throw error;
+        }
+        if (stop.signal.aborted) return;
         if (!tokens) continue;
-        this.session += 1;
-        this.refreshing = null;
-        this.models = null;
-        await this.save(tokens);
+        await this.queue(async () => {
+          if (attempt !== this.attempt || stop.signal.aborted) return;
+          try {
+            await writeSealed(this.file, tokens);
+          } catch (error) {
+            if (attempt !== this.attempt || stop.signal.aborted) return;
+            throw error;
+          }
+          if (attempt !== this.attempt || stop.signal.aborted) {
+            await this.restoreDisk();
+            return;
+          }
+          this.session += 1;
+          this.refreshing = null;
+          this.models = null;
+          this.tokens = tokens;
+        });
         return;
       }
-      if (!cancelled) throw new Error("The ChatGPT code expired.");
+      if (!stop.signal.aborted) throw new Error("The ChatGPT code expired.");
     } finally {
-      if (!cancelled) this.pending = null;
+      if (attempt === this.attempt) {
+        this.pending = null;
+        this.active = null;
+      }
       this.onChange();
     }
   }
 
+  private async clearSession(session: number) {
+    let cleared = false;
+    try {
+      await this.queue(async () => {
+        if (session !== this.session) return;
+        await removeSealed(this.file);
+        this.session += 1;
+        this.tokens = null;
+        this.refreshing = null;
+        this.models = null;
+        cleared = true;
+      });
+    } finally {
+      this.onChange();
+    }
+    return cleared;
+  }
+
   async signOut() {
-    this.pending?.cancel();
-    this.pending = null;
-    this.attempt += 1;
-    this.session += 1;
-    this.tokens = null;
-    this.refreshing = null;
-    this.models = null;
-    await removeSealed(this.file);
-    this.onChange();
+    this.cancel();
+    await this.clearSession(this.session);
   }
 
   private async fresh(): Promise<Tokens> {
@@ -120,14 +188,16 @@ export class Chatgpt {
     const signedOut = new Error("Sign in to ChatGPT in Settings.");
     const refresh: Promise<Tokens> = refreshTokens(tokens.refresh)
       .then(async (next) => {
-        if (session !== this.session) throw signedOut;
-        await this.save(next);
+        await this.queue(async () => {
+          if (session !== this.session) throw signedOut;
+          await writeSealed(this.file, next);
+          this.tokens = next;
+        });
         return next;
       })
       .catch(async (error: unknown) => {
         if (!(error instanceof RefreshRefused)) throw error;
-        if (session !== this.session) throw signedOut;
-        await this.signOut();
+        if (!(await this.clearSession(session))) throw signedOut;
         throw new Error("ChatGPT signed this computer out. Sign in again.");
       })
       .finally(() => {
@@ -148,10 +218,19 @@ export class Chatgpt {
     signedOut();
     const models = this.models ?? (await listModels(tokens, signal));
     signedOut();
-    this.models = models;
     const chosen = models.find(({ id }) => id === preferred) ?? models[0];
     if (!chosen) throw new Error("This ChatGPT account offers no models.");
-    return chatgptModel(tokens, chosen, cacheKey);
+    this.models = models;
+    return chatgptModel(
+      async () => {
+        signedOut();
+        const current = await this.fresh();
+        signedOut();
+        return current;
+      },
+      chosen,
+      cacheKey,
+    );
   }
 
   // Asks ChatGPT's backend for what is no reply of a model's, such as an

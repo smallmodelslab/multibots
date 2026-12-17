@@ -22,9 +22,10 @@ import {
   stretchGapMs,
 } from "../messages/MessageGroup";
 import { useFiles } from "../messages/useFiles";
-import { openBot } from "../open";
+import { openBot, openPane } from "../open";
 import { MessageCards } from "../slots";
 import { Hint } from "../shell/Hint";
+import { ModelNotice } from "../shell/ModelNotice";
 import { ReplyIcon } from "../shell/icons";
 import { GroupAvatar } from "./GroupAvatar";
 import { GroupComposer, offers } from "./GroupComposer";
@@ -259,6 +260,7 @@ export const GroupChat = ({
     sender: isNote(message) ? null : (message.from?.botId ?? "user"),
     stamp: message.at - (messages[index - 1]?.at ?? 0) > stretchGapMs,
   }));
+  const selfServer = state.hosts.some((host) => host.self && host.server);
   const offline =
     state.cloud !== "offline" &&
     !state.hosts.some((host) => host.server && host.model);
@@ -354,9 +356,14 @@ export const GroupChat = ({
         </p>
       ) : null}
       {offline ? (
-        <p className="conversation-notice">
-          Sign in to ChatGPT or Grok in Settings so they can answer.
-        </p>
+        <ModelNotice
+          message={
+            selfServer
+              ? "Sign in to ChatGPT or Grok so they can answer."
+              : "Sign in to ChatGPT or Grok on a server so they can answer."
+          }
+          onSettings={selfServer ? () => openPane("settings") : undefined}
+        />
       ) : null}
       <GroupComposer
         chips={

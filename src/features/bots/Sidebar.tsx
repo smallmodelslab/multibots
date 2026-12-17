@@ -500,7 +500,14 @@ export const Sidebar = ({
               <>
                 <MenuSeparator />
                 {chatgptSignedIn ? (
-                  <MenuItem onClick={() => void bridge.signOut()}>
+                  <MenuItem
+                    onClick={() =>
+                      void bridge
+                        .signOut()
+                        .catch((error: unknown) => toastError(messageOf(error)))
+                    }
+                    variant="destructive"
+                  >
                     <LogOut aria-hidden size={16} strokeWidth={1.5} />
                     Sign out of ChatGPT
                   </MenuItem>
@@ -512,6 +519,7 @@ export const Sidebar = ({
                         .signOutGrok()
                         .catch((error: unknown) => toastError(messageOf(error)))
                     }
+                    variant="destructive"
                   >
                     <LogOut aria-hidden size={16} strokeWidth={1.5} />
                     Sign out of Grok

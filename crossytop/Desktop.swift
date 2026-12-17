@@ -94,6 +94,8 @@ struct Draft: Equatable {
   @Published var jump: ChatTarget?
   @Published var drafts = [String: Draft]()
   @Published var sending = Set<String>()
+  @Published var signingIn = [String: UUID]()
+  @Published var signingOut = [String: UUID]()
   var channel: CrossyChannel?
   private var dirty = false
   private var pendingFeatures = Set<String>()
@@ -188,6 +190,8 @@ struct Draft: Equatable {
       guard let self, self.channel === c else { return }
       self.channel = nil
       self.details.removeAll()
+      self.signingIn.removeAll()
+      self.signingOut.removeAll()
       self.teamRefresh?.cancel()
       self.libraryRevision += 1
       app.model.v_board = ""
@@ -253,6 +257,24 @@ struct Draft: Equatable {
     var fields: Row = ["feature": feature, "name": name, "input": input]
     fields["botId"] = bot
     return try await command("feature", fields)
+  }
+  func signInAccount(_ key: String, method: String) {
+    guard signingIn[key] == nil, signingOut[key] == nil else { return }
+    let id = UUID()
+    signingIn[key] = id
+    perform {
+      defer { if self.signingIn[key] == id { self.signingIn.removeValue(forKey: key) } }
+      try await self.rpc(method)
+    }
+  }
+  func signOutAccount(_ key: String, method: String) {
+    guard signingOut[key] == nil else { return }
+    let id = UUID()
+    signingOut[key] = id
+    perform {
+      defer { if self.signingOut[key] == id { self.signingOut.removeValue(forKey: key) } }
+      try await self.rpc(method)
+    }
   }
   func perform(_ work: @escaping @MainActor () async throws -> Void) {
     Task {

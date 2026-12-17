@@ -86,6 +86,7 @@ export class OwnModels {
   // whose answer counted, so an older answer coming late is let go.
   private readonly asked = new Map<string, number>();
   private readonly heard = new Map<string, number>();
+  private disk = Promise.resolve();
 
   constructor(
     private readonly file: string,
@@ -163,16 +164,19 @@ export class OwnModels {
       stop.signal.throwIfAborted();
       const list = listOf(kind);
       this.unsettled.add(model.id);
+      let savedModel = false;
       try {
-        await this.save(
-          list === "bots"
-            ? { ...this.lists, bots: [...this.lists.bots, model] }
-            : { ...this.lists, [list]: [...this.lists[list], model] },
-        );
+        await this.update((lists) => {
+          stop.signal.throwIfAborted();
+          return list === "bots"
+            ? { ...lists, bots: [...lists.bots, model] }
+            : { ...lists, [list]: [...lists[list], model] };
+        });
+        savedModel = true;
         stop.signal.throwIfAborted();
       } catch (error) {
-        // Cancelled while it was saved, or not saved: let go again.
-        await this.disconnect(model.id).catch(() => {});
+        // Cancelled while it was saved: let go again.
+        if (savedModel) await this.disconnect(model.id).catch(() => {});
         throw error;
       } finally {
         // What runs on it, and what other computers hear, now counts it.
@@ -192,12 +196,12 @@ export class OwnModels {
   async disconnect(id: string) {
     const keep = <E extends BotsEntry>(entry: E) =>
       isBuiltIn(entry) || entry.id !== id;
-    await this.save({
-      bots: this.lists.bots.filter(keep),
-      images: this.lists.images.filter(keep),
-      videos: this.lists.videos.filter(keep),
-      voice: this.lists.voice.filter(keep),
-    });
+    await this.update((lists) => ({
+      bots: lists.bots.filter(keep),
+      images: lists.images.filter(keep),
+      videos: lists.videos.filter(keep),
+      voice: lists.voice.filter(keep),
+    }));
   }
 
   // A list in the order given; any it leaves out keep theirs, after it.
@@ -206,16 +210,26 @@ export class OwnModels {
       const at = ids.indexOf(idOf(entry));
       return at === -1 ? ids.length : at;
     };
-    await this.save({
-      ...this.lists,
-      [list]: this.lists[list].toSorted((a, b) => rank(a) - rank(b)),
-    });
+    await this.update((lists) => ({
+      ...lists,
+      [list]: lists[list].toSorted((a, b) => rank(a) - rank(b)),
+    }));
   }
 
-  private async save(lists: Lists) {
-    this.lists = lists;
-    await writeSealed(this.file, { models: lists });
-    this.onChange();
+  private update(change: (lists: Lists) => Lists): Promise<void> {
+    const run = async () => {
+      const next = change(this.lists);
+      if (next === this.lists) return;
+      await writeSealed(this.file, { models: next });
+      this.lists = next;
+      this.onChange();
+    };
+    const next = this.disk.then(run, run);
+    this.disk = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
   }
 
   // The bots' models, in the order they try them.
@@ -248,14 +262,23 @@ export class OwnModels {
       ) ?? model;
     if (!said || said === latest.contextWindow) return ownChatModel(latest);
     const current = { ...latest, contextWindow: said };
-    const update = <E extends BotsEntry>(entry: E) =>
-      !isBuiltIn(entry) && entry.id === model.id ? (current as E) : entry;
     // Not saved, it still counts for this run.
-    await this.save({
-      bots: this.lists.bots.map(update),
-      images: this.lists.images.map(update),
-      videos: this.lists.videos.map(update),
-      voice: this.lists.voice.map(update),
+    await this.update((lists) => {
+      if (lookup < (this.heard.get(model.id) ?? 0)) return lists;
+      const existing = lists.bots.find(
+        (entry): entry is OwnModel =>
+          !isBuiltIn(entry) && entry.id === model.id,
+      );
+      if (!existing || existing.contextWindow === said) return lists;
+      const next = { ...existing, contextWindow: said };
+      const replace = <E extends BotsEntry>(entry: E) =>
+        !isBuiltIn(entry) && entry.id === model.id ? (next as E) : entry;
+      return {
+        bots: lists.bots.map(replace),
+        images: lists.images.map(replace),
+        videos: lists.videos.map(replace),
+        voice: lists.voice.map(replace),
+      };
     }).catch(() => {});
     return ownChatModel(current);
   }

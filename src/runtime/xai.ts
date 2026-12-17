@@ -587,7 +587,7 @@ const reasoningOptions = (effort: Effort | null, cacheKey: string) => ({
 
 // A model of the Grok account's, for a bot: one prompt cache per bot.
 export const grokModel = (
-  tokens: Pick<GrokTokens, "access" | "email" | "userId">,
+  getTokens: () => Promise<Pick<GrokTokens, "access" | "email" | "userId">>,
   model: GrokModel,
   cacheKey: string,
 ): CallableModel => {
@@ -599,10 +599,22 @@ export const grokModel = (
     model: wrapLanguageModel({
       middleware: grokMiddleware(ownedReasoning),
       model: createOpenAI({
-        apiKey: tokens.access,
+        apiKey: "oauth",
         baseURL: grokProxy,
+        fetch: (async (input, init) => {
+          init?.signal?.throwIfAborted();
+          const current = await getTokens();
+          const merged = new Headers(
+            init?.headers ??
+              (input instanceof Request ? input.headers : undefined),
+          );
+          merged.delete("x-userid");
+          merged.delete("x-email");
+          for (const [name, value] of Object.entries(headers(current)))
+            merged.set(name, value);
+          return globalThis.fetch(input, { ...init, headers: merged });
+        }) as typeof globalThis.fetch,
         headers: {
-          ...headers(tokens),
           "x-grok-conv-id": cacheKey,
           "x-grok-model-override": model.id,
           "x-grok-session-id": cacheKey,

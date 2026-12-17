@@ -243,11 +243,11 @@ struct Conversation: View {
             let choices = Group {
               Button("Sign In with ChatGPT") {
                 store.action("settings")
-                store.perform { try await store.rpc("signIn") }
+                store.signInAccount("chatgpt", method: "signIn")
               }.buttonStyle(.borderedProminent)
               Button("Sign In with Grok") {
                 store.action("settings")
-                store.perform { try await store.rpc("signInGrok") }
+                store.signInAccount("grok", method: "signInGrok")
               }
               Button("Use My Own Model…") { store.action("settings") }
             }

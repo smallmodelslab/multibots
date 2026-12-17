@@ -333,20 +333,38 @@ struct Models: View {
     _ title: String, key: String, signIn: String, signOut: String
   ) -> some View {
     let account = store.state.row(key)
+    let pending = account.row("pending")
+    let starting = store.signingIn[key] != nil
+    let leaving = store.signingOut[key] != nil
     Section(title) {
       if account.flag("signedIn") {
         LabeledContent(account.str("email").isEmpty ? "Signed in" : account.str("email")) {
-          Button("Sign Out") { store.perform { try await store.rpc(signOut) } }
+          Button("Sign Out", role: .destructive) {
+            store.signOutAccount(key, method: signOut)
+          }.disabled(leaving, reason: "Signing out…")
         }
-      } else if let url = URL(string: account.row("pending").str("url")), url.scheme == "https" {
+      } else if let url = URL(string: pending.str("url")), url.scheme == "https" {
         Link("Enter code in browser", destination: url)
         HStack {
-          Text(account.row("pending").str("code")).font(.title2.monospaced()).textSelection(.enabled)
+          Text(pending.str("code")).font(.title2.monospaced()).textSelection(.enabled)
           Spacer()
-          Button("Cancel") { store.perform { try await store.rpc(signOut) } }
+          Button("Cancel") {
+            store.signOutAccount(key, method: signOut)
+          }.disabled(leaving, reason: "Cancelling…")
+        }
+      } else if starting {
+        HStack {
+          ProgressView().controlSize(.small)
+          Text("Getting a code…").foregroundStyle(.secondary)
+          Spacer()
+          Button("Cancel") {
+            store.signOutAccount(key, method: signOut)
+          }.disabled(leaving, reason: "Cancelling…")
         }
       } else {
-        Button("Sign In with \(title)…") { store.perform { try await store.rpc(signIn) } }
+        Button("Sign In with \(title)…") {
+          store.signInAccount(key, method: signIn)
+        }.disabled(leaving, reason: "Signing out…")
       }
     }
   }
@@ -370,7 +388,7 @@ struct Models: View {
               }
             }
             if let entry {
-              Button("Remove") {
+              Button("Remove", role: .destructive) {
                 store.perform { try await store.rpc("disconnectModel", [entry.uid]) }
               }
             }

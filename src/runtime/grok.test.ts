@@ -627,7 +627,7 @@ test("Grok reasoning is tagged and stripped when falling back to ChatGPT", async
       {
         model: () =>
           chatgptModel(
-            { access: "c", accountId: "a" },
+            async () => ({ access: "c", accountId: "a" }),
             {
               compactAt: null,
               contextWindow: 400_000,
@@ -641,7 +641,7 @@ test("Grok reasoning is tagged and stripped when falling back to ChatGPT", async
       {
         model: () =>
           grokModel(
-            { access: "g", email: "u@x.ai", userId: "u" },
+            async () => ({ access: "g", email: "u@x.ai", userId: "u" }),
             {
               contextWindow: 500_000,
               effort: "high",
@@ -883,4 +883,182 @@ test("Grok preserves state on failed signOut and reverts disk on superseded sign
   };
   assert.equal(saved4.access, "t2");
   assert.equal(saved4.refresh, "r2");
+});
+
+test("follow-up runtime concurrency, per-request refresh, cancel, and fallback", async () => {
+  const dir = await tempDir();
+
+  // 1. Chatgpt doesn't cache empty model lists and preserves state on failed signOut.
+  const chatFile = join(dir, "chatgpt.json");
+  await writeFile(
+    chatFile,
+    JSON.stringify({
+      access: "c1",
+      accountId: "acct-1",
+      email: "a@example.com",
+      expiresAt: Date.now() + 60 * 60_000,
+      refresh: "cr1",
+    }),
+  );
+  let emptyOnce = true;
+  mock.method(globalThis, "fetch", async () => {
+    if (emptyOnce) {
+      emptyOnce = false;
+      return jsonResponse({ models: [] });
+    }
+    return jsonResponse({
+      models: [
+        {
+          context_window: 400_000,
+          default_reasoning_level: "medium",
+          priority: 1,
+          slug: "gpt-6.3-astra",
+          visibility: "list",
+        },
+      ],
+    });
+  });
+  const chatgpt = new Chatgpt(chatFile, () => {});
+  await chatgpt.load();
+  await assert.rejects(() => chatgpt.model("b"), /offers no models/);
+  await chatgpt.model("b");
+  failRemove = true;
+  await assert.rejects(() => chatgpt.signOut(), /permission denied/);
+  assert.equal(chatgpt.state().signedIn, true);
+  failRemove = false;
+
+  // 2. Chatgpt.cancel() aborts an in-flight signIn without clearing saved tokens.
+  mock.restoreAll();
+  const signals: (AbortSignal | null | undefined)[] = [];
+  let startedLogin!: () => void;
+  const loginStarted = new Promise<void>((r) => (startedLogin = r));
+  mock.method(
+    globalThis,
+    "fetch",
+    async (_input: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal);
+      startedLogin();
+      return await new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new Error("aborted")),
+        );
+      });
+    },
+  );
+  const signingIn = chatgpt.signIn();
+  await loginStarted;
+  chatgpt.cancel();
+  await signingIn;
+  assert.equal(Boolean(signals[0]?.aborted), true);
+  assert.equal(chatgpt.state().signedIn, true);
+
+  // 3. Grok.model() resolves a fresh token on each request rather than snapshotting once.
+  mock.restoreAll();
+  const grokFile = join(dir, "grok.json");
+  await writeFile(
+    grokFile,
+    JSON.stringify({
+      access: "g1",
+      email: "u@x.ai",
+      expiresAt: Date.now() + 60 * 60_000,
+      refresh: "gr1",
+      tokenEndpoint: "https://auth.x.ai/oauth2/token",
+      userId: "u-1",
+    }),
+  );
+  const grok = new Grok(grokFile, () => {});
+  await grok.load();
+  const seenAuth: string[] = [];
+  let tokenCount = 0;
+  mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url.endsWith("/models"))
+        return jsonResponse({
+          data: [{ api_backend: "responses", id: "grok-4.7" }],
+        });
+      if (url.endsWith("/oauth2/token")) {
+        tokenCount += 1;
+        return jsonResponse({
+          access_token: `g${tokenCount + 1}`,
+          expires_in: 3600,
+          refresh_token: `gr${tokenCount + 1}`,
+        });
+      }
+      seenAuth.push(new Headers(init?.headers).get("authorization") ?? "");
+      return sse([
+        {
+          response: {
+            created_at: 1_700_000_000,
+            id: `r${seenAuth.length}`,
+            model: "grok-4.7",
+          },
+          type: "response.created",
+        },
+        {
+          delta: "ok",
+          item_id: "m1",
+          type: "response.output_text.delta",
+        },
+        {
+          response: {
+            created_at: 1_700_000_000,
+            id: `r${seenAuth.length}`,
+            incomplete_details: null,
+            status: "completed",
+            usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+          },
+          type: "response.completed",
+        },
+      ]);
+    },
+  );
+  const callable = await grok.model("bot-refresh");
+  await generateText({ model: callable.model, prompt: "first" });
+  // Expire the in-memory token before the second request on the same model.
+  (grok as unknown as { tokens: { expiresAt: number } }).tokens.expiresAt =
+    Date.now() - 1_000;
+  await generateText({ model: callable.model, prompt: "second" });
+  assert.deepEqual(seenAuth, ["Bearer g1", "Bearer g2"]);
+
+  // 4. OwnModels keeps prior lists when writeSealed fails.
+  mock.restoreAll();
+  const ownFile = join(dir, "own.json");
+  const own = new OwnModels(ownFile, () => {});
+  failWrite = true;
+  await assert.rejects(
+    () => own.order("bots", ["grok", "chatgpt"]),
+    /keychain locked/,
+  );
+  assert.deepEqual(own.state().bots, ["chatgpt", "grok"]);
+  failWrite = false;
+
+  // 5. fallback reports every setup failure when multiple models fail to initialize.
+  await assert.rejects(
+    () =>
+      fallback(
+        [
+          {
+            model: () => Promise.reject(new Error("chatgpt down")),
+            name: "ChatGPT",
+          },
+          { model: () => Promise.reject(new Error("grok down")), name: "Grok" },
+        ],
+        new AbortController().signal,
+        () => 1,
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /ChatGPT: chatgpt down/);
+      assert.match(error.message, /Grok: grok down/);
+      return true;
+    },
+  );
 });
