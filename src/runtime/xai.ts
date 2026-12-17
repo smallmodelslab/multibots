@@ -502,9 +502,16 @@ const grokMiddleware = (
               if (
                 part.type === "reasoning-start" ||
                 part.type === "reasoning-delta" ||
-                part.type === "reasoning-end"
+                part.type === "reasoning-end" ||
+                part.type === "tool-result" ||
+                (part.type === "tool-call" && part.providerExecuted)
               ) {
-                remember(part.providerMetadata);
+                if (
+                  part.type === "reasoning-start" ||
+                  part.type === "reasoning-delta" ||
+                  part.type === "reasoning-end"
+                )
+                  remember(part.providerMetadata);
                 controller.enqueue({
                   ...part,
                   providerMetadata: tagGrok(part.providerMetadata),
@@ -531,8 +538,13 @@ const grokMiddleware = (
       return {
         ...answer,
         content: answer.content.map((part) => {
-          if (part.type !== "reasoning") return part;
-          remember(part.providerMetadata);
+          if (
+            part.type !== "reasoning" &&
+            part.type !== "tool-result" &&
+            !(part.type === "tool-call" && part.providerExecuted)
+          )
+            return part;
+          if (part.type === "reasoning") remember(part.providerMetadata);
           return {
             ...part,
             providerMetadata: tagGrok(part.providerMetadata),
@@ -543,17 +555,21 @@ const grokMiddleware = (
   };
 };
 
-// Strip Grok's reasoning before saving to bot context so later runs on ChatGPT
-// or another model do not receive foreign encrypted reasoning items.
+// Strip only Grok-emitted reasoning and provider-executed tool parts before
+// saving to bot context, leaving ChatGPT's own items intact when both ran in
+// the same fallback run.
 const portable = (messages: ModelMessage[]) =>
   messages.flatMap((message): ModelMessage[] => {
     if (message.role !== "assistant" || typeof message.content === "string")
       return [message];
     const content = message.content.filter(
       (part) =>
-        part.type !== "reasoning" &&
-        part.type !== "tool-result" &&
-        !(part.type === "tool-call" && part.providerExecuted),
+        !(
+          (part.type === "reasoning" ||
+            part.type === "tool-result" ||
+            (part.type === "tool-call" && part.providerExecuted)) &&
+          part.providerOptions?.grok
+        ),
     );
     return content.length ? [{ ...message, content }] : [];
   });

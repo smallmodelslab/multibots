@@ -82,11 +82,26 @@ export class Grok {
   private pending: { code: string; url: string } | null = null;
   private refreshing: Promise<GrokTokens> | null = null;
   private models: GrokModel[] | null = null;
+  private disk = Promise.resolve();
 
   constructor(
     private readonly file: string,
     private readonly onChange: () => void,
   ) {}
+
+  private queue<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.disk.then(run, run);
+    this.disk = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
+  private async restoreDisk() {
+    if (this.tokens) await writeSealed(this.file, this.tokens).catch(() => {});
+    else await removeSealed(this.file).catch(() => {});
+  }
 
   async load() {
     this.tokens = await readSealed<GrokTokens>(this.file);
@@ -98,11 +113,6 @@ export class Grok {
       pending: this.pending ? { ...this.pending } : null,
       signedIn: Boolean(this.tokens),
     };
-  }
-
-  private async save(tokens: GrokTokens, session: number) {
-    await writeSealed(this.file, tokens);
-    if (session === this.session) this.tokens = tokens;
   }
 
   // Shows a code to enter at xAI and waits until it is entered, it expires,
@@ -143,12 +153,18 @@ export class Grok {
           intervalSeconds += slowDownStepSeconds;
           continue;
         }
-        await writeSealed(this.file, result.tokens);
-        if (attempt !== this.attempt || stop.signal.aborted) return;
-        this.session += 1;
-        this.refreshing = null;
-        this.models = null;
-        this.tokens = result.tokens;
+        await this.queue(async () => {
+          if (attempt !== this.attempt || stop.signal.aborted) return;
+          await writeSealed(this.file, result.tokens);
+          if (attempt !== this.attempt || stop.signal.aborted) {
+            await this.restoreDisk();
+            return;
+          }
+          this.session += 1;
+          this.refreshing = null;
+          this.models = null;
+          this.tokens = result.tokens;
+        });
         return;
       }
       if (!stop.signal.aborted) throw new Error("The Grok code expired.");
@@ -166,12 +182,21 @@ export class Grok {
     this.active = null;
     this.pending = null;
     this.attempt += 1;
-    this.session += 1;
-    this.tokens = null;
+    const session = (this.session += 1);
     this.refreshing = null;
-    this.models = null;
-    await removeSealed(this.file);
-    this.onChange();
+    try {
+      await this.queue(async () => {
+        if (session !== this.session) return;
+        await removeSealed(this.file);
+        if (session !== this.session) return;
+        this.session += 1;
+        this.tokens = null;
+        this.refreshing = null;
+        this.models = null;
+      });
+    } finally {
+      this.onChange();
+    }
   }
 
   private async fresh(): Promise<GrokTokens> {
@@ -183,9 +208,15 @@ export class Grok {
     const signedOut = new Error("Sign in to Grok in Settings.");
     const refresh: Promise<GrokTokens> = refreshTokens(tokens)
       .then(async (next) => {
-        if (session !== this.session) throw signedOut;
-        await this.save(next, session);
-        if (session !== this.session) throw signedOut;
+        await this.queue(async () => {
+          if (session !== this.session) throw signedOut;
+          await writeSealed(this.file, next);
+          if (session !== this.session) {
+            await this.restoreDisk();
+            throw signedOut;
+          }
+          this.tokens = next;
+        });
         return next;
       })
       .catch(async (error: unknown) => {

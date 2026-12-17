@@ -280,9 +280,16 @@ const codexStream: LanguageModelMiddleware = {
     prompt: params.prompt.flatMap((message): typeof params.prompt => {
       if (message.role === "system") return [];
       if (message.role !== "assistant") return [message];
-      // Drop Grok-emitted encrypted reasoning so fallback never sends it to OpenAI.
+      // Drop Grok-emitted encrypted reasoning and provider-executed tool parts
+      // so fallback never sends them to OpenAI.
       const content = message.content.filter(
-        (part) => !(part.type === "reasoning" && part.providerOptions?.grok),
+        (part) =>
+          !(
+            (part.type === "reasoning" ||
+              part.type === "tool-result" ||
+              (part.type === "tool-call" && part.providerExecuted)) &&
+            part.providerOptions?.grok
+          ),
       );
       return content.length ? [{ ...message, content }] : [];
     }),

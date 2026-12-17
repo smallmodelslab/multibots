@@ -1253,9 +1253,20 @@ export const serve = async (again: string[]) => {
       const legacy = (asking?.protocol ?? protocol) < 7;
       let next = order;
       if (list === "bots" && legacy && !order.includes("grok")) {
-        const at = own.bots().indexOf("grok");
+        const live = own
+          .bots()
+          .map((entry) => (typeof entry === "string" ? entry : entry.id));
+        const at = live.indexOf("grok");
         if (at >= 0) {
-          next = [...order];
+          const liveSet = new Set(live);
+          const seen = new Set<string>();
+          next = order.filter((id) => {
+            if (!liveSet.has(id) || seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          });
+          for (const id of live)
+            if (id !== "grok" && !seen.has(id)) next.push(id);
           next.splice(Math.min(at, next.length), 0, "grok");
         }
       }

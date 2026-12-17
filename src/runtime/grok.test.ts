@@ -9,6 +9,8 @@ import { mock as bunMock } from "bun:test";
 import { z } from "zod";
 
 let failWrite = false;
+let failRemove = false;
+let onWrite: (() => Promise<void>) | null = null;
 // Keep sealed credential files as plain JSON so tests never touch the OS keyring.
 bunMock.module("./seal", () => ({
   appSealed: async () => [],
@@ -18,6 +20,7 @@ bunMock.module("./seal", () => ({
       () => null,
     ),
   removeSealed: async (file: string) => {
+    if (failRemove) throw new Error("permission denied");
     await rm(file, { force: true });
   },
   sealedFiles: async () => [],
@@ -25,6 +28,7 @@ bunMock.module("./seal", () => ({
   writeSealed: async (file: string, value: unknown) => {
     if (failWrite) throw new Error("keychain locked");
     await writeFile(file, JSON.stringify(value));
+    if (onWrite) await onWrite();
   },
 }));
 
@@ -45,6 +49,8 @@ const tempDir = async () => {
 
 afterEach(async () => {
   failWrite = false;
+  failRemove = false;
+  onWrite = null;
   mock.restoreAll();
   while (dirs.length) await rm(dirs.pop()!, { force: true, recursive: true });
 });
@@ -658,8 +664,30 @@ test("Grok reasoning is tagged and stripped when falling back to ChatGPT", async
     prompt: "hi",
   });
   assert.equal(first.text, "from grok");
-  const kept = combined.keep!(first.response.messages);
-  assert.ok(!JSON.stringify(kept).includes("grok_enc_blob"));
+  const kept = combined.keep!([
+    {
+      content: [
+        {
+          providerOptions: { openai: { itemId: "rs_chatgpt" } },
+          text: "chatgpt thinking",
+          type: "reasoning",
+        },
+        {
+          input: { query: "news" },
+          providerExecuted: true,
+          toolCallId: "ws_1",
+          toolName: "web_search",
+          type: "tool-call",
+        },
+      ],
+      role: "assistant",
+    },
+    ...first.response.messages,
+  ]);
+  const keptJson = JSON.stringify(kept);
+  assert.ok(!keptJson.includes("grok_enc_blob"));
+  assert.ok(keptJson.includes("rs_chatgpt"));
+  assert.ok(keptJson.includes("ws_1"));
 
   // Even unstripped in-memory messages must not send Grok's reasoning to ChatGPT.
   const second = await generateText({
@@ -674,4 +702,83 @@ test("Grok reasoning is tagged and stripped when falling back to ChatGPT", async
   assert.equal(second.text, "from chatgpt");
   assert.ok(!JSON.stringify(chatgptBody!.input).includes("grok_enc_blob"));
   assert.ok(!JSON.stringify(chatgptBody!.input).includes("rs_grok"));
+});
+
+test("Grok preserves state on failed signOut and reverts disk on superseded signIn", async () => {
+  const dir = await tempDir();
+  const file = join(dir, "grok.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      access: "tok",
+      email: "u@x.ai",
+      expiresAt: Date.now() + 60 * 60_000,
+      refresh: "ref",
+      tokenEndpoint: "https://auth.x.ai/oauth2/token",
+      userId: "u-1",
+    }),
+  );
+  let changes = 0;
+  const grok = new Grok(file, () => {
+    changes += 1;
+  });
+  await grok.load();
+  failRemove = true;
+  await assert.rejects(() => grok.signOut(), /permission denied/);
+  assert.equal(grok.state().signedIn, true);
+  assert.equal(changes, 1);
+
+  failRemove = false;
+  const file2 = join(dir, "grok2.json");
+  let releaseWrite!: () => void;
+  let startedWrite!: () => void;
+  const writeStarted = new Promise<void>((r) => (startedWrite = r));
+  let firstWrite = true;
+  onWrite = async () => {
+    if (!firstWrite) return;
+    firstWrite = false;
+    startedWrite();
+    await new Promise<void>((r) => (releaseWrite = r));
+  };
+  let discoveries = 0;
+  mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (url.endsWith("openid-configuration")) {
+      discoveries += 1;
+      if (discoveries === 2) return new Response("down", { status: 503 });
+      return jsonResponse({
+        device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
+        token_endpoint: "https://auth.x.ai/oauth2/token",
+      });
+    }
+    if (url.endsWith("/device/code"))
+      return jsonResponse({
+        device_code: "d",
+        expires_in: 60,
+        interval: 0.01,
+        user_code: "CODE-1",
+        verification_uri: "https://accounts.x.ai/oauth2/device",
+      });
+    return jsonResponse({
+      access_token: "stale-access",
+      expires_in: 3600,
+      id_token: jwt({ email: "u@x.ai", sub: "u-1" }),
+      refresh_token: "stale-ref",
+    });
+  });
+
+  const grok2 = new Grok(file2, () => {});
+  const attempt1 = grok2.signIn();
+  await writeStarted;
+  const attempt2 = grok2.signIn().catch((error: unknown) => error);
+  releaseWrite();
+  await attempt1;
+  assert.match(String(await attempt2), /503/);
+  assert.equal(grok2.state().signedIn, false);
+  await assert.rejects(() => readFile(file2));
 });
