@@ -224,8 +224,10 @@ export const link = async (
   secret: string,
   address: Address,
 ) => {
-  await host.shared.write(secretFile, { secret });
+  // The address first: a claim under way elsewhere then stops before it
+  // would take the secret for the relay's.
   await host.shared.write(addressFile, address);
+  await host.shared.write(secretFile, { secret });
   return address;
 };
 
@@ -465,13 +467,17 @@ export class Inbox {
   private looked = 0;
   // Its mail is at Resend.
   private resend = false;
+  // How often it looks: a server that sleeps looks as seldom with Resend.
+  private get every() {
+    return this.resend && !this.host.sleeps ? resendMs : lookMs;
+  }
 
   constructor(private readonly host: FeatureHost) {}
 
   // When such a server looks next, however often it wakes before.
   next(now: number) {
     return this.host.leads() && claimed(this.host)
-      ? Math.max(now, this.looked + (this.resend ? resendMs : lookMs))
+      ? Math.max(now, this.looked + this.every)
       : null;
   }
 
@@ -483,7 +489,7 @@ export class Inbox {
     if (this.host.sleeps || this.resend) {
       if (this.resend) this.close();
       const now = Date.now();
-      if (now < this.looked + (this.resend ? resendMs : lookMs)) return;
+      if (now < this.looked + this.every) return;
       this.looked = now;
       this.due = true;
     } else if (this.socket && Date.now() - this.socket.heard < silentMs) {

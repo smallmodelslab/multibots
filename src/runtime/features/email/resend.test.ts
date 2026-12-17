@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, test } from "node:test";
 
 import { bot, folder, rested, server, started } from "../../rig";
@@ -40,7 +41,11 @@ const answer = async (request: Request) => {
         created_at,
         from: "Bob <bob@example.com>",
         id,
-        to: [id === "other" ? "support@rose.example" : "bots@rose.example"],
+        to: [
+          id === "other" || id === "hidden"
+            ? "support@rose.example"
+            : "bots@rose.example",
+        ],
       })),
       has_more: false,
     });
@@ -48,6 +53,12 @@ const answer = async (request: Request) => {
   return Response.json({
     authentication: { dmarc: "pass" },
     id,
+    // Bcc'd, as the Received headers say.
+    received_for: [
+      id === "hidden"
+        ? "Rose Bots <bots@rose.example>"
+        : "support@rose.example",
+    ],
     raw: { download_url: `https://files.resend.test/${id}` },
   });
 };
@@ -94,8 +105,10 @@ test("the bots take mail at a Resend address, keep it open, and answer through R
   await link({ address: "bots@rose.example", key });
 
   arrives("lunch", "Lunch");
-  // Mail to another address at the domain isn't the bots'.
+  // Mail to another address at the domain isn't the bots', but what they
+  // were Bcc'd on is.
   arrives("other", "Support");
+  arrives("hidden", "Secret");
   at.bots.tick();
   await new Promise((done) => setTimeout(done, 200));
 
@@ -110,8 +123,11 @@ test("the bots take mail at a Resend address, keep it open, and answer through R
   assert.equal(prompt.includes("Mail waits at your address"), true);
   assert.equal(prompt.includes("Lunch"), true);
   assert.equal(prompt.includes("Support"), false);
+  assert.equal(prompt.includes("Secret"), true);
 
-  const id = /"id\\*":\\*"(\d{4}-\d\d-\d\d-[\da-f]{10})/.exec(prompt)![1]!;
+  const lunch = came.find(({ id }) => id === "lunch")!;
+  const id = `${lunch.created_at.slice(0, 10)}-${createHash("sha256").update("resend lunch").digest("hex").slice(0, 10)}`;
+  assert.equal(prompt.includes(id), true);
   says.push(
     { input: { body: "Yes.", reply_to: id }, tool: "send_email" },
     JSON.stringify({ verdict: "allow" }),
