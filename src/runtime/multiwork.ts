@@ -122,6 +122,10 @@ export type Envelope = {
   user: { id: string; name: string | null; email: string };
 } & (
   | { kind: "ask"; ask: { text: string }; mail: Mail }
+  | {
+      kind: "mail";
+      mail: { subject: string; text: string; truncated: boolean };
+    }
   | { kind: "mail_watch"; routine: Routine; mail: Mail }
   | { kind: "mail_watch_timeout"; routine: Routine; lookingFor: string | null }
   | { kind: "source_item"; routine: Routine; item: Item }
@@ -164,6 +168,10 @@ export const wakeText = (wake: Envelope) => {
         return [
           `The user asks you, about an email in Multiwork: ${wake.ask.text}`,
           `The email ${data(wake.mail)}`,
+        ];
+      case "mail":
+        return [
+          `The user emails you in Multiwork, under the subject "${wake.mail.subject}":\n\n${wake.mail.text}${wake.mail.truncated ? "\n\n[cut short]" : ""}`,
         ];
       case "mail_watch":
         return [
@@ -208,7 +216,7 @@ export const wakeText = (wake: Envelope) => {
   })();
   return [
     ...what,
-    `Your reply is the email Multiwork shows the user${wake.kind === "ask" || wake.kind === "mail_watch" ? ", in that email's conversation" : wake.kind === "agents" ? ", in the conversation you started them from when that was an email's, else in one of its own, so say what the agents were for" : ""}: write its body in Markdown. If nothing is worth telling the user, reply with nothing.`,
+    `Your reply is the email Multiwork shows the user${wake.kind === "ask" || wake.kind === "mail" || wake.kind === "mail_watch" ? ", in that email's conversation" : wake.kind === "agents" ? ", in the conversation you started them from when that was an email's, else in one of its own, so say what the agents were for" : ""}: write its body in Markdown. If nothing is worth telling the user, reply with nothing.`,
   ]
     .filter(Boolean)
     .join("\n\n");
