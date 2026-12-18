@@ -36,7 +36,7 @@ import {
   type Along,
   type Mail,
 } from "./email/inbox";
-import { linkResend, mergeTried, triedFile } from "./email/resend";
+import { linkResend } from "./email/resend";
 
 // The bots' own email address: one for all of a user's, claimed once, which
 // they receive at, read, search and send from, and whose mail starts
@@ -392,12 +392,7 @@ export const email = defineFeature<EmailCommands>({
           older as Parameters<typeof mergeOpen>[0],
           newer as Parameters<typeof mergeOpen>[1],
         )
-      : file === triedFile
-        ? mergeTried(
-            older as Parameters<typeof mergeTried>[0],
-            newer as Parameters<typeof mergeTried>[1],
-          )
-        : undefined,
+      : undefined,
   name: "email",
   prompt: async ({ host }) => {
     const held = await addressOf(host);

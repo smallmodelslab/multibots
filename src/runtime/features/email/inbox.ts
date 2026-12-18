@@ -257,8 +257,10 @@ export const link = async (
   const held = await addressOf(host);
   if (held && !(held.resend && held.address === address.address))
     throw new Error(`Your bots have an address already: ${held.address}.`);
+  // Its key, once it is surely the bots' address.
+  const linked = held ?? (await settle(host, address));
   await host.shared.write(resendFile, { secret });
-  return held ?? settle(host, address);
+  return linked;
 };
 
 // The words kept of one mail: more is in the mail as it came.
@@ -700,7 +702,7 @@ export const deliver = async (
     .digest("hex");
   const from = alias ? held.address.replace("@", `+${alias}@`) : held.address;
   const { failed, sent, skipped, why } = held.resend
-    ? { sent: await sendResend(host, held.secret, from, whole, key) }
+    ? { sent: await sendResend(held.secret, from, whole, key) }
     : await relayed(host, held, whole, key);
   const now = Date.now();
   const went = (to: string[]) =>

@@ -113,9 +113,9 @@ const bare = (from: string) =>
 type Came = {
   id: string;
   attachments?: { size: number }[];
-  to: string[];
-  cc: string[];
-  bcc?: string[];
+  to: string[] | null;
+  cc: string[] | null;
+  bcc?: string[] | null;
   from: string;
   created_at: string;
 };
@@ -127,6 +127,7 @@ type Whole = Came & {
   text?: string | null;
   html?: string | null;
   message_id?: string;
+  reply_to?: string[] | null;
 };
 
 // A mail Resend keeps no copy of as it came, from what it read of it: its
@@ -136,11 +137,14 @@ const rewritten = (whole: Whole, at: number) => {
   return new TextEncoder().encode(
     [
       `From: ${whole.from}`,
-      `To: ${whole.to.join(", ")}`,
-      ...(whole.cc.length ? [`Cc: ${whole.cc.join(", ")}`] : []),
+      `To: ${(whole.to ?? []).join(", ")}`,
+      ...(whole.cc?.length ? [`Cc: ${whole.cc.join(", ")}`] : []),
       `Subject: ${(whole.subject ?? "").replace(/[\r\n]+/g, " ")}`,
       `Date: ${new Date(at).toUTCString()}`,
       ...(whole.message_id ? [`Message-ID: ${whole.message_id}`] : []),
+      ...(whole.reply_to?.length
+        ? [`Reply-To: ${whole.reply_to.join(", ")}`]
+        : []),
       "MIME-Version: 1.0",
       `Content-Type: text/${html ? "html" : "plain"}; charset=utf-8`,
       "Content-Transfer-Encoding: 8bit",
@@ -212,7 +216,11 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
         // Mail its header doesn't name it in, as by Bcc or a list, is
         // known by whom Resend received it for.
         let whole: Whole | null = null;
-        let named = [...came.to, ...came.cc, ...(came.bcc ?? [])]
+        let named = [
+          ...(came.to ?? []),
+          ...(came.cc ?? []),
+          ...(came.bcc ?? []),
+        ]
           .map(bare)
           .filter((to) => ours(address, to));
         if (!named.length) {
@@ -264,23 +272,9 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
   await host.shared.write(cursorFile, { after: Math.min(began, waits) });
 };
 
-// When each letter was first handed to Resend, by its key: past a day Resend
-// forgets the key, and one sent again may go twice.
-// Servers that hand one at once keep the first.
-export const triedFile = "email/resend-tried.json";
-const keyMs = 23 * 60 * 60_000;
-type Tried = Record<string, number>;
-export const mergeTried = (older: Tried, newer: Tried) => {
-  const all = { ...older };
-  for (const [key, at] of Object.entries(newer))
-    all[key] = Math.min(all[key] ?? at, at);
-  return all;
-};
-
 // Sends a letter through Resend, by the key that makes one sent twice go
 // once, and settles with whom it went to.
 export const sendResend = async (
-  host: FeatureHost,
   secret: string,
   from: string,
   letter: {
@@ -295,18 +289,6 @@ export const sendResend = async (
   },
   key: string,
 ) => {
-  const now = Date.now();
-  const tried = await host.shared.update<Tried>(triedFile, {}, (all) =>
-    Object.fromEntries(
-      [...Object.entries(all), [key, all[key] ?? now] as const].filter(
-        ([, at]) => at > now - 30 * 24 * 60 * 60_000,
-      ),
-    ),
-  );
-  if (now - (tried[key] ?? now) > keyMs)
-    throw new MaybeSent(
-      "It can't be told whether it was sent. Write a new one if it didn't reach them.",
-    );
   try {
     await resend(secret, "/emails", {
       body: JSON.stringify({
