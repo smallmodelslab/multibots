@@ -83,58 +83,27 @@ const lines = (input: NodeJS.ReadableStream) => {
     });
 };
 
-// How long a REPL keeps its sessions after its last cell. A session keeps the
-// light along a screen's edges on, which tells whoever sits there that a bot
-// may be looking, so a bot that thinks or does something else lets go.
-const resting = 15_000;
+// How long after its last cell an m11 REPL closes its sessions, and with
+// them the light along a screen's edges, which tells whoever sits there that
+// a bot may be looking: a bot that thinks or does something else lets go,
+// and its next cell opens them again.
+const rest = "--rest=15";
 
 // An m11 REPL, whose sessions, and the light along a screen's edges they
-// keep on, end with it, or once it rests with `md.release()`, which keeps
-// its variables and what it knew of the screens' elements; the next cell
-// binds the screen again, after `forget` drops the handles bound before.
+// keep on, end with it.
 class Repl {
   private child: ChildProcess | null = null;
   private next: (() => Promise<string | null>) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
-  private pending = 0;
-  private rest: NodeJS.Timeout | null = null;
-  // Releasing them cleared the REPL, which the next cell says.
-  private cleared = false;
 
   constructor(
     private readonly m11: string,
     private readonly args: string[],
-    private readonly forget: string,
   ) {}
 
   run(code: string, timeoutMs: number, signal?: AbortSignal) {
-    if (this.rest) clearTimeout(this.rest);
-    this.rest = null;
-    this.pending += 1;
     const result = this.queue.then(() => this.cell(code, timeoutMs, signal));
-    this.queue = result
-      .catch(() => {})
-      .then(() => {
-        this.pending -= 1;
-        if (!this.pending && this.child)
-          this.rest = setTimeout(() => {
-            this.rest = null;
-            this.queue = this.queue
-              .then(() =>
-                this.child
-                  ? this.cell(`await md.release();\n${this.forget}`, 10_000)
-                  : null,
-              )
-              .then(
-                (released) => {
-                  if (released?.reset) this.cleared = true;
-                },
-                () => {
-                  this.cleared = true;
-                },
-              );
-          }, resting);
-      });
+    this.queue = result.catch(() => {});
     return result;
   }
 
@@ -162,23 +131,13 @@ class Repl {
       child.stdin!.write(`${JSON.stringify({ code, timeoutMs })}\n`);
       const line = await next!();
       if (line === null) throw new Error("The computer's REPL ended.");
-      const result = JSON.parse(line) as ReplResult & { reset?: boolean };
-      if (this.cleared) {
-        this.cleared = false;
-        result.content.unshift({
-          text: "The REPL was cleared while the screen sat unused: your variables are gone.",
-          type: "text",
-        });
-      }
-      return result;
+      return JSON.parse(line) as ReplResult;
     } finally {
       signal?.removeEventListener("abort", stop);
     }
   }
 
   close() {
-    if (this.rest) clearTimeout(this.rest);
-    this.rest = null;
     this.child?.kill();
     this.child = null;
   }
@@ -208,11 +167,11 @@ export class Repls {
   ) {
     if (computer === null) {
       if (!this.config) throw new Error("This server's screen can't be used.");
-      const here = (this.here ??= new Repl(
-        this.m11,
-        [`--local=${this.config}`, "repl"],
-        "delete globalThis.computer;",
-      ));
+      const here = (this.here ??= new Repl(this.m11, [
+        `--local=${this.config}`,
+        "repl",
+        rest,
+      ]));
       return this.turn(
         (mine) =>
           here.run(
@@ -233,11 +192,7 @@ export class Repls {
         { signal },
       );
     }
-    this.others ??= new Repl(
-      this.m11,
-      ["repl"],
-      "globalThis.machines = {};\ndelete globalThis.computer;",
-    );
+    this.others ??= new Repl(this.m11, ["repl", rest]);
     return this.others.run(
       `globalThis.machines ??= {};\nglobalThis.computer = machines[${JSON.stringify(computer)}] ??= await md.getMachine(${JSON.stringify(computer)});\n${code}`,
       timeoutMs,
