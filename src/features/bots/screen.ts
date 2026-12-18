@@ -187,17 +187,15 @@ export const viewScreen = (
       }
     }
   };
+  // The video element outlives this view: a retry gives it to the next one.
+  const loaded = () => {
+    playing = true;
+    if (!ended) on.live();
+  };
   peer.ontrack = ({ receiver, track }) => {
     if (track.kind !== "video") return;
     receiver.jitterBufferTarget = 0;
-    video.addEventListener(
-      "loadeddata",
-      () => {
-        playing = true;
-        if (!ended) on.live();
-      },
-      { once: true },
-    );
+    video.addEventListener("loadeddata", loaded, { once: true });
     video.srcObject = new MediaStream([track]);
   };
   peer.onconnectionstatechange = () => {
@@ -221,6 +219,7 @@ export const viewScreen = (
 
   const leave = () => {
     ended = true;
+    video.removeEventListener("loadeddata", loaded);
     clearTimeout(settling);
     clearTimeout(again);
     resized.disconnect();

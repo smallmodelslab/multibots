@@ -143,6 +143,12 @@ class Repl {
   }
 }
 
+// Binds a machine as `computer`, as a copy whose `close` also forgets it
+// where the cells keep it, so that a bot that closes it binds it again in its
+// next cell. A saved copy that is closed later forgets only itself.
+const bind = String.raw`globalThis.__bind ??= (machine, name) => { const bound = { ...machine, close: () => { if (globalThis.computer === bound) delete globalThis.computer; if (name !== undefined && globalThis.machines[name] === bound) delete globalThis.machines[name]; return machine.close(); } }; return bound; };
+`;
+
 // A bot's REPLs for one run, which end with it: one on this server's own
 // screen, and one through Multidesktop's cloud for the user's other
 // computers, each started at its first use. Every cell first binds the
@@ -175,7 +181,7 @@ export class Repls {
       return this.turn(
         (mine) =>
           here.run(
-            `globalThis.computer ??= await md.getMachine("local");\n${code}`,
+            `${bind}globalThis.computer ??= __bind(await md.getMachine("local"));\n${code}`,
             timeoutMs,
             mine,
           ),
@@ -193,8 +199,9 @@ export class Repls {
       );
     }
     this.others ??= new Repl(this.m11, ["repl", rest]);
+    const name = JSON.stringify(computer);
     return this.others.run(
-      `globalThis.machines ??= {};\nglobalThis.computer = machines[${JSON.stringify(computer)}] ??= await md.getMachine(${JSON.stringify(computer)});\n${code}`,
+      `${bind}globalThis.machines ??= Object.create(null);\nglobalThis.computer = machines[${name}] ??= __bind(await md.getMachine(${name}), ${name});\n${code}`,
       timeoutMs,
       signal,
     );
