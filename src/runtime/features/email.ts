@@ -122,7 +122,7 @@ const people = (what: string) =>
 
 // How a bot writes an email, which is not a chat message.
 const etiquette =
-  "Email is not chat: each one is read on its own, later, by someone busy. Give it a subject that says what it is about. Greet the person by name, say the point first and then only what they need, in plain, complete sentences, with no Markdown, and sign it with your name. Keep to one matter, and say what you need from them and by when. Answer in its conversation with reply_to, keeping the people on it unless there is a reason not to, and copy no one who doesn't need it. Answer every question asked, and when you can't yet, say so and when you will.";
+  "When you write an email from your address, as with send_email (in Multiwork, follow its own instructions instead), remember that email is not chat: each one is read on its own, later, by someone busy. Give it a subject that says what it is about. Greet the person by name, say the point first and then only what they need, in plain, complete sentences, with no Markdown, and sign it with your name. Keep to one matter, and say what you need from them and by when. Answer in its conversation with reply_to, keeping the people on it unless there is a reason not to, and copy no one who doesn't need it. Answer every question asked, and when you can't yet, say so and when you will.";
 
 // The open mail a bot is told of, at most, the newest.
 const mostOpen = 20;
@@ -130,11 +130,17 @@ const mostOpen = 20;
 // The mail no bot has marked done, for the bot's instructions.
 const openMail = async (host: FeatureHost) => {
   const ids = await openOf(host);
+  // An id starts with the day it came, and the newest are of the days of
+  // the last ones by id.
+  const since = ids.at(-mostOpen)?.slice(0, 10) ?? "";
   const mail = (
-    await Promise.all(ids.slice(-mostOpen).map((id) => mailOf(host, id)))
+    await Promise.all(
+      ids.filter((id) => id >= since).map((id) => mailOf(host, id)),
+    )
   )
     .filter((each) => each !== null)
-    .sort((one, other) => other.at - one.at);
+    .sort((one, other) => other.at - one.at)
+    .slice(0, mostOpen);
   if (!mail.length) return "";
   const more =
     ids.length > mostOpen
@@ -222,7 +228,7 @@ const mailTools = (run: Run, address: string) => ({
   }),
   read_email: tool({
     description:
-      "Reads one email, whole, and with save_files puts its files in your folder.",
+      "Reads one email, its words cut short past 200,000 characters, and with save_files puts its files in your folder.",
     inputSchema: z.object({
       id: aMail,
       save_files: z.boolean().default(false),
