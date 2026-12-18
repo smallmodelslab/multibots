@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { PixelRatio, Text, View } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AppState, PixelRatio, Text, View } from "react-native";
 import {
   MediaStream,
   RTCPeerConnection,
@@ -33,14 +33,20 @@ type Status = { type: "status"; width: number; quality?: { scale?: number } };
 
 // The screen of a bot's computer, live, as its bots see and use it: a
 // session of that computer's Multidesktop, offered from here and answered
-// through its Multibots. It runs while `shown`, only as sharp as it is shown.
+// through its Multibots. It runs while `shown` and the app is in front, only
+// as sharp as it is shown.
 export const LiveScreen = ({
   hostId,
-  shown,
+  shown: asked,
 }: {
   hostId: string;
   shown: boolean;
 }) => {
+  const active = useSyncExternalStore(
+    (listener) => AppState.addEventListener("change", listener).remove,
+    () => AppState.currentState === "active",
+  );
+  const shown = asked && active;
   const [stream, setStream] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const width = useRef(0);

@@ -83,21 +83,44 @@ const lines = (input: NodeJS.ReadableStream) => {
     });
 };
 
+// How long a REPL keeps its sessions after its last cell. A session keeps the
+// light along a screen's edges on, which tells whoever sits there that a bot
+// may be looking, so a bot that thinks or does something else lets go.
+const resting = 15_000;
+
 // An m11 REPL, whose sessions, and the light along a screen's edges they
-// keep on, end with it.
+// keep on, end with it, or with `release` once it rests: a cell that closes
+// them and keeps its variables, the next cell binding the screen again.
 class Repl {
   private child: ChildProcess | null = null;
   private next: (() => Promise<string | null>) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private pending = 0;
+  private rest: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly m11: string,
     private readonly args: string[],
+    private readonly release: string,
   ) {}
 
   run(code: string, timeoutMs: number, signal?: AbortSignal) {
+    if (this.rest) clearTimeout(this.rest);
+    this.rest = null;
+    this.pending += 1;
     const result = this.queue.then(() => this.cell(code, timeoutMs, signal));
-    this.queue = result.catch(() => {});
+    this.queue = result
+      .catch(() => {})
+      .then(() => {
+        this.pending -= 1;
+        if (!this.pending && this.child)
+          this.rest = setTimeout(() => {
+            this.rest = null;
+            this.queue = this.queue
+              .then(() => this.child && this.cell(this.release, 10_000))
+              .catch(() => {});
+          }, resting);
+      });
     return result;
   }
 
@@ -132,6 +155,8 @@ class Repl {
   }
 
   close() {
+    if (this.rest) clearTimeout(this.rest);
+    this.rest = null;
     this.child?.kill();
     this.child = null;
   }
@@ -161,10 +186,11 @@ export class Repls {
   ) {
     if (computer === null) {
       if (!this.config) throw new Error("This server's screen can't be used.");
-      const here = (this.here ??= new Repl(this.m11, [
-        `--local=${this.config}`,
-        "repl",
-      ]));
+      const here = (this.here ??= new Repl(
+        this.m11,
+        [`--local=${this.config}`, "repl"],
+        "await globalThis.computer?.close().catch(() => {});\ndelete globalThis.computer;",
+      ));
       return this.turn(
         (mine) =>
           here.run(
@@ -185,7 +211,11 @@ export class Repls {
         { signal },
       );
     }
-    this.others ??= new Repl(this.m11, ["repl"]);
+    this.others ??= new Repl(
+      this.m11,
+      ["repl"],
+      "for (const machine of Object.values(globalThis.machines ?? {})) await machine.close().catch(() => {});\nglobalThis.machines = {};\ndelete globalThis.computer;",
+    );
     return this.others.run(
       `globalThis.machines ??= {};\nglobalThis.computer = machines[${JSON.stringify(computer)}] ??= await md.getMachine(${JSON.stringify(computer)});\n${code}`,
       timeoutMs,
