@@ -560,7 +560,7 @@ struct Bubble: View {
         }
         if message["draft"] == nil && !message.str("text").isEmpty
           && !message.rows("cards").contains(where: {
-            $0.str("kind") == "page"
+            ["page", "copyDraft"].contains($0.str("kind"))
               || (["approval", "template"].contains($0.str("kind")) && $0.str("state") == "waiting")
           })
         {
@@ -600,6 +600,9 @@ struct Bubble: View {
           MessageDraft(fields: fields, draft: draft)
         }
         ForEach(message.rows("cards"), id: \.uid) { card in
+          if card.str("kind") == "copyDraft" {
+            CopyDraft(data: card.row("data"))
+          }
           if card.str("kind") == "approval" {
             Approval(bot: id, message: message.uid, card: card)
           }

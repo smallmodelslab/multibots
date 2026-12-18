@@ -145,3 +145,38 @@ struct Outgoing: View {
     }
   }
 }
+
+struct CopyDraft: View {
+  let data: Row
+  @FocusState private var focused: Bool
+  @State private var edit: String?
+  @State private var editing = false
+  @State private var copied: String?
+
+  var body: some View {
+    let text = edit ?? data.str("body")
+    VStack(alignment: .leading, spacing: 10) {
+      Label(data.str("title"), systemImage: "doc").bold()
+      if !data.str("destination").isEmpty {
+        Text("For: " + data.str("destination")).foregroundStyle(.secondary)
+      }
+      if editing {
+        TextField("Message", text: Binding(get: { text }, set: { edit = $0 }), axis: .vertical)
+          .lineLimit(1...14)
+          .focused($focused)
+          .onAppear { focused = true }
+      } else {
+        Text(text).textSelection(.enabled)
+      }
+      HStack {
+        Spacer()
+        Button(editing ? "Done" : "Edit") { editing.toggle() }
+        Button(copied == text ? "Copied" : "Copy") {
+          NSPasteboard.general.clearContents()
+          if NSPasteboard.general.setString(text, forType: .string) { copied = text }
+        }.buttonStyle(.borderedProminent)
+      }
+    }.padding(14).frame(maxWidth: 460)
+      .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+  }
+}

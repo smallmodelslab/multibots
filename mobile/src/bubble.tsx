@@ -19,6 +19,8 @@ import Svg, { Path } from "react-native-svg";
 import { previewOf } from "../../src/shared/preview";
 import type { Attachment, Bot, Message } from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
+import type { CopyDraft } from "../../src/shared/features/drafts";
+import { CopyDraftCard } from "./copy-draft";
 import { DraftCard } from "./draft-card";
 import { openFile, useDataUrl } from "./files";
 import { colors, Icon } from "./ui";
@@ -122,6 +124,7 @@ export const Bubble = ({
         {message.text}
       </Text>
     );
+  const copy = message.cards?.find((card) => card.kind === "copyDraft");
   const mine = message.role === "user";
   const fill = mine ? color : dark ? botGrey.dark : botGrey.light;
   const ink = mine ? "#FFFFFF" : dark ? "#FFFFFF" : "#000000";
@@ -171,7 +174,13 @@ export const Bubble = ({
               <AttachedFile bot={bot} file={file} key={file.path} />
             ),
           )}
-          {message.draft ? (
+          {copy ? (
+            <CopyDraftCard
+              key={copy.id}
+              draft={copy.data as CopyDraft}
+              fill={fill}
+            />
+          ) : message.draft ? (
             <View>
               <DraftCard
                 bot={bot}

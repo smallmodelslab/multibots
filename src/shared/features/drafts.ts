@@ -1,5 +1,8 @@
 import type { Upload } from "@wrkrsh/multibots-runtime";
 
+// A message for the user to copy. It has no delivery address or send action.
+export type CopyDraft = { title: string; destination?: string; body: string };
+
 // What both sides know of a message a bot writes for the user (`Outgoing`,
 // src/runtime/features.ts).
 export type Written = {
