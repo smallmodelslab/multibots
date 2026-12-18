@@ -547,7 +547,7 @@ ${pasteText}
 ${appsText}
 ${selectionText}
 ${regionText}${reads ? `\n${ocrText}\n${scrollText}${process.platform === "darwin" && !others.length ? "" : "\ntext() and scrollCapture read with macOS's Vision, so they work only on a Mac's screen."}` : ""}
-Top-level await; variables last until your run ends, but use \`computer\` itself rather than a copy: it lets go of the screen when unused for a while and binds it again as you use it. console.log(value) adds text to the result. The user may be using the screen.
+Top-level await; variables last until your run ends, but use \`computer\` itself rather than a copy: it lets go of the screen when unused for a while and binds it again as you use it, keeping element ids, though points then need a new screenshot. console.log(value) adds text to the result. The user may be using the screen.
 ${usageText}`,
         inputSchema: onComputer(
           {
