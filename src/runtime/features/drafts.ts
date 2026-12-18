@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import { uploadLimits } from "@wrkrsh/multibots-runtime";
 import type {
+  CopyDraft,
   DraftCard,
   DraftEdit,
   DraftFile,
@@ -306,6 +307,12 @@ const maybe = (app: string) =>
 
 export const draftsFeature = defineFeature<DraftsCommands>({
   cards: {
+    copyDraft: defineCard<CopyDraft>({
+      text: ({ data: { title, destination, body } }) =>
+        [title, ...(destination ? [`For: ${destination}`] : []), body].join(
+          "\n\n",
+        ),
+    }),
     outgoing: defineCard<DraftCard>({
       decide: async ({ data, id }, { choice, input }, { botId, host }) => {
         if (choice === "discard")
@@ -419,27 +426,54 @@ export const draftsFeature = defineFeature<DraftsCommands>({
     },
   },
   drafts,
-  // It only has the user asked more.
-  harmless: { review_messages: true },
+  harmless: { draft_message: true, review_messages: true },
   name: "drafts",
   quiet: ["off"],
   sends: { plugins: sendByApp },
   // Off, the user has no draft to turn them on from.
-  tools: async ({ botId, host }): Promise<ToolSet> =>
-    (await isOff(host, botId))
-      ? {
-          review_messages: tool({
-            description:
-              "The user turned drafts off for you, so the messages they ask you to send go out at once. This turns drafts back on, when they ask for that: they review each message before it is sent.",
-            execute: async () => {
-              await host
-                .bot(botId)
-                .update<Kept>(file, {}, (kept) => ({ ...kept, off: false }));
-              return "Drafts are on.";
-            },
-            inputSchema: z.object({}),
-          }),
-        }
-      : {},
+  tools: async (run): Promise<ToolSet> => {
+    const { botId, host } = run;
+    const tools: ToolSet = {
+      draft_message: tool({
+        description:
+          "When the user wants wording for a message, reply or post to send themselves, show it in an editable card with Copy. Works for any recipient and channel without connecting an app. Never sends. For an actual request to send, use the appropriate sending tool instead.",
+        inputSchema: z.object({
+          title: z
+            .string()
+            .trim()
+            .min(1)
+            .describe("A short heading, e.g. Reply to Sam"),
+          destination: z
+            .string()
+            .trim()
+            .optional()
+            .describe(
+              "Recipient, audience or channel if known, e.g. Sam, WeChat",
+            ),
+          body: z
+            .string()
+            .min(1)
+            .describe("Only the plain text to copy, with line breaks"),
+        }),
+        execute: async (draft) => {
+          await run.card<CopyDraft>("copyDraft", draft);
+          return "Shown for the user to edit and copy. Nothing sent. Don't repeat the message.";
+        },
+      }),
+    };
+    if (await isOff(host, botId))
+      tools.review_messages = tool({
+        description:
+          "The user turned drafts off for you, so the messages they ask you to send go out at once. This turns drafts back on, when they ask for that: they review each message before it is sent.",
+        execute: async () => {
+          await host
+            .bot(botId)
+            .update<Kept>(file, {}, (kept) => ({ ...kept, off: false }));
+          return "Drafts are on.";
+        },
+        inputSchema: z.object({}),
+      });
+    return tools;
+  },
   wrap: (tools, run) => draftingByApp(tools, run, () => direct(run)),
 });

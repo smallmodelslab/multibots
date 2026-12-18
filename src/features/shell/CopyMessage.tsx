@@ -12,7 +12,7 @@ export const CopyMessage = ({
   variant = "ghost",
 }: {
   message: string;
-  variant?: "ghost" | "outline";
+  variant?: "default" | "ghost" | "outline";
 }) => {
   // What was copied, so a new message isn't shown as copied.
   const [copied, setCopied] = useState<string | null>(null);

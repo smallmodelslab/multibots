@@ -438,3 +438,32 @@ test("a draft another server wrote goes out through that server's apps", async (
     await rm(away, { force: true, recursive: true });
   }
 });
+
+test("a copyable message never goes out even with drafts off", async () => {
+  const made = apps();
+  const input = {
+    title: "Reply",
+    destination: "Sam, WeChat",
+    body: "您好！\n\nThanks.",
+  };
+  const at = await begin(made, [{ tool: "draft_message", input }, "Ready."]);
+  try {
+    await at.one.bots.handle({
+      botId: at.botId,
+      feature: "drafts",
+      input: { off: true },
+      name: "setOff",
+      type: "feature",
+    });
+    await at.run(2);
+    const [card] = await at.cards();
+    assert.equal(card?.kind, "copyDraft");
+    assert.equal(card.state, "done");
+    assert.equal(card.text, "Reply\n\nFor: Sam, WeChat\n\n您好！\n\nThanks.");
+    assert.deepEqual(card.data, input);
+    assert.deepEqual(made.ran, []);
+    assert.deepEqual(made.raw, []);
+  } finally {
+    await at.end();
+  }
+});
