@@ -83,6 +83,12 @@ const lines = (input: NodeJS.ReadableStream) => {
     });
 };
 
+// How long after its last cell an m11 REPL closes its sessions, and with
+// them the light along a screen's edges, which tells whoever sits there that
+// a bot may be looking: a bot that thinks or does something else lets go,
+// and its next cell opens them again.
+const rest = "--rest=15";
+
 // An m11 REPL, whose sessions, and the light along a screen's edges they
 // keep on, end with it.
 class Repl {
@@ -164,6 +170,7 @@ export class Repls {
       const here = (this.here ??= new Repl(this.m11, [
         `--local=${this.config}`,
         "repl",
+        rest,
       ]));
       return this.turn(
         (mine) =>
@@ -185,7 +192,7 @@ export class Repls {
         { signal },
       );
     }
-    this.others ??= new Repl(this.m11, ["repl"]);
+    this.others ??= new Repl(this.m11, ["repl", rest]);
     return this.others.run(
       `globalThis.machines ??= {};\nglobalThis.computer = machines[${JSON.stringify(computer)}] ??= await md.getMachine(${JSON.stringify(computer)});\n${code}`,
       timeoutMs,

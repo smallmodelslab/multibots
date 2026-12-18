@@ -58,14 +58,14 @@ if (!bunTarget)
 // archive, as Multidesktop's own release signed it. Multidesktop has none
 // for an Intel Mac, whose runtime goes without.
 const multidesktop = {
-  version: "0.4.10",
+  version: "0.4.14",
   sha256: {
     "aarch64-apple-darwin":
-      "ff0c2f0c7cc06a77ca936d226fca6946c8c48098368bb92e48c7db1df00faf68",
+      "ef7b7d2adab85e6d3d847cb299171f19b4b6d5add4efae6555455e04c924473b",
     "x86_64-pc-windows-msvc":
-      "fe22a7aa5dadee38eaffbabbe1dc896191f9b3250e5d9195636fb02a5142f353",
+      "e46e3934aa748d2b09696db7090b20df58d0ddd09b4ab9683eae16a8a1c56ce4",
     "x86_64-unknown-linux-gnu":
-      "6bf2c11fb6359059ef72517fa0726729aa34fc2dba677b548543710b381f992c",
+      "8a00bdc60a074739a2e3dfefa840aee2579c6be89ad4cfdc81f52dfd8b00b973",
   } as Record<string, string | undefined>,
 };
 // What a desktop that joins no cloud never runs: the cloud, and the app
