@@ -85,8 +85,16 @@ const tailscaleStatus = async (): Promise<Status | "missing"> => {
       execFile(
         command,
         ["status", "--json"],
-        // No console window flashes up on Windows.
-        { maxBuffer: 64 * 1024 * 1024, timeout: 10_000, windowsHide: true },
+        {
+          // Without a terminal, the Mac app can start its GUI instead of the CLI.
+          env:
+            process.platform === "darwin"
+              ? { ...process.env, TAILSCALE_BE_CLI: "1" }
+              : process.env,
+          maxBuffer: 64 * 1024 * 1024,
+          timeout: 10_000,
+          windowsHide: true,
+        },
         (error, stdout) => done(error && !stdout ? null : stdout),
       ),
     );
