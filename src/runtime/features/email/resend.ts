@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { FeatureHost } from "../../features";
 import { MaybeSent } from "../../plugins";
-import { addressOf, arrived, kept, link, type Held } from "./inbox";
+import { addressOf, arrived, kept, link, mailOf, type Held } from "./inbox";
 
 // The bots' address at a domain of the user's own that Resend receives and
 // sends for, on the user's Resend API key, in place of one at the relay. Its
@@ -12,18 +12,29 @@ import { addressOf, arrived, kept, link, type Held } from "./inbox";
 const api = "https://api.resend.com";
 const unreached = "Resend can't be reached. Try again.";
 
+// Asked again, as often as Resend says to wait for, when it is asked too
+// often.
+const mostTries = 3;
 const resend = async <T>(key: string, path: string, init: RequestInit = {}) => {
-  const got = await fetch(`${api}${path}`, {
-    ...init,
-    headers: {
-      ...init.headers,
-      authorization: `Bearer ${key}`,
-      "content-type": "application/json",
-    },
-    signal: AbortSignal.timeout(120_000),
-  }).catch(() => {
-    throw new Error(unreached);
-  });
+  let got: Response;
+  for (let tries = 1; ; tries++) {
+    got = await fetch(`${api}${path}`, {
+      ...init,
+      headers: {
+        ...init.headers,
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      signal: AbortSignal.timeout(120_000),
+    }).catch(() => {
+      throw new Error(unreached);
+    });
+    if (got.status !== 429 || tries === mostTries) break;
+    const wait = Number(got.headers.get("retry-after"));
+    await new Promise((done) =>
+      setTimeout(done, Math.min(Number.isFinite(wait) ? wait : 1, 60) * 1000),
+    );
+  }
   const body = (await got.json().catch(() => null)) as
     | (T & { message?: string; name?: string })
     | null;
@@ -42,30 +53,36 @@ const resend = async <T>(key: string, path: string, init: RequestInit = {}) => {
 };
 
 type Domain = {
+  id: string;
   name: string;
   status: string;
   capabilities?: { sending?: string; receiving?: string };
 };
 
 // Links an address at one of the user's Resend domains, once it is sure
-// Resend receives and sends there.
+// Resend receives and sends there, or gives the one linked a new key.
 export const linkResend = async (
   host: FeatureHost,
   key: string,
   address: string,
 ) => {
-  const held = await addressOf(host);
-  if (held)
-    throw new Error(`Your bots have an address already: ${held.address}.`);
   const wanted = address.trim().toLowerCase();
+  const held = await addressOf(host);
+  if (held && !(held.resend && held.address === wanted))
+    throw new Error(`Your bots have an address already: ${held.address}.`);
   if (!/^[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(wanted))
     throw new Error("Type an address such as bots@example.com.");
   const [name, at] = wanted.split("@") as [string, string];
-  const { data } = await resend<{ data: Domain[] }>(
-    key.trim(),
-    "/domains?limit=100",
-  );
-  const domain = data.find((each) => each.name === at);
+  let domain: Domain | undefined;
+  for (let after = ""; !domain;) {
+    const page = await resend<{ data: Domain[]; has_more?: boolean }>(
+      key.trim(),
+      `/domains?limit=100${after && `&after=${after}`}`,
+    );
+    domain = page.data.find((each) => each.name === at);
+    after = page.data.at(-1)?.id ?? "";
+    if (!page.has_more || !after) break;
+  }
   if (!domain) throw new Error(`${at} isn't a domain of that Resend account.`);
   if (domain.capabilities?.receiving !== "enabled")
     throw new Error(
@@ -106,6 +123,31 @@ type Whole = Came & {
   received_for?: string[];
   authentication: { dmarc: string } | null;
   raw: { download_url: string } | null;
+  subject?: string;
+  text?: string | null;
+  html?: string | null;
+  message_id?: string;
+};
+
+// A mail Resend keeps no copy of as it came, from what it read of it: its
+// words, with no files.
+const rewritten = (whole: Whole, at: number) => {
+  const html = !whole.text && whole.html;
+  return new TextEncoder().encode(
+    [
+      `From: ${whole.from}`,
+      `To: ${whole.to.join(", ")}`,
+      ...(whole.cc.length ? [`Cc: ${whole.cc.join(", ")}`] : []),
+      `Subject: ${(whole.subject ?? "").replace(/[\r\n]+/g, " ")}`,
+      `Date: ${new Date(at).toUTCString()}`,
+      ...(whole.message_id ? [`Message-ID: ${whole.message_id}`] : []),
+      "MIME-Version: 1.0",
+      `Content-Type: text/${html ? "html" : "plain"}; charset=utf-8`,
+      "Content-Transfer-Encoding: 8bit",
+      "",
+      (html || whole.text) ?? "",
+    ].join("\r\n"),
+  );
 };
 
 // When it last took all that came, less a minute for what Resend lists late.
@@ -159,6 +201,14 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
         continue;
       }
       try {
+        // Kept already, and taken again only for the routines that wait
+        // for it.
+        if (await mailOf(host, id)) {
+          await arrived(host, id, () => {
+            throw new Error("Kept already.");
+          });
+          continue;
+        }
         // Mail its header doesn't name it in, as by Bcc or a list, is
         // known by whom Resend received it for.
         let whole: Whole | null = null;
@@ -177,15 +227,17 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
         }
         await arrived(host, id, async () => {
           whole ??= await retrieve(came.id);
-          if (!whole.raw) throw new Error("Resend has no copy of an email.");
-          const got = await fetch(whole.raw.download_url, {
-            signal: AbortSignal.timeout(120_000),
-          }).catch(() => {
-            throw new Error(unreached);
-          });
-          if (!got.ok)
-            throw new Error(`Resend answered ${got.status} for an email.`);
-          const bytes = new Uint8Array(await got.arrayBuffer());
+          let bytes: Uint8Array;
+          if (whole.raw) {
+            const got = await fetch(whole.raw.download_url, {
+              signal: AbortSignal.timeout(120_000),
+            }).catch(() => {
+              throw new Error(unreached);
+            });
+            if (!got.ok)
+              throw new Error(`Resend answered ${got.status} for an email.`);
+            bytes = new Uint8Array(await got.arrayBuffer());
+          } else bytes = rewritten(whole, at);
           // Taken by a server that keeps it, once one leads.
           if (bytes.byteLength > host.largest)
             throw new Error(`${host.name} doesn't keep an email this large.`);
@@ -212,9 +264,23 @@ export const collectResend = async (host: FeatureHost, held: Held) => {
   await host.shared.write(cursorFile, { after: Math.min(began, waits) });
 };
 
+// When each letter was first handed to Resend, by its key: past a day Resend
+// forgets the key, and one sent again may go twice.
+// Servers that hand one at once keep the first.
+export const triedFile = "email/resend-tried.json";
+const keyMs = 23 * 60 * 60_000;
+type Tried = Record<string, number>;
+export const mergeTried = (older: Tried, newer: Tried) => {
+  const all = { ...older };
+  for (const [key, at] of Object.entries(newer))
+    all[key] = Math.min(all[key] ?? at, at);
+  return all;
+};
+
 // Sends a letter through Resend, by the key that makes one sent twice go
 // once, and settles with whom it went to.
 export const sendResend = async (
+  host: FeatureHost,
   secret: string,
   from: string,
   letter: {
@@ -229,6 +295,18 @@ export const sendResend = async (
   },
   key: string,
 ) => {
+  const now = Date.now();
+  const tried = await host.shared.update<Tried>(triedFile, {}, (all) =>
+    Object.fromEntries(
+      [...Object.entries(all), [key, all[key] ?? now] as const].filter(
+        ([, at]) => at > now - 30 * 24 * 60 * 60_000,
+      ),
+    ),
+  );
+  if (now - (tried[key] ?? now) > keyMs)
+    throw new MaybeSent(
+      "It can't be told whether it was sent. Write a new one if it didn't reach them.",
+    );
   try {
     await resend(secret, "/emails", {
       body: JSON.stringify({

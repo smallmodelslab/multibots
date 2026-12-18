@@ -54,36 +54,45 @@ export const fileOf = (id: string) => `email/${id}.json`;
 const wholeOf = (host: FeatureHost, id: string) =>
   join(host.shared.folder, `${id}.eml`);
 
-// The mail that came, by id, oldest first, and what bots marked done of it:
+// The mail that came, by id, oldest first, and when bots marked it done:
 // every bot is told of the rest until one does. Each only grows, so servers
-// that change them at once merge them (`mergeOpen`); done mail is forgotten
-// after a while, by the day its id says, as no older write brings it back by
-// then.
+// that change them at once merge them (`mergeOpen`), in one order whichever
+// merged; mail is forgotten a while after it was marked done, as no older
+// write brings it back by then.
 export const openFile = "email/open.json";
-type Open = { ids: string[]; done: string[] };
-const none: Open = { done: [], ids: [] };
+type Open = { ids: string[]; done: Record<string, number> };
+const none: Open = { done: {}, ids: [] };
 const forgetMs = 90 * 24 * 60 * 60_000;
 const tidy = ({ done, ids }: Open): Open => {
-  const since = new Date(Date.now() - forgetMs).toISOString().slice(0, 10);
-  const kept = done.filter((id) => id.slice(0, 10) >= since);
-  return { done: kept, ids: ids.filter((id) => !done.includes(id)) };
+  const since = Date.now() - forgetMs;
+  return {
+    done: Object.fromEntries(
+      Object.entries(done)
+        .filter(([, at]) => at >= since)
+        .sort(([one], [other]) => (one < other ? -1 : 1)),
+    ),
+    ids: [...new Set(ids)].filter((id) => !(id in done)).sort(),
+  };
 };
-export const mergeOpen = (older: Open, newer: Open): Open =>
-  tidy({
-    done: [...new Set([...older.done, ...newer.done])],
-    ids: [...new Set([...older.ids, ...newer.ids])],
-  });
+export const mergeOpen = (older: Open, newer: Open): Open => {
+  const done = { ...older.done };
+  for (const [id, at] of Object.entries(newer.done))
+    done[id] = Math.min(done[id] ?? at, at);
+  return tidy({ done, ids: [...older.ids, ...newer.ids] });
+};
 export const openOf = async (host: FeatureHost) =>
   tidy(await host.shared.read<Open>(openFile, none)).ids;
 // Marks mail done, and settles with which of it was open.
 export const markDone = async (host: FeatureHost, ids: string[]) => {
   let marked: string[] = [];
   await host.shared.update<Open>(openFile, none, (open) => {
-    marked = ids.filter(
-      (id) => open.ids.includes(id) && !open.done.includes(id),
-    );
+    marked = ids.filter((id) => open.ids.includes(id) && !(id in open.done));
+    const now = Date.now();
     return tidy({
-      done: [...new Set([...open.done, ...marked])],
+      done: {
+        ...open.done,
+        ...Object.fromEntries(marked.map((id) => [id, now])),
+      },
       ids: open.ids,
     });
   });
@@ -187,6 +196,18 @@ export const free = async (host: FeatureHost, name: string) => {
   return address;
 };
 
+// Makes an address the bots', unless they have one: settles with theirs.
+const settle = async (host: FeatureHost, address: Address) => {
+  const had = await host.shared.update<Address | null>(
+    addressFile,
+    null,
+    (held) => held ?? address,
+  );
+  if (had?.address !== address.address)
+    throw new Error(`Your bots have an address already: ${had?.address}.`);
+  return had;
+};
+
 // Claims the user's one address. Its secret is kept before it is asked for,
 // and stays the same until one is had, so one that was claimed with no word
 // of it coming back is had by asking again.
@@ -212,8 +233,7 @@ export const claim = async (host: FeatureHost, name: string) => {
   const { address } = await said<{ address: string }>(
     ask(host, `/${name}`, { asUser: true, method: "PUT", secret }),
   );
-  await host.shared.write(addressFile, { address, name } satisfies Address);
-  return { address, name };
+  return settle(host, { address, name });
 };
 
 const holding = async (host: FeatureHost) => {
@@ -227,18 +247,18 @@ const holding = async (host: FeatureHost) => {
 };
 export type Held = NonNullable<Awaited<ReturnType<typeof holding>>>;
 
-// Makes an address the bots', with the secret that has its mail.
+// Makes an address at Resend the bots', with the key that has its mail, or
+// gives the one they have a new key.
 export const link = async (
   host: FeatureHost,
   secret: string,
   address: Address,
 ) => {
   const held = await addressOf(host);
-  if (held)
+  if (held && !(held.resend && held.address === address.address))
     throw new Error(`Your bots have an address already: ${held.address}.`);
   await host.shared.write(resendFile, { secret });
-  await host.shared.write(addressFile, address);
-  return address;
+  return held ?? settle(host, address);
 };
 
 // The words kept of one mail: more is in the mail as it came.
@@ -429,7 +449,7 @@ export const arrived = async (
   // Open before it is kept, so mail kept is never left out of it.
   if (!before)
     await host.shared.update<Open>(openFile, none, (open) =>
-      open.ids.includes(came.id) || open.done.includes(came.id)
+      open.ids.includes(came.id) || came.id in open.done
         ? open
         : { ...open, ids: [...open.ids, came.id] },
     );
@@ -610,7 +630,10 @@ const relayed = async (
   };
   if (!answer.ok || !Array.isArray(result.sent)) {
     const said = refusal(body, answer.status);
-    throw answer.status >= 500 ? new MaybeSent(said) : new Error(said);
+    // One taken whose answer can't be read may have gone too.
+    throw answer.ok || answer.status >= 500
+      ? new MaybeSent(said)
+      : new Error(said);
   }
   return result as typeof result & { sent: string[] };
 };
@@ -650,7 +673,7 @@ export const deliver = async (
       all.map((line) => escaped(line)).join("<br>");
     if (whole?.html)
       html = `${text ? `<p>${lines(text.split("\n"))}</p>` : ""}<p>${lines(head)}</p>${whole.html}`;
-    text = `${text ? `${text}\n\n` : ""}${head.join("\n")}\n\n${mail.text}`;
+    text = `${text ? `${text}\n\n` : ""}${head.join("\n")}\n\n${whole?.text ?? mail.text}`;
     if (whole) files.push(...attached(whole));
   }
   const whole = {
@@ -677,7 +700,7 @@ export const deliver = async (
     .digest("hex");
   const from = alias ? held.address.replace("@", `+${alias}@`) : held.address;
   const { failed, sent, skipped, why } = held.resend
-    ? { sent: await sendResend(held.secret, from, whole, key) }
+    ? { sent: await sendResend(host, held.secret, from, whole, key) }
     : await relayed(host, held, whole, key);
   const now = Date.now();
   const went = (to: string[]) =>

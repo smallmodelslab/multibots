@@ -101,9 +101,11 @@ const ClaimForm = ({
 
 // Links an address at a domain of the user's own that Resend receives and
 // sends for, in place of claiming one.
-const ResendForm = () => {
+// Links an address at Resend, or gives the one linked (`linked`) a new key.
+const ResendForm = ({ linked }: { linked?: string }) => {
   const ids = { address: useId(), key: useId(), problem: useId() };
-  const [address, setAddress] = useState("");
+  const [typed, setAddress] = useState("");
+  const address = linked ?? typed;
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -119,37 +121,44 @@ const ResendForm = () => {
     setProblem(null);
     email
       .call("linkResend", { address, key })
+      .then(() => setKey(""))
       .catch((error: unknown) => setProblem(messageOf(error)))
       .finally(() => setBusy(false));
   };
   const changed = () => setProblem(null);
   return (
     <SettingsSection
-      note="Or use an address at your own domain: Resend receives and sends its mail, on your API key."
+      note={
+        linked
+          ? "If you replace its API key in Resend, paste the new one here."
+          : "Or use an address at your own domain: Resend receives and sends its mail, on your API key."
+      }
       title="Resend"
     >
       <form className="setting" onSubmit={submit}>
-        <div className="setting-row">
-          <label className="setting-label" htmlFor={ids.address}>
-            Address
-          </label>
-          <div className="setting-detail">
-            <Input
-              autoCapitalize="none"
-              autoComplete="off"
-              className="max-w-64"
-              disabled={busy}
-              id={ids.address}
-              onChange={(event) => {
-                setAddress(event.currentTarget.value.trim().toLowerCase());
-                changed();
-              }}
-              placeholder="bots@example.com"
-              spellCheck={false}
-              value={address}
-            />
+        {linked ? null : (
+          <div className="setting-row">
+            <label className="setting-label" htmlFor={ids.address}>
+              Address
+            </label>
+            <div className="setting-detail">
+              <Input
+                autoCapitalize="none"
+                autoComplete="off"
+                className="max-w-64"
+                disabled={busy}
+                id={ids.address}
+                onChange={(event) => {
+                  setAddress(event.currentTarget.value.trim().toLowerCase());
+                  changed();
+                }}
+                placeholder="bots@example.com"
+                spellCheck={false}
+                value={address}
+              />
+            </div>
           </div>
-        </div>
+        )}
         <div className="setting-row">
           <label className="setting-label" htmlFor={ids.key}>
             API key
@@ -178,7 +187,7 @@ const ResendForm = () => {
                 type="submit"
               >
                 <Spinner spinning={busy} />
-                Link
+                {linked ? "Replace" : "Link"}
               </Button>
             </Hint>
           </div>
@@ -228,6 +237,7 @@ export default function EmailSettings() {
         )}
       </SettingsSection>
       {state && !address ? <ResendForm /> : null}
+      {address && state.resend ? <ResendForm linked={address} /> : null}
     </>
   );
 }
