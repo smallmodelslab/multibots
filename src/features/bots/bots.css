@@ -517,10 +517,6 @@ input.details-name:focus {
   width: 30px;
 }
 
-.icon-button.stage-close:hover {
-  background: var(--hover);
-}
-
 .whiteboard-board,
 .whiteboard-bar {
   pointer-events: auto;

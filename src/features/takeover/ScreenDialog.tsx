@@ -249,7 +249,14 @@ const ScreenDialog = ({
         <Dialog.Popup className="whiteboard-stage">
           <Dialog.Title className="sr-only">{host.name}</Dialog.Title>
           <Screen hostId={host.id} onTaken={setTaken} wanted={taking} />
-          <StageActions onDone={taking ? done : undefined}>
+          <StageActions
+            doneHold={
+              asked.length && !taken
+                ? "Take control of the screen first."
+                : undefined
+            }
+            onDone={taken && asked.length ? done : undefined}
+          >
             <span className="takeover-said">
               {asked.length
                 ? asked.map(({ step }) => step).join("\n")

@@ -9,33 +9,34 @@ import { Button } from "../ui/button";
 export const StageActions = ({
   children,
   onDone,
+  doneHold,
 }: {
   children?: ReactNode;
   onDone?: () => void;
+  doneHold?: string;
 }) => (
   <>
-    <Hint label="Close">
-      <Dialog.Close aria-label="Close" className="icon-button stage-close">
-        <CloseIcon />
-      </Dialog.Close>
-    </Hint>
+    <Dialog.Close aria-label="Close" className="icon-button stage-close">
+      <CloseIcon />
+    </Dialog.Close>
     <div
       className={children ? "whiteboard-bar takeover-bar" : "whiteboard-bar"}
-      // A double-click on Take over can land on the controls that replace it.
-      onMouseDownCapture={(event) => {
-        if (event.detail > 1) event.preventDefault();
-      }}
-      onClickCapture={(event) => {
-        if (event.detail > 1) event.stopPropagation();
-      }}
     >
       {children}
       <Dialog.Close render={<Button size="sm" variant="ghost" />}>
         Exit
       </Dialog.Close>
-      <Dialog.Close render={<Button size="sm" />} onClick={onDone}>
-        Done
-      </Dialog.Close>
+      {doneHold ? (
+        <Hint label={doneHold}>
+          <Button disabled focusableWhenDisabled size="sm">
+            Done
+          </Button>
+        </Hint>
+      ) : (
+        <Dialog.Close render={<Button size="sm" />} onClick={onDone}>
+          Done
+        </Dialog.Close>
+      )}
     </div>
   </>
 );
