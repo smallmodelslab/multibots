@@ -79,8 +79,10 @@ const tailscaleCommands =
       ? ["tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe"]
       : ["tailscale"];
 
-const tailscaleStatus = async (): Promise<Status | "missing"> => {
-  for (const command of tailscaleCommands) {
+export const tailscaleStatus = async (
+  commands = tailscaleCommands,
+): Promise<Status | "missing"> => {
+  for (const command of commands) {
     const output = await new Promise<string | null>((done) =>
       execFile(
         command,
@@ -98,7 +100,13 @@ const tailscaleStatus = async (): Promise<Status | "missing"> => {
         (error, stdout) => done(error && !stdout ? null : stdout),
       ),
     );
-    if (output) return JSON.parse(output) as Status;
+    if (!output) continue;
+    try {
+      const status = JSON.parse(output) as Status;
+      if (status?.BackendState) return status;
+    } catch {
+      // A broken wrapper on PATH can print a diagnostic instead of JSON.
+    }
   }
   return "missing";
 };
