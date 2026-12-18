@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Card } from "@wrkrsh/multibots-runtime";
 import type { Step } from "../../shared/features/takeover";
+import { StageActions } from "../bots/StageActions";
 import {
   showLarge,
   viewScreen,
@@ -18,7 +19,6 @@ import {
   useBotDetail,
 } from "../data";
 import { Hint } from "../shell/Hint";
-import { CloseIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { Button } from "../ui/button";
 import { controlScreen } from "./controls";
@@ -75,7 +75,17 @@ const Screen = ({
     setLive(false);
     setProblem(null);
     const views = kept.current;
-    const opened = viewScreen(hostId, video.current!, {
+    const player = video.current!;
+    // Fit the element itself to the image so its letterbox belongs to the backdrop.
+    const fit = () => {
+      if (player.videoHeight)
+        player.style.setProperty(
+          "--screen-ratio",
+          String(player.videoWidth / player.videoHeight),
+        );
+    };
+    player.addEventListener("resize", fit);
+    const opened = viewScreen(hostId, player, {
       clipboard: () => heard.current.copied?.(),
       cursor: (cursor) => heard.current.cursor?.(cursor),
       live: () => setLive(true),
@@ -84,6 +94,7 @@ const Screen = ({
     });
     setView(opened);
     return () => {
+      player.removeEventListener("resize", fit);
       setView(null);
       if (having.current === opened) {
         opened.leave();
@@ -211,7 +222,6 @@ const ScreenDialog = ({
         .map(({ data, id }) => ({ cardId: id, messageId, step: data.step })),
   );
   const done = async () => {
-    closeScreen();
     await Promise.all(
       asked.map(({ cardId, messageId }) =>
         call({
@@ -239,7 +249,14 @@ const ScreenDialog = ({
         <Dialog.Popup className="whiteboard-stage">
           <Dialog.Title className="sr-only">{host.name}</Dialog.Title>
           <Screen hostId={host.id} onTaken={setTaken} wanted={taking} />
-          <div className="takeover-bar">
+          <StageActions
+            doneHold={
+              asked.length && !taken
+                ? (hold ?? "Take control of the screen first.")
+                : undefined
+            }
+            onDone={taken && asked.length ? done : undefined}
+          >
             <span className="takeover-said">
               {asked.length
                 ? asked.map(({ step }) => step).join("\n")
@@ -247,30 +264,20 @@ const ScreenDialog = ({
                   ? `Bots on ${host.name} wait until you're done`
                   : host.name}
             </span>
-            <Hint label={taking ? null : hold}>
-              <Button
-                disabled={!taking && hold !== null}
-                focusableWhenDisabled
-                // Not the second click of the one that took it over, which
-                // leaves the keyboard on the screen too.
-                onClick={(event) => {
-                  if (!taking) takeOpenScreen();
-                  else if (event.detail <= 1) void done();
-                }}
-                onMouseDown={(event) =>
-                  event.detail > 1 && event.preventDefault()
-                }
-                size="sm"
-              >
-                {taking ? "I'm done" : "Take over"}
-              </Button>
-            </Hint>
-            <Hint label="Close">
-              <Dialog.Close aria-label="Close" className="icon-button">
-                <CloseIcon />
-              </Dialog.Close>
-            </Hint>
-          </div>
+            {!taking && (
+              <Hint label={hold}>
+                <Button
+                  disabled={hold !== null}
+                  focusableWhenDisabled
+                  onClick={takeOpenScreen}
+                  size="sm"
+                  variant="secondary"
+                >
+                  Take over
+                </Button>
+              </Hint>
+            )}
+          </StageActions>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

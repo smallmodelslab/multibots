@@ -9,6 +9,7 @@
 
 /* The screen over the whole window, as a whiteboard is, as large as fits. */
 .takeover-screen {
+  container-type: size;
   display: grid;
   flex: 1;
   min-height: 0;
@@ -31,10 +32,14 @@
 }
 
 .takeover-screen[data-live] video {
+  height: auto;
+  width: min(100cqw, 100cqh * var(--screen-ratio));
+  pointer-events: auto;
   opacity: 1;
 }
 
 .takeover-notice {
+  pointer-events: auto;
   align-items: center;
   color: #ffffff;
   display: flex;
@@ -43,18 +48,16 @@
 }
 
 .takeover-bar {
-  align-items: center;
-  background: var(--float);
-  border-radius: 14px;
-  box-shadow: var(--float-shadow);
-  display: flex;
-  flex-shrink: 0;
-  gap: 12px;
-  max-width: min(720px, 100%);
-  padding: 8px 8px 8px 16px;
+  width: min(540px, 100%);
+  padding-left: 16px;
 }
 
 .takeover-said {
+  flex: 1;
+  margin-right: 6px;
+  max-height: 25vh;
+  overflow: auto;
   min-width: 0;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
