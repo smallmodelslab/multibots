@@ -143,6 +143,11 @@ class Repl {
   }
 }
 
+// Binds a machine as `computer`, which a bot that closes it binds again in
+// its next cell: `forget` drops it from where the cells keep it.
+const bind = String.raw`globalThis.__bind ??= (machine, forget) => Object.defineProperty(Object.create(machine), "close", { value: () => { forget(); return machine.close(); } });
+`;
+
 // A bot's REPLs for one run, which end with it: one on this server's own
 // screen, and one through Multidesktop's cloud for the user's other
 // computers, each started at its first use. Every cell first binds the
@@ -175,7 +180,7 @@ export class Repls {
       return this.turn(
         (mine) =>
           here.run(
-            `globalThis.computer ??= await md.getMachine("local");\n${code}`,
+            `${bind}globalThis.computer ??= __bind(await md.getMachine("local"), () => delete globalThis.computer);\n${code}`,
             timeoutMs,
             mine,
           ),
@@ -193,8 +198,9 @@ export class Repls {
       );
     }
     this.others ??= new Repl(this.m11, ["repl", rest]);
+    const name = JSON.stringify(computer);
     return this.others.run(
-      `globalThis.machines ??= {};\nglobalThis.computer = machines[${JSON.stringify(computer)}] ??= await md.getMachine(${JSON.stringify(computer)});\n${code}`,
+      `${bind}globalThis.machines ??= Object.create(null);\nglobalThis.computer = machines[${name}] ??= __bind(await md.getMachine(${name}), () => { delete machines[${name}]; delete globalThis.computer; });\n${code}`,
       timeoutMs,
       signal,
     );

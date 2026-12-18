@@ -49,7 +49,15 @@ export const LiveScreen = ({
   const shown = asked && active;
   const [stream, setStream] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // Tries again a while after one failed, while it is shown.
+  const [tries, setTries] = useState(0);
   const width = useRef(0);
+
+  useEffect(() => {
+    if (!shown || !problem) return;
+    const again = setTimeout(() => setTries((tries) => tries + 1), 5000);
+    return () => clearTimeout(again);
+  }, [problem, shown]);
 
   useEffect(() => {
     if (!shown) return;
@@ -57,6 +65,11 @@ export const LiveScreen = ({
     setStream(null);
     let ended = false;
     let session: string | null = null;
+    let media: MediaStream | null = null;
+    // What an ended peer says comes too late for this one.
+    const fail = (problem: string) => {
+      if (!ended) setProblem(problem);
+    };
     const peer = new RTCPeerConnection();
     preferCodecs(peer.addTransceiver("video", { direction: "recvonly" }));
     peer.addTransceiver("audio", { direction: "recvonly" });
@@ -80,7 +93,7 @@ export const LiveScreen = ({
       request({ audio: false, op: "stream", video: true }),
     );
     control.addEventListener("message", ({ data }) => {
-      if (typeof data !== "string") return;
+      if (ended || typeof data !== "string") return;
       const message = JSON.parse(data) as {
         type: string;
         ok?: boolean;
@@ -88,17 +101,16 @@ export const LiveScreen = ({
       };
       if (message.type === "status") fit(message as Status);
       if (message.type === "reply" && message.ok === false)
-        setProblem(message.error ?? "The screen refused.");
+        fail(message.error ?? "The screen refused.");
     });
-    control.addEventListener("close", () => {
-      if (!ended) setProblem("The screen closed.");
-    });
+    control.addEventListener("close", () => fail("The screen closed."));
     peer.addEventListener("track", ({ track }) => {
-      if (track?.kind === "video") setStream(new MediaStream([track]).toURL());
+      if (ended || track?.kind !== "video") return;
+      media = new MediaStream([track]);
+      setStream(media.toURL());
     });
     peer.addEventListener("connectionstatechange", () => {
-      if (peer.connectionState === "failed")
-        setProblem("Can't reach the screen.");
+      if (peer.connectionState === "failed") fail("Can't reach the screen.");
     });
     void (async () => {
       await peer.setLocalDescription(await peer.createOffer({}));
@@ -113,16 +125,16 @@ export const LiveScreen = ({
       }
       session = answer.session;
       await peer.setRemoteDescription({ sdp: answer.sdp, type: "answer" });
-    })().catch((error: unknown) => {
-      if (!ended) setProblem(messageOf(error));
-    });
+    })().catch((error: unknown) => fail(messageOf(error)));
     return () => {
       ended = true;
+      // The track is the peer's, which closing it ends.
+      media?.release(false);
       peer.close();
       if (session)
         void call({ hostId, session, type: "screen.close" }).catch(() => {});
     };
-  }, [hostId, shown]);
+  }, [hostId, shown, tries]);
 
   return (
     <View

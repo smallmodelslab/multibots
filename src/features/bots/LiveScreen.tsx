@@ -39,6 +39,14 @@ export const LiveScreen = ({ hostId }: { hostId: string }) => {
   const [live, setLive] = useState(false);
   const shown = useSeen(frame);
   const seen = !useShownLarge() && shown;
+  // Tries again a while after one failed, while it is seen.
+  const [tries, setTries] = useState(0);
+
+  useEffect(() => {
+    if (!seen || !problem) return;
+    const again = setTimeout(() => setTries((tries) => tries + 1), 5000);
+    return () => clearTimeout(again);
+  }, [problem, seen]);
 
   useEffect(() => {
     if (!seen) return;
@@ -51,7 +59,7 @@ export const LiveScreen = ({ hostId }: { hostId: string }) => {
       30,
     );
     return view.close;
-  }, [hostId, seen]);
+  }, [hostId, seen, tries]);
 
   return (
     <div
