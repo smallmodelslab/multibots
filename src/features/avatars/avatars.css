@@ -7,5 +7,7 @@
   display: block;
   height: 100%;
   overflow: visible;
+  /* Animation replaces the SVG between pointer down and up. Keep the span as the target. */
+  pointer-events: none;
   width: 100%;
 }
