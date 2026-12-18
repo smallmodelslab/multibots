@@ -41,11 +41,16 @@
   white-space: normal;
 }
 
+.outgoing.is-preview,
 .outgoing.is-waiting {
   background: var(--field);
   border: 1px solid var(--field-border);
   border-radius: 10px;
   padding: 6px 10px;
+}
+
+.outgoing.is-preview {
+  border-color: transparent;
 }
 
 .outgoing.is-waiting:focus-within {

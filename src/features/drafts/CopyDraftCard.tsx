@@ -34,9 +34,11 @@ export default function CopyDraftCard({ card }: CardProps<CopyDraft>) {
         </>
       }
     >
-      <div className="outgoing is-waiting my-2.5">
+      <div
+        className={`outgoing my-2.5 ${editing ? "is-waiting" : "is-preview"}`}
+      >
         {destination && (
-          <div className="outgoing-row border-b border-border pb-1">
+          <div className="outgoing-row">
             <span className="outgoing-name">For:</span>
             <span className="outgoing-value">{destination}</span>
           </div>

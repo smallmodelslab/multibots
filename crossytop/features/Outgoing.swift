@@ -148,6 +148,7 @@ struct Outgoing: View {
 
 struct CopyDraft: View {
   let data: Row
+  @FocusState private var focused: Bool
   @State private var edit: String?
   @State private var editing = false
   @State private var copied: String?
@@ -162,6 +163,8 @@ struct CopyDraft: View {
       if editing {
         TextField("Message", text: Binding(get: { text }, set: { edit = $0 }), axis: .vertical)
           .lineLimit(1...14)
+          .focused($focused)
+          .onAppear { focused = true }
       } else {
         Text(text).textSelection(.enabled)
       }
