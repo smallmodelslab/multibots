@@ -461,8 +461,7 @@ input.details-name:focus {
   width: 100%;
 }
 
-/* The whiteboard over the whole window, drawn on where it is, its close
-   button floating beneath it. */
+/* The board and screen share a backdrop and a floating action bar. */
 .whiteboard-backdrop {
   -webkit-app-region: no-drag;
   backdrop-filter: blur(12px);
@@ -487,6 +486,8 @@ input.details-name:focus {
   inset: 0;
   outline: none;
   padding: calc(var(--titlebar) + 8px) 40px 24px;
+  /* Leave the margins and the gap around the controls to the backdrop. */
+  pointer-events: none;
   position: fixed;
   transition:
     opacity 240ms ease,
@@ -505,6 +506,11 @@ input.details-name:focus {
   transition-duration: 160ms;
 }
 
+.whiteboard-board,
+.whiteboard-bar {
+  pointer-events: auto;
+}
+
 .whiteboard-board {
   border-radius: 12px;
   flex: 1;
@@ -515,11 +521,13 @@ input.details-name:focus {
 
 .whiteboard-bar {
   background: var(--float);
-  border-radius: 999px;
+  border-radius: 14px;
   box-shadow: var(--float-shadow);
   display: flex;
   flex-shrink: 0;
-  padding: 5px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
 }
 
 /* Files in a message, over what it says: each a card that opens it, unless

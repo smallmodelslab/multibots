@@ -18,7 +18,6 @@ import {
   useBotDetail,
 } from "../data";
 import { Hint } from "../shell/Hint";
-import { CloseIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
 import { Button } from "../ui/button";
 import { controlScreen } from "./controls";
@@ -75,7 +74,17 @@ const Screen = ({
     setLive(false);
     setProblem(null);
     const views = kept.current;
-    const opened = viewScreen(hostId, video.current!, {
+    const player = video.current!;
+    // Fit the element itself to the image so its letterbox belongs to the backdrop.
+    const fit = () => {
+      if (player.videoHeight)
+        player.style.setProperty(
+          "--screen-ratio",
+          String(player.videoWidth / player.videoHeight),
+        );
+    };
+    player.addEventListener("resize", fit);
+    const opened = viewScreen(hostId, player, {
       clipboard: () => heard.current.copied?.(),
       cursor: (cursor) => heard.current.cursor?.(cursor),
       live: () => setLive(true),
@@ -84,6 +93,7 @@ const Screen = ({
     });
     setView(opened);
     return () => {
+      player.removeEventListener("resize", fit);
       setView(null);
       if (having.current === opened) {
         opened.leave();
@@ -239,7 +249,7 @@ const ScreenDialog = ({
         <Dialog.Popup className="whiteboard-stage">
           <Dialog.Title className="sr-only">{host.name}</Dialog.Title>
           <Screen hostId={host.id} onTaken={setTaken} wanted={taking} />
-          <div className="takeover-bar">
+          <div className="whiteboard-bar takeover-bar">
             <span className="takeover-said">
               {asked.length
                 ? asked.map(({ step }) => step).join("\n")
@@ -247,29 +257,33 @@ const ScreenDialog = ({
                   ? `Bots on ${host.name} wait until you're done`
                   : host.name}
             </span>
-            <Hint label={taking ? null : hold}>
-              <Button
-                disabled={!taking && hold !== null}
-                focusableWhenDisabled
-                // Not the second click of the one that took it over, which
-                // leaves the keyboard on the screen too.
-                onClick={(event) => {
-                  if (!taking) takeOpenScreen();
-                  else if (event.detail <= 1) void done();
-                }}
-                onMouseDown={(event) =>
-                  event.detail > 1 && event.preventDefault()
-                }
-                size="sm"
-              >
-                {taking ? "I'm done" : "Take over"}
-              </Button>
-            </Hint>
-            <Hint label="Close">
-              <Dialog.Close aria-label="Close" className="icon-button">
-                <CloseIcon />
-              </Dialog.Close>
-            </Hint>
+            {!taking && (
+              <Hint label={hold}>
+                <Button
+                  disabled={hold !== null}
+                  focusableWhenDisabled
+                  onClick={takeOpenScreen}
+                  size="sm"
+                  variant="secondary"
+                >
+                  Take over
+                </Button>
+              </Hint>
+            )}
+            <Dialog.Close render={<Button size="sm" variant="ghost" />}>
+              Exit
+            </Dialog.Close>
+            <Button
+              onClick={(event) => {
+                // Ignore the second click of a double-click on Take over.
+                if (event.detail > 1) return;
+                if (taking) void done();
+                else closeScreen();
+              }}
+              size="sm"
+            >
+              Done
+            </Button>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>
