@@ -252,7 +252,7 @@ const ScreenDialog = ({
           <StageActions
             doneHold={
               asked.length && !taken
-                ? "Take control of the screen first."
+                ? (hold ?? "Take control of the screen first.")
                 : undefined
             }
             onDone={taken && asked.length ? done : undefined}
