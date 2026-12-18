@@ -506,6 +506,21 @@ input.details-name:focus {
   transition-duration: 160ms;
 }
 
+.icon-button.stage-close {
+  background: var(--float);
+  box-shadow: var(--float-shadow);
+  height: 30px;
+  pointer-events: auto;
+  position: absolute;
+  right: 16px;
+  top: 12px;
+  width: 30px;
+}
+
+.icon-button.stage-close:hover {
+  background: var(--hover);
+}
+
 .whiteboard-board,
 .whiteboard-bar {
   pointer-events: auto;

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Card } from "@wrkrsh/multibots-runtime";
 import type { Step } from "../../shared/features/takeover";
+import { StageActions } from "../bots/StageActions";
 import {
   showLarge,
   viewScreen,
@@ -221,7 +222,6 @@ const ScreenDialog = ({
         .map(({ data, id }) => ({ cardId: id, messageId, step: data.step })),
   );
   const done = async () => {
-    closeScreen();
     await Promise.all(
       asked.map(({ cardId, messageId }) =>
         call({
@@ -249,7 +249,7 @@ const ScreenDialog = ({
         <Dialog.Popup className="whiteboard-stage">
           <Dialog.Title className="sr-only">{host.name}</Dialog.Title>
           <Screen hostId={host.id} onTaken={setTaken} wanted={taking} />
-          <div className="whiteboard-bar takeover-bar">
+          <StageActions onDone={taking ? done : undefined}>
             <span className="takeover-said">
               {asked.length
                 ? asked.map(({ step }) => step).join("\n")
@@ -270,21 +270,7 @@ const ScreenDialog = ({
                 </Button>
               </Hint>
             )}
-            <Dialog.Close render={<Button size="sm" variant="ghost" />}>
-              Exit
-            </Dialog.Close>
-            <Button
-              onClick={(event) => {
-                // Ignore the second click of a double-click on Take over.
-                if (event.detail > 1) return;
-                if (taking) void done();
-                else closeScreen();
-              }}
-              size="sm"
-            >
-              Done
-            </Button>
-          </div>
+          </StageActions>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

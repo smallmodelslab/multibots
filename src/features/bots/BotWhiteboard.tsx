@@ -14,9 +14,9 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import type { Bot } from "@wrkrsh/multibots-runtime";
 import { call, messageOf, useWhiteboard } from "../data";
-import { Button } from "../ui/button";
 import { DrawIcon } from "../shell/icons";
 import { toastError } from "../shell/Toasts";
+import { StageActions } from "./StageActions";
 
 // The whiteboard the bot and the user both draw on, kept by the bot's
 // computer (src/runtime/bots.ts), in the bot's panel: an image of it, which
@@ -231,12 +231,7 @@ export const BotWhiteboard = ({ bot }: { bot: Bot }) => {
               />
             ) : null}
           </div>
-          <div className="whiteboard-bar">
-            <Dialog.Close render={<Button size="sm" variant="ghost" />}>
-              Exit
-            </Dialog.Close>
-            <Dialog.Close render={<Button size="sm" />}>Done</Dialog.Close>
-          </div>
+          <StageActions />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
