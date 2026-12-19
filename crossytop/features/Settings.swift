@@ -23,15 +23,15 @@ struct Preferences: View {
     store.perform { try await store.rpc(method, args) }
   }
   var body: some View {
-    let email = ["chatgpt", "grok"].map { store.state.row($0) }
-      .first { $0.flag("signedIn") && !$0.str("email").isEmpty }?.str("email") ?? ""
+    let accounts = ["chatgpt", "grok"].map { store.state.row($0) }.filter { $0.flag("signedIn") }
+    let emails = Set(accounts.map { $0.str("email") }.filter { !$0.isEmpty })
     VStack(spacing: 0) {
       MultibotsSettings(
         items: ["Accounts", "Models", "Computers", "Apps", "Vault", "Rules", "General"],
         selection: $tab,
         systemImages: ["person", "sparkles", "desktopcomputer", "square.grid.2x2.fill",
                        "lock.fill", "checkmark.shield.fill", "gearshape.fill"],
-        accountName: email.isEmpty ? "Sign in" : String(email.prefix { $0 != "@" }), email: email
+        accountName: "ChatGPT and Grok", email: emails.count == 1 ? (emails.first ?? "") : ""
       ) {
         switch tab {
         case "Accounts": ModelAccounts()

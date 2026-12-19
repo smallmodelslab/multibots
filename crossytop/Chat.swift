@@ -56,7 +56,7 @@ struct ChatView: View {
         Label("Create a Bot", systemImage: "plus").padding(.horizontal, 10)
       }
       .controlSize(.large).buttonStyle(.borderedProminent)
-      Button("Connect a model or another Mac…") { store.action("settings") }.buttonStyle(.link)
+      Button("Sign in with ChatGPT or Grok…") { store.action("settings") }.buttonStyle(.link)
     }.padding(20).frame(maxHeight: .infinity)
   }
 }

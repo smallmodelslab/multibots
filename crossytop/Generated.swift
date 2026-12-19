@@ -703,7 +703,8 @@ struct CrossySettings<Content: View>: View {
     var systemImages: [String] = []
     var accountName = ""
     var email = ""
-    var avatar: NSImage? = nil
+    var avatarPath = ""
+    @State private var avatar: NSImage?
     @ViewBuilder var content: () -> Content
     @State private var search = ""
     @State private var back: [String] = []
@@ -735,7 +736,7 @@ struct CrossySettings<Content: View>: View {
     private var results: [Int] {
         items.indices.filter { index in
             search.isEmpty || items[index].localizedCaseInsensitiveContains(search)
-                || (index == 0 && (accountName + " " + email).localizedCaseInsensitiveContains(search))
+                || (index == 0 && !accountName.isEmpty && (accountName + " " + email).localizedCaseInsensitiveContains(search))
         }
     }
 
@@ -803,6 +804,13 @@ struct CrossySettings<Content: View>: View {
                 }.formStyle(.grouped).id(selection)
             }.frame(minWidth: 380)
         }.frame(minHeight: 380)
+        .task(id: avatarPath) {
+            let path = avatarPath
+            avatar = nil
+            guard !path.isEmpty else { return }
+            let data = await Task.detached { try? Data(contentsOf: URL(fileURLWithPath: path)) }.value
+            if !Task.isCancelled, let data { avatar = NSImage(data: data) }
+        }
         .onChange(of: items) { titles in
             back.removeAll()
             forward.removeAll()
