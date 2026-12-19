@@ -48,7 +48,7 @@ it so the window buttons leave room for the title. The workspace minimum fits th
 400-point chat, the divider and the 260-point Details panel.
 
 After editing the layout, use a CrossyTop build with the AppKit delegate,
-workspace, toolbar and message composer components.
+workspace, toolbar, message composer and SettingsPage components (CrossyTop #22).
 
 ```sh
 CROSSY=/path/to/crossy bun crossytop/project.ts generate

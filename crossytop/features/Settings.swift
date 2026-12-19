@@ -2,7 +2,7 @@ struct Preferences: View {
   @AppStorage("notifications") private var notify = false
   @ObservedObject var store = app.store
   @State private var tab: String
-  init(tab: String = "Models") { _tab = State(initialValue: tab) }
+  init(tab: String = "Accounts") { _tab = State(initialValue: tab) }
   @State private var code = ""
   @State private var invite = ""
   @State private var cloudKey = ""
@@ -23,14 +23,18 @@ struct Preferences: View {
     store.perform { try await store.rpc(method, args) }
   }
   var body: some View {
-    VStack(spacing: 8) {
-      Picker("Settings", selection: $tab) {
-        ForEach(["Models", "Computers", "Apps", "Vault", "Rules", "General"], id: \.self) {
-          Text($0)
-        }
-      }.labelsHidden().pickerStyle(.segmented).padding(.horizontal)
-      Form {
+    let accounts = ["chatgpt", "grok"].map { store.state.row($0) }.filter { $0.flag("signedIn") }
+    let emails = Set(accounts.map { $0.str("email") }.filter { !$0.isEmpty })
+    VStack(spacing: 0) {
+      MultibotsSettings(
+        items: ["Accounts", "Models", "Computers", "Apps", "Vault", "Rules", "General"],
+        selection: $tab,
+        systemImages: ["person", "sparkles", "desktopcomputer", "square.grid.2x2.fill",
+                       "lock.fill", "checkmark.shield.fill", "gearshape.fill"],
+        accountName: "ChatGPT and Grok", email: emails.count == 1 ? (emails.first ?? "") : ""
+      ) {
         switch tab {
+        case "Accounts": ModelAccounts()
         case "Models": Models()
         case "Computers": computers
         case "Apps": apps
@@ -38,14 +42,14 @@ struct Preferences: View {
         case "Rules": rules
         default: general
         }
-      }.formStyle(.grouped)
+      }
       HStack {
         Link("Report a problem", destination: URL(string: "https://logs.wrkrsh.com/report/multibots")!)
         Spacer()
         Button("Done") { store.dialog = nil }.keyboardShortcut(.cancelAction).buttonStyle(
           .borderedProminent)
-      }.padding(.horizontal)
-    }.padding(.vertical, 16).frame(width: 550, height: 500)
+      }.padding(14)
+    }.frame(width: 780, height: 560)
   }
   private var keepCloud: String? {
     if store.state.str("cloud") == "offline" {
@@ -320,15 +324,8 @@ struct ModelPosition: Identifiable {
   let index: Int
   var id: String { "\(kind)-\(index)" }
 }
-struct Models: View {
+struct ModelAccounts: View {
   @ObservedObject var store = app.store
-  @State private var kind = "bots"
-  @State private var address = ""
-  @State private var model = ""
-  @State private var key = ""
-  @State private var window = ""
-  @State private var attempt = ""
-  @State private var offered = [Row]()
   @ViewBuilder private func accountSection(
     _ title: String, key: String, signIn: String, signOut: String
   ) -> some View {
@@ -371,6 +368,19 @@ struct Models: View {
   var body: some View {
     accountSection("ChatGPT", key: "chatgpt", signIn: "signIn", signOut: "signOut")
     accountSection("Grok", key: "grok", signIn: "signInGrok", signOut: "signOutGrok")
+  }
+}
+
+struct Models: View {
+  @ObservedObject var store = app.store
+  @State private var kind = "bots"
+  @State private var address = ""
+  @State private var model = ""
+  @State private var key = ""
+  @State private var window = ""
+  @State private var attempt = ""
+  @State private var offered = [Row]()
+  var body: some View {
     Section("Model order") {
       ForEach(["bots", "voice", "images", "videos"], id: \.self) { list in
         let entries = store.state.row("ownModels")[list] as? [Any] ?? []
