@@ -696,6 +696,121 @@ private struct CrossyGroupBox: GroupBoxStyle {
 }
 #endif
 
+// Titles are stable selection keys. Profile changes never change the selected pane.
+struct CrossySettings<Content: View>: View {
+    let items: [String]
+    @Binding var selection: String
+    var systemImages: [String] = []
+    var accountName = ""
+    var email = ""
+    var avatar: NSImage? = nil
+    @ViewBuilder var content: () -> Content
+    @State private var search = ""
+    @State private var back: [String] = []
+    @State private var forward: [String] = []
+
+    private func portrait(_ size: CGFloat) -> some View {
+        Group {
+            if let avatar {
+                Image(nsImage: avatar).resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
+            }
+        }.frame(width: size, height: size).clipShape(Circle()).accessibilityHidden(true)
+    }
+
+    private func navigate(_ title: String, backwards: Bool = false, redo: Bool = false) {
+        guard title != selection, items.contains(title) else { return }
+        if backwards {
+            forward.append(selection)
+            back.removeLast()
+        } else {
+            back.append(selection)
+            if redo { forward.removeLast() } else { forward.removeAll() }
+        }
+        selection = title
+        search = ""
+    }
+
+    private var results: [Int] {
+        items.indices.filter { index in
+            search.isEmpty || items[index].localizedCaseInsensitiveContains(search)
+                || (index == 0 && (accountName + " " + email).localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 6) {
+            TextField("Search", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { if let first = results.first { navigate(items[first]); search = "" } }
+                .padding(.horizontal, 12).padding(.top, 14)
+            List(selection: Binding<String?>(get: { selection }, set: { value in
+                if let value { navigate(value) }
+            })) {
+                ForEach(results, id: \.self) { index in
+                    let title = items[index]
+                    HStack(spacing: 8) {
+                        if index == 0 && !accountName.isEmpty {
+                            portrait(36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: accountName).fontWeight(.semibold).truncationMode(.middle)
+                                Text(verbatim: title).font(.callout).foregroundStyle(.secondary)
+                            }.padding(.vertical, 6)
+                        } else {
+                            let symbol = systemImages.indices.contains(index) ? systemImages[index] : "gearshape"
+                            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white).frame(width: 21, height: 21)
+                                .background([Color.blue, .indigo, .green, .orange, .purple, .gray][index % 6],
+                                            in: RoundedRectangle(cornerRadius: 5))
+                            Text(verbatim: title)
+                        }
+                    }.lineLimit(1).tag(title)
+                }
+            }.listStyle(.sidebar).scrollContentBackground(.hidden)
+                .overlay { if results.isEmpty { Text("No results").foregroundStyle(.secondary) } }
+        }.frame(width: 212).background(.regularMaterial)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            VStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    ControlGroup {
+                        Button { if let title = back.last { navigate(title, backwards: true) } }
+                            label: { Label("Back", systemImage: "chevron.left") }
+                            .disabled(back.isEmpty).help(back.isEmpty ? "No previous page" : "Back")
+                        Button { if let title = forward.last { navigate(title, redo: true) } }
+                            label: { Label("Forward", systemImage: "chevron.right") }
+                            .disabled(forward.isEmpty).help(forward.isEmpty ? "No next page" : "Forward")
+                    }.labelStyle(.iconOnly).fixedSize()
+                    Text(verbatim: selection).font(.headline)
+                    Spacer()
+                }.padding(.horizontal, 18).padding(.top, 12)
+                Form {
+                    if !accountName.isEmpty && selection == items.first {
+                        VStack(spacing: 5) {
+                            portrait(88)
+                            Text(verbatim: accountName).font(.title2.bold())
+                            if !email.isEmpty {
+                                Text(verbatim: email).textSelection(.enabled).foregroundStyle(.secondary)
+                            }
+                        }.frame(maxWidth: .infinity).padding(.vertical, 10).listRowBackground(Color.clear)
+                    }
+                    content()
+                }.formStyle(.grouped).id(selection)
+            }.frame(minWidth: 380)
+        }.frame(minHeight: 380)
+        .onChange(of: items) { titles in
+            back.removeAll()
+            forward.removeAll()
+            if !titles.contains(selection), let first = titles.first { selection = first }
+        }
+    }
+}
+
 // Let AppKit interpret text input, marked text, undo and selection. Only
 // intercept Return shortcuts while this specific editor is first responder.
 private enum CrossyReturnBehavior: String { case send, command, adaptive }

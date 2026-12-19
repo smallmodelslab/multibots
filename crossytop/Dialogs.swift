@@ -1,3 +1,4 @@
+typealias MultibotsSettings = CrossySettings
 struct DialogHost: View {
   @ObservedObject var store = app.store
   var body: some View {
