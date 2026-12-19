@@ -7,6 +7,7 @@ struct DialogHost: View {
         switch dialog.kind {
         case "new", "group": Editor(dialog: dialog)
         case "settings": Preferences()
+        case "models": Preferences(tab: "Models")
         case "rules": Preferences(tab: "Rules")
         case "apps": Preferences(tab: "Apps")
         case "computers": Preferences(tab: "Computers")

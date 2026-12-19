@@ -31,7 +31,7 @@ struct Preferences: View {
         selection: $tab,
         systemImages: ["person", "sparkles", "desktopcomputer", "square.grid.2x2.fill",
                        "lock.fill", "checkmark.shield.fill", "gearshape.fill"],
-        accountName: "ChatGPT and Grok", email: emails.count == 1 ? (emails.first ?? "") : ""
+        accountName: "ChatGPT and Grok", email: emails.count == 1 && accounts.allSatisfy({ !$0.str("email").isEmpty }) ? (emails.first ?? "") : ""
       ) {
         switch tab {
         case "Accounts": ModelAccounts()

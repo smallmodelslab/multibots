@@ -249,7 +249,7 @@ struct Conversation: View {
                 store.action("settings")
                 store.signInAccount("grok", method: "signInGrok")
               }
-              Button("Use My Own Model…") { store.action("settings") }
+              Button("Use My Own Model…") { store.dialog = Dialog("models") }
             }
             ViewThatFits(in: .horizontal) {
               HStack { choices }.fixedSize()
