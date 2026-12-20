@@ -32,6 +32,7 @@ export const ConnectCard = ({
   const attempts = useAttempts();
   const asking =
     attempts[id]?.asking || attempts[data.connector]?.asking || false;
+  const busy = hold ?? (asking ? "Waiting for the server to respond…" : null);
   const waiting = state === "waiting";
   const status = connector?.status;
   const answer = (next: ConnectChoice) => decide(next);
@@ -41,8 +42,8 @@ export const ConnectCard = ({
         waiting ? (
           <>
             <CardAction
-              deciding={deciding || asking}
-              hold={hold}
+              deciding={deciding}
+              hold={busy}
               onClick={() => {
                 if (status === "connecting") void cancel(id);
                 answer("later");
@@ -52,8 +53,8 @@ export const ConnectCard = ({
               Not now
             </CardAction>
             <CardAction
-              deciding={deciding || asking || !all}
-              hold={hold}
+              deciding={deciding}
+              hold={busy ?? (all ? null : "Loading connectors…")}
               onClick={() =>
                 status === "connected"
                   ? answer("connected")

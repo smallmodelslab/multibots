@@ -1,4 +1,5 @@
 import { tool, type ToolSet } from "ai";
+import { isIPv4 } from "node:net";
 import { z } from "zod";
 
 import type {
@@ -14,7 +15,7 @@ import {
   type Went,
 } from "../connectors/connectors";
 import { catalog } from "../connectors/catalog";
-import { addressOf } from "../oauth";
+import { localHost } from "../oauth";
 import { sentCall } from "../connectors/messages";
 import { Repl, valueOf } from "../connectors/repl";
 import { mergeSaved } from "../connectors/saved";
@@ -141,26 +142,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     },
     help: ({ id, method }, { host }) => Connectors.of(host).help(id, method),
     list: (_input, { host }) => Connectors.of(host).list(),
-    remote: async ({ url, name }, { host }) => {
-      const at = Connectors.of(host);
-      const existing = (await at.list()).find((each) => each.url === url);
-      if (existing)
-        return {
-          id: existing.id,
-          signIn:
-            existing.status === "connected"
-              ? null
-              : await at.connect(existing.id),
-        };
-      return at.add({
-        type: "remote",
-        url,
-        name,
-        clientId: "",
-        clientSecret: "",
-        headers: [],
-      });
-    },
+    remote: ({ url, name }, { host }) => Connectors.of(host).remote(name, url),
     renew: async ({ id, turn }, { host }) => {
       await Connectors.of(host).renew(id, turn);
       return null;
@@ -226,17 +208,22 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     const tools: ToolSet = {
       connect_app: tool({
         description:
-          "Shows a Connect card for an app. To add a remote MCP server, pass its display name as app and the public MCP endpoint as url. OAuth is automatic after the user clicks Connect. Never include credentials. Omit url for a known app. You are woken once it is connected: say why you need it and end your turn.",
+          "Shows a Connect card for an app. To add a remote MCP server, pass its display name as app and its public HTTPS MCP endpoint as url. OAuth is automatic after the user clicks Connect. Never include credentials. Omit url for a known app. You are woken once it is connected: say why you need it and end your turn.",
         execute: async ({ app, url }) => {
-          const endpoint = url ? addressOf(url) : null;
+          const endpoint = url ? URL.parse(url) : null;
           if (
-            endpoint &&
-            (endpoint.username ||
+            url &&
+            (!endpoint ||
+              endpoint.protocol !== "https:" ||
+              localHost(endpoint.hostname.replace(/\.$/, "")) ||
+              isIPv4(endpoint.hostname) ||
+              endpoint.hostname.startsWith("[") ||
+              endpoint.username ||
               endpoint.password ||
               endpoint.search ||
               endpoint.hash)
           )
-            return "Use a public MCP URL without credentials, query or fragment. For private settings use Plugins.";
+            return "Use an HTTPS MCP domain without credentials, query or fragment. For local servers or private settings use Plugins.";
           const all = await at.list();
           const bare = (text: string) =>
             text.toLowerCase().replace(/[^a-z0-9]/g, "");

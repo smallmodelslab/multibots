@@ -179,6 +179,41 @@ export class Connectors {
     return address;
   }
 
+  // Two cards can be accepted before either sign-in appears in the list.
+  private readonly opening = new Map<
+    string,
+    Promise<{ id: string; signIn: SignIn | null }>
+  >();
+  remote(name: string, url: string) {
+    const pending = this.opening.get(url);
+    if (pending) return pending;
+    const started = this.openRemote(name, url).finally(() =>
+      this.opening.delete(url),
+    );
+    this.opening.set(url, started);
+    return started;
+  }
+
+  private async openRemote(name: string, url: string) {
+    const existing = (await this.list()).find((each) => each.url === url);
+    if (existing)
+      return {
+        id: existing.id,
+        signIn:
+          existing.status === "connected"
+            ? null
+            : await this.connect(existing.id),
+      };
+    return this.add({
+      type: "remote",
+      url,
+      name,
+      clientId: "",
+      clientSecret: "",
+      headers: [],
+    });
+  }
+
   async add(
     connector: NewConnector,
   ): Promise<{ id: string; signIn: SignIn | null }> {

@@ -427,7 +427,21 @@ test("a message a bot's code sends waits for the user, and goes out through the 
 
 test("a bot requests a new MCP address and resumes after the user signs in", async () => {
   const dir = await folder();
-  const { close, seen, url } = await app();
+  const remote = await app();
+  const { close, seen, url: local } = remote;
+  const url = (remote.url = "https://mail.example");
+  // Serve the public test address on loopback, including OAuth discovery.
+  const original = globalThis.fetch;
+  globalThis.fetch = new Proxy(original, {
+    apply(target, self, [input, init]) {
+      return Reflect.apply(target, self, [
+        String(input).startsWith(url + "/")
+          ? local + String(input).slice(url.length)
+          : input,
+        init,
+      ]);
+    },
+  });
   const asked: string[] = [];
   const endpoint = url + "/mcp";
   const one = await started(
@@ -436,6 +450,7 @@ test("a bot requests a new MCP address and resumes after the user signs in", asy
       dir,
       features: [connectors],
       says: [
+        { input: { app: "Local", url: local + "/mcp" }, tool: "connect_app" },
         { input: { app: "Mail", url: endpoint }, tool: "connect_app" },
         "Connect Mail.",
         code('await mail.searchMessages("threads")'),
@@ -459,7 +474,8 @@ test("a bot requests a new MCP address and resumes after the user signs in", asy
         id: string;
         signIn: SignIn;
       };
-    const added = await accept();
+    const [added, other] = await Promise.all([accept(), accept()]);
+    assert.equal(other.id, added.id);
     assert.equal((await listed(one, added.id))?.url, endpoint);
     assert.equal((await card()).state, "waiting");
     const reopened = await accept();
@@ -469,6 +485,7 @@ test("a bot requests a new MCP address and resumes after the user signs in", asy
     assert.equal((await card()).state, "done");
     assert.deepEqual(seen.calls, [{ query: "threads" }]);
   } finally {
+    globalThis.fetch = original;
     close();
     await one.bots.close();
     await rm(dir, { recursive: true });
