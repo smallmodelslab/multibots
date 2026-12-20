@@ -425,6 +425,56 @@ test("a message a bot's code sends waits for the user, and goes out through the 
   }
 });
 
+test("a bot requests a new MCP address and resumes after the user signs in", async () => {
+  const dir = await folder();
+  const { close, seen, url } = await app();
+  const asked: string[] = [];
+  const endpoint = url + "/mcp";
+  const one = await started(
+    server({
+      asked,
+      dir,
+      features: [connectors],
+      says: [
+        { input: { app: "Mail", url: endpoint }, tool: "connect_app" },
+        "Connect Mail.",
+        code('await mail.searchMessages("threads")'),
+        "Found them.",
+      ],
+    }),
+  );
+  try {
+    const { botId } = await told(one, asked, 2);
+    const card = async () =>
+      (await one.bots.handle({ botId, type: "bot.get" }))!.messages.find(
+        ({ cards }) => cards,
+      )!.cards![0]!;
+    assert.deepEqual((await card()).data, {
+      connector: endpoint,
+      name: "Mail",
+    });
+    assert.equal(await listed(one, "mail"), undefined);
+    const accept = async () =>
+      (await ask(one, "remote", { name: "Mail", url: endpoint })) as {
+        id: string;
+        signIn: SignIn;
+      };
+    const added = await accept();
+    assert.equal((await listed(one, added.id))?.url, endpoint);
+    assert.equal((await card()).state, "waiting");
+    const reopened = await accept();
+    assert.equal(reopened.id, added.id);
+    await fetch(reopened.signIn.url);
+    await rested(one, botId, 3);
+    assert.equal((await card()).state, "done");
+    assert.deepEqual(seen.calls, [{ query: "threads" }]);
+  } finally {
+    close();
+    await one.bots.close();
+    await rm(dir, { recursive: true });
+  }
+});
+
 test("a bot asks for an app with a card, and goes on once the user connects it", async () => {
   const dir = await folder();
   const { close, seen, url } = await app();

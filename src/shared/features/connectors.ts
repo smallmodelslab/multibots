@@ -11,6 +11,8 @@ export type Connector = {
   catalog: boolean;
   // What it is, for one the user added: its address or command.
   address: string | null;
+  // Only remote connectors can satisfy a bot's request by URL.
+  url?: string;
   // The computer it runs on or is reached from, when only one can.
   computer: string | null;
   // Signing in is under way in the browser; or it needs a new sign-in.
@@ -56,6 +58,11 @@ export type ConnectorsCommands = {
   cancel: { input: { id: string }; result: null };
   // Signs out of one, and removes one the user added.
   disconnect: { input: { id: string }; result: null };
+  // Accepts a remote server card. Reuse the same endpoint on retries.
+  remote: {
+    input: { url: string; name: string };
+    result: { id: string; signIn: SignIn | null };
+  };
   // Adds one the user typed in, once its server answers, and connects it.
   add: {
     input: NewConnector;
@@ -64,6 +71,7 @@ export type ConnectorsCommands = {
 };
 
 // What the Connect card a bot shows holds: the app it needs.
+// A connector id, or the canonical URL for a remote server requested by address.
 export type ConnectCard = { connector: string; name: string };
 // The user's answers to it: `connected` once the app is, and `later`.
 export type ConnectChoice = "connected" | "later";

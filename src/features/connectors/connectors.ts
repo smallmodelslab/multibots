@@ -56,12 +56,16 @@ export const openSignIn = (id: string, signIn: SignIn | null) => {
 };
 
 // Connects one, signs in to it again, or opens its sign-in again.
-export const connect = async (id: string) => {
+export const connect = async (id: string, name?: string) => {
   const { asking = false, server = null } = attempts[id] ?? {};
   if (asking) return;
   set(id, { asking: true, server });
   try {
-    await openSignIn(id, await connectors.call("connect", { id }));
+    if (name) {
+      const added = await connectors.call("remote", { url: id, name });
+      await openSignIn(added.id, added.signIn);
+      set(id, { asking: false, server: null });
+    } else await openSignIn(id, await connectors.call("connect", { id }));
   } catch (error) {
     toastError(messageOf(error));
     await settle(id, server);
