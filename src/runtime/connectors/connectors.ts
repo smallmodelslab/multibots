@@ -105,10 +105,10 @@ export class Connectors {
     const addressIn = async (id: string) => {
       const { address } = await readSecret(this.host, id);
       return !address
-        ? null
+        ? { address: null }
         : "url" in address
-          ? address.url
-          : [address.command, ...address.args].join(" ");
+          ? { address: address.url, url: address.url }
+          : { address: [address.command, ...address.args].join(" ") };
     };
     const view = async (
       id: string,
@@ -116,7 +116,7 @@ export class Connectors {
     ): Promise<Connector> => {
       const { name, own } = known(id, entry);
       return {
-        address: own ? null : await addressIn(id),
+        ...(own ? { address: null } : await addressIn(id)),
         catalog: own !== undefined,
         computer: entry?.on?.name ?? null,
         id,
@@ -179,6 +179,41 @@ export class Connectors {
     return address;
   }
 
+  // Two cards can be accepted before either sign-in appears in the list.
+  private readonly opening = new Map<
+    string,
+    Promise<{ id: string; signIn: SignIn | null }>
+  >();
+  remote(name: string, url: string) {
+    const pending = this.opening.get(url);
+    if (pending) return pending;
+    const started = this.openRemote(name, url).finally(() =>
+      this.opening.delete(url),
+    );
+    this.opening.set(url, started);
+    return started;
+  }
+
+  private async openRemote(name: string, url: string) {
+    const existing = (await this.list()).find((each) => each.url === url);
+    if (existing)
+      return {
+        id: existing.id,
+        signIn:
+          existing.status === "connected"
+            ? null
+            : await this.connect(existing.id),
+      };
+    return this.add({
+      type: "remote",
+      url,
+      name,
+      clientId: "",
+      clientSecret: "",
+      headers: [],
+    });
+  }
+
   async add(
     connector: NewConnector,
   ): Promise<{ id: string; signIn: SignIn | null }> {
@@ -188,6 +223,7 @@ export class Connectors {
     const id = idFor(
       name,
       (each) =>
+        this.signingIn.has(each) ||
         inCatalog(each) !== undefined ||
         (Object.hasOwn(entries, each) && !entries[each]!.gone),
     );
@@ -288,7 +324,7 @@ export class Connectors {
       }
       await keep(connection);
       over();
-      void this.tell(id);
+      void this.tell(id, address);
       return null;
     } catch (error) {
       if (!(error instanceof SignInNeeded) || !mine()) {
@@ -338,7 +374,7 @@ export class Connectors {
           });
           begun.end(true, "You can close this tab.");
           over();
-          void this.tell(id);
+          void this.tell(id, address);
         })
         .catch((error: unknown) => {
           const why =
@@ -655,13 +691,17 @@ export class Connectors {
   }
 
   // Wakes the bots that asked for one, each on the server writing it.
-  private async tell(id: string) {
+  private async tell(id: string, address: Address) {
     const { host } = this;
     for (const { id: botId } of host.bots.list())
       try {
         const asked = await host.bot(botId).read<Asked>(askedFile, {});
-        if (Object.values(asked).includes(id))
-          await host.ask("connected", { id }, botId);
+        const wanted = Object.values(asked);
+        for (const key of inCatalog(id) || !("url" in address)
+          ? [id]
+          : [id, address.url])
+          if (wanted.includes(key))
+            await host.ask("connected", { id: key }, botId);
       } catch (error) {
         logError("connectors", "A bot didn't hear that its app is connected.", {
           error,

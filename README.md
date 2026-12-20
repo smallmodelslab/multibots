@@ -454,8 +454,12 @@ detail:
   stays in a variable and the bot prints what it needs of it. A program that
   takes code as the wrkrsh products do (`m11 mcp`, `yeecell-cli mcp`) is
   another place `run_code` runs it. A bot that needs an app that isn't
-  connected shows a card to connect it, and is woken once it is. A call that
-  sends someone a message (`messages.ts`) waits as a draft, as Composio's do:
+  connected shows a card to connect it, and is woken once it is. Give the
+  bot a public HTTPS MCP URL like `https://neokki.app/mcp` and it can request a
+  new server in chat. Check the address and click Connect to contact the
+  server, then sign in if asked. As with Plugins, all your bots can use it.
+  A call that sends someone a message (`messages.ts`) waits as a draft,
+  as Composio's do:
   known by what its tool is called, or by the catalog where the name doesn't
   tell.
 

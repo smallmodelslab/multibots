@@ -20,15 +20,13 @@ const ownIp =
   /^(127|10|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./;
 const ownName =
   /^(\[::1\]|\[f[cd][0-9a-f:]*\]|[^.[]+|.*\.(localhost|local|internal|ts\.net))$/;
+export const localHost = (hostname: string) =>
+  (isIPv4(hostname) ? ownIp : ownName).test(hostname);
 export const addressOf = (url: string) => {
   const parsed = URL.parse(url);
   if (parsed?.protocol === "https:") return parsed;
   const { hostname } = parsed ?? { hostname: "" };
-  if (
-    parsed?.protocol === "http:" &&
-    (isIPv4(hostname) ? ownIp : ownName).test(hostname)
-  )
-    return parsed;
+  if (parsed?.protocol === "http:" && localHost(hostname)) return parsed;
   throw new Error(
     parsed?.protocol === "http:"
       ? `${parsed.origin} isn't secure: over http:// anyone on the way reads what is sent. It has to start with https://.`

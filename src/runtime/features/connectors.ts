@@ -1,4 +1,5 @@
 import { tool, type ToolSet } from "ai";
+import { isIPv4 } from "node:net";
 import { z } from "zod";
 
 import type {
@@ -13,6 +14,8 @@ import {
   type Called,
   type Went,
 } from "../connectors/connectors";
+import { catalog } from "../connectors/catalog";
+import { localHost } from "../oauth";
 import { sentCall } from "../connectors/messages";
 import { Repl, valueOf } from "../connectors/repl";
 import { mergeSaved } from "../connectors/saved";
@@ -84,8 +87,14 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           await answered(host, botId, id);
           return;
         }
-        const connected = await Connectors.of(host).connected();
-        if (!connected.some((each) => each.id === id))
+        const all = await Connectors.of(host).list();
+        if (
+          !all.some(
+            (each) =>
+              (each.id === id || each.url === id) &&
+              each.status === "connected",
+          )
+        )
           throw new Error(`${name} isn't connected yet.`);
         await answered(host, botId, id);
         return { wake: nowConnected(name) };
@@ -133,6 +142,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     },
     help: ({ id, method }, { host }) => Connectors.of(host).help(id, method),
     list: (_input, { host }) => Connectors.of(host).list(),
+    remote: ({ url, name }, { host }) => Connectors.of(host).remote(name, url),
     renew: async ({ id, turn }, { host }) => {
       await Connectors.of(host).renew(id, turn);
       return null;
@@ -198,17 +208,39 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     const tools: ToolSet = {
       connect_app: tool({
         description:
-          "Shows the user a card to connect an app you need. You are woken once it is connected: say why you need it and end your turn.",
-        execute: async ({ app }) => {
+          "Shows a Connect card for an app. To add a remote MCP server, pass its display name as app and its public HTTPS MCP endpoint as url. OAuth is automatic after the user clicks Connect. Never include credentials. Omit url for a known app. You are woken once it is connected: say why you need it and end your turn.",
+        execute: async ({ app, url }) => {
+          const endpoint = url ? URL.parse(url) : null;
+          if (
+            url &&
+            (!endpoint ||
+              endpoint.protocol !== "https:" ||
+              localHost(endpoint.hostname.replace(/\.$/, "")) ||
+              isIPv4(endpoint.hostname) ||
+              endpoint.hostname.startsWith("[") ||
+              endpoint.username ||
+              endpoint.password ||
+              endpoint.search ||
+              endpoint.hash)
+          )
+            return "Use an HTTPS MCP domain without credentials, query or fragment. For local servers or private settings use Plugins.";
           const all = await at.list();
           const bare = (text: string) =>
             text.toLowerCase().replace(/[^a-z0-9]/g, "");
-          const found = all.find(
-            ({ id, name }) => id === bare(app) || bare(name) === bare(app),
-          );
-          if (!found)
-            return `Multibots connects no ${app}: only ${all.map(({ name }) => name).join(", ")}. The user can add others on the Plugins page.`;
-          const { id, name, status } = found;
+          const known =
+            endpoint && catalog.find((each) => each.url === endpoint.href);
+          const found = endpoint
+            ? all.find(
+                (each) => each.id === known?.id || each.url === endpoint.href,
+              )
+            : all.find(
+                ({ id, name }) => id === bare(app) || bare(name) === bare(app),
+              );
+          if (!found && !endpoint)
+            return `Ask for the remote MCP URL for ${app}, then call connect_app with url. Known apps: ${all.map(({ name }) => name).join(", ")}.`;
+          const id = known?.id ?? endpoint?.href ?? found!.id;
+          const name = found?.name ?? app;
+          const status = found?.status;
           if (status === "connected")
             return `${name} is connected: use it in run_code, from your next turn if you don't have that yet.`;
           const { bot } = run.host;
@@ -225,7 +257,10 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           }));
           return `Asked the user to connect ${name}.`;
         },
-        inputSchema: z.object({ app: z.string() }),
+        inputSchema: z.object({
+          app: z.string().trim().min(1).max(100),
+          url: z.string().trim().min(1).optional(),
+        }),
       }),
     };
     if (!connected.length) return tools;

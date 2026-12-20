@@ -23,8 +23,16 @@ export const ConnectCard = ({
   deciding,
   hold,
 }: CardProps<Asked>) => {
-  const connector = useConnectors()?.find(({ id }) => id === data.connector);
-  const asking = useAttempts()[data.connector]?.asking ?? false;
+  const url = data.connector.includes("://") ? data.connector : null;
+  const all = useConnectors();
+  const connector = all?.find((each) =>
+    url ? each.url === url : each.id === data.connector,
+  );
+  const id = connector?.id ?? data.connector;
+  const attempts = useAttempts();
+  const asking =
+    attempts[id]?.asking || attempts[data.connector]?.asking || false;
+  const busy = hold ?? (asking ? "Waiting for the server to respond…" : null);
   const waiting = state === "waiting";
   const status = connector?.status;
   const answer = (next: ConnectChoice) => decide(next);
@@ -35,9 +43,9 @@ export const ConnectCard = ({
           <>
             <CardAction
               deciding={deciding}
-              hold={hold}
+              hold={busy}
               onClick={() => {
-                if (status === "connecting") void cancel(data.connector);
+                if (status === "connecting") void cancel(id);
                 answer("later");
               }}
               quiet
@@ -45,12 +53,12 @@ export const ConnectCard = ({
               Not now
             </CardAction>
             <CardAction
-              deciding={deciding || asking}
-              hold={hold}
+              deciding={deciding}
+              hold={busy ?? (all ? null : "Loading connectors…")}
               onClick={() =>
                 status === "connected"
                   ? answer("connected")
-                  : void connect(data.connector)
+                  : void connect(data.connector, url ? data.name : undefined)
               }
             >
               {status === "connected"
@@ -64,16 +72,26 @@ export const ConnectCard = ({
       }
     >
       <AppLine
-        logo={logoOf(data.connector)}
+        logo={logoOf(id)}
         name={data.name}
         status={
           !waiting
             ? { text: choice === "later" ? "Not connected" : "Connected" }
             : connector
               ? standing(connector, asking)
-              : null
+              : asking
+                ? { text: "Connecting" }
+                : null
         }
       />
+      {url ? (
+        <div
+          className="mt-1 text-muted-foreground text-sm wrap-anywhere"
+          dir="ltr"
+        >
+          {url}
+        </div>
+      ) : null}
       {waiting && connector ? <FinishSignIn connector={connector} /> : null}
     </CardFrame>
   );
