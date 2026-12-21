@@ -8,6 +8,7 @@ import {
   computersOf,
   mayOn,
   ruleLimits,
+  screensOf,
   type ApprovalSettings as Settings,
   type May,
   type Rule,
@@ -370,70 +371,94 @@ const ApprovalSettings = ({ state }: { state: AppState }) => {
           />
         ) : null}
       </SettingsSection>
-      {computers.length ? (
-        <SettingsSection title="Commands">
-          {computers.map((computer) => {
-            const { id, name } = computer;
-            const may = mayOn(settings ?? { computers: {} }, computer);
+      {computers.length
+        ? (["screens", "computers"] as const).map((kind) => {
+            const screen = kind === "screens";
+            const title = screen ? "Computer use" : "Commands";
+            const unavailable =
+              hold ??
+              (screen && settings && !settings.screens
+                ? "Update Multibots on your server to configure computer use."
+                : null);
             return (
-              <SettingRow
-                action={
-                  unknown ?? (
-                    <Select
-                      items={mays}
-                      onValueChange={(next) =>
-                        next &&
-                        change(
-                          (current) => ({
-                            ...current,
-                            computers: withMay(
-                              current.computers,
-                              computer,
-                              next,
-                            ),
-                          }),
-                          approvals.call("setComputer", {
-                            id,
-                            may: next,
-                            name,
-                          }),
+              <SettingsSection
+                key={kind}
+                title={title}
+                note={
+                  screen
+                    ? "When bots can see and control each screen."
+                    : undefined
+                }
+              >
+                {(screen ? screensOf(state) : computers).map((computer) => {
+                  const { id, name } = computer;
+                  const may = mayOn(settings?.[kind] ?? {}, computer);
+                  return (
+                    <SettingRow
+                      action={
+                        unknown ?? (
+                          <Select
+                            items={mays}
+                            onValueChange={(next) =>
+                              next &&
+                              change(
+                                (current) => ({
+                                  ...current,
+                                  [kind]: withMay(
+                                    current[kind],
+                                    computer,
+                                    next,
+                                  ),
+                                }),
+                                approvals.call(
+                                  screen ? "setScreen" : "setComputer",
+                                  {
+                                    id,
+                                    may: next,
+                                    name,
+                                  },
+                                ),
+                              )
+                            }
+                            readOnly={unavailable !== null}
+                            value={may}
+                          >
+                            <Hint label={unavailable}>
+                              <SelectTrigger
+                                aria-disabled={
+                                  unavailable !== null || undefined
+                                }
+                                aria-label={`${title} on ${name}`}
+                                className={look}
+                                size="sm"
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                            </Hint>
+                            <SelectContent>
+                              {mays.map(({ label, value }) => (
+                                <SelectItem key={value} value={value}>
+                                  {label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         )
                       }
-                      readOnly={hold !== null}
-                      value={may}
-                    >
-                      <Hint label={hold}>
-                        <SelectTrigger
-                          aria-disabled={hold !== null || undefined}
-                          aria-label={`Commands on ${name}`}
-                          className={look}
-                          size="sm"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                      </Hint>
-                      <SelectContent>
-                        {mays.map(({ label, value }) => (
-                          <SelectItem key={value} value={value}>
-                            {label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )
-                }
-                detail={
-                  review && may === "always"
-                    ? "Auto-review still checks each one."
-                    : null
-                }
-                key={id}
-                label={name}
-              />
+                      detail={
+                        review && may === "always"
+                          ? "Auto-review still checks each one."
+                          : null
+                      }
+                      key={id}
+                      label={name}
+                    />
+                  );
+                })}
+              </SettingsSection>
             );
-          })}
-        </SettingsSection>
-      ) : null}
+          })
+        : null}
     </>
   );
 };

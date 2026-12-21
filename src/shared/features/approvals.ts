@@ -50,13 +50,15 @@ export const ruleLimits = { chars: 1000, each: 20 };
 // the review stops it, or none runs.
 export type May = "ask" | "always" | "never";
 
+export type Choices = Record<string, { name: string; may: May }>;
 export type ApprovalSettings = {
   // Auto-review: whether what bots do is checked, against the rules too.
   review: boolean;
   // Oldest first.
   rules: Rule[];
   // Those the user chose for, by the computer's id (`computerId`).
-  computers: { [id: string]: { name: string; may: May } };
+  computers: Choices;
+  screens: Choices;
 };
 export const defaultMay: May = "always";
 
@@ -78,6 +80,21 @@ export const computersOf = ({ hosts, multidesktop }: RuntimeState) => {
   ].map((computer) => ({ id: computerId(computer), name: computer.name }));
 };
 
+// A desktop can change its name. Commands keep their existing name-based
+// choices while screen approvals also follow the desktop's stable id.
+export const screenId = (id: string) => `desktop:${id}`;
+export const screensOf = (state: RuntimeState) =>
+  computersOf(state).map(({ id, name }) => {
+    const desktop = state.multidesktop.desktopIds?.[name];
+    return {
+      id:
+        id.startsWith("name:") && typeof desktop === "string"
+          ? screenId(desktop)
+          : id,
+      name,
+    };
+  });
+
 // What the user chose for a computer, by the ids it was chosen under: as a
 // server and by its name alone, which is all a bot that reaches it over
 // Multidesktop knows.
@@ -92,7 +109,7 @@ export const chosenFor = <T extends { name: string }>(
 
 // Whether bots may run commands on it: the strictest of those.
 export const mayOn = (
-  { computers }: Pick<ApprovalSettings, "computers">,
+  computers: Choices,
   computer: { id?: string; name: string },
 ): May => {
   const chosen = chosenFor(computers, computer).map(([, { may }]) => may);
@@ -112,6 +129,10 @@ export type ApprovalCommands = {
     result: null;
   };
   deleteRule: { input: { id: string }; result: null };
+  setScreen: {
+    input: { id: string; name: string; may: May };
+    result: null;
+  };
   setComputer: {
     input: { id: string; name: string; may: May };
     result: null;

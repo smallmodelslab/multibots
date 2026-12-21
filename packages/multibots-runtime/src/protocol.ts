@@ -835,6 +835,8 @@ export type OwnModelInput = {
 export type MultidesktopState = {
   version: string | null;
   computers: string[] | null;
+  // Stable Multidesktop ids keyed by the names the tools accept.
+  desktopIds?: Record<string, string>;
   signingIn: boolean;
 };
 

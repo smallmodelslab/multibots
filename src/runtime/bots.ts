@@ -688,7 +688,7 @@ export class Bots {
       voice?: ServerVoice;
       computer: Pick<
         Computer,
-        "others" | "reads" | "repls" | "screen" | "take" | "turn"
+        "others" | "reads" | "repls" | "screen" | "take" | "turn" | "target"
       >;
       imessage: Pick<
         Imessage,
@@ -820,6 +820,7 @@ export class Bots {
       computer: {
         chrome: () => options.browser.state().connected,
         others: () => options.computer.others(),
+        target: (name) => options.computer.target(name),
         repls: (...args) => options.computer.repls(...args),
         screen: () => options.computer.screen(),
         take: (session) => options.computer.take(session),

@@ -191,6 +191,7 @@ export const server = ({
     },
     computer: {
       others: () => [],
+      target: (name) => name,
       reads: () => false,
       repls: () => {
         throw new Error("no screen");

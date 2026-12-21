@@ -5,6 +5,7 @@ import { attachedIn } from "../src/shared/features/library";
 import { describeOne, describeTrigger } from "../src/shared/routines";
 import {
   computersOf,
+  screensOf,
   mayOn,
   type ApprovalSettings,
 } from "../src/shared/features/approvals";
@@ -142,12 +143,16 @@ async function respond(client: Connection, request: Request) {
     }
     if (feature === "approvals" && name === "settings") {
       const settings = result as ApprovalSettings;
-      const computers = computersOf(await client.call("state"));
+      const state = await client.call("state");
+      const computers = computersOf(state);
+      const screens = screensOf(state);
       return {
         ...settings,
-        choices: computers.map((computer) => ({
+        choices: computers.map((computer, index) => ({
           ...computer,
-          may: mayOn(settings, computer),
+          may: mayOn(settings.computers, computer),
+          screenId: screens[index]!.id,
+          screen: settings.screens && mayOn(settings.screens, screens[index]!),
         })),
       };
     }

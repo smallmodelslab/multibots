@@ -666,8 +666,9 @@ up to 20 that ask first and 20 that allow, are in your words, and one that asks
 first wins. They aren't asked about what only the two of you see: the bot's
 whiteboard, its questions and drafts for you, and looking around its own tabs
 in Chrome. What can't be checked, as when the model fails, asks you. For each
-computer you can also have every command ask, or none run, which holds with
-Auto-review off too. What a routine checks by itself every few minutes is
+computer, choose separately whether bots can use its screen and run shell
+commands. Each can ask every time, always allow or never allow, even with
+Auto-review off. Browser tools are separate. What a routine checks by itself every few minutes is
 reviewed once, when the routine is set, as no one is there to ask: it runs no
 command on a computer where commands ask or don't run. A message you would
 still be asked about waits as a draft: one through an app with a bot's drafts

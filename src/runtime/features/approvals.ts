@@ -6,6 +6,7 @@ import {
   computerId,
   mayOn,
   ruleLimits,
+  screenId,
   type Approval,
   type ApprovalCommands,
   type ApprovalSettings,
@@ -31,6 +32,7 @@ import { ownWords, review, target } from "./approvals/reviewer";
 // so two servers' copies come together part by part, the newest of each. A
 // rule removed stays as that.
 type Stamped<T> = T & { at: number };
+type Permissions = Record<string, Stamped<{ name: string; may: May }>>;
 type Stored = {
   review?: Stamped<{ on: boolean }>;
   rules: {
@@ -38,7 +40,8 @@ type Stored = {
       { ask: boolean; made: number; text: string } | { gone: true }
     >;
   };
-  computers: { [id: string]: Stamped<{ name: string; may: May }> };
+  computers: Permissions;
+  screens?: Permissions;
 };
 const file = "approvals.json";
 const none: Stored = { computers: {}, rules: {} };
@@ -49,10 +52,18 @@ const read = (host: FeatureHost) => host.shared.read(file, none);
 const stamp = (before?: { at: number }) =>
   Math.max(Date.now(), (before?.at ?? 0) + 1);
 
-const viewed = ({ computers, review, rules }: Stored): ApprovalSettings => ({
-  computers: Object.fromEntries(
+const choices = (computers: Permissions) =>
+  Object.fromEntries(
     Object.entries(computers).map(([id, { may, name }]) => [id, { may, name }]),
-  ),
+  );
+const viewed = ({
+  computers,
+  screens,
+  review,
+  rules,
+}: Stored): ApprovalSettings => ({
+  computers: choices(computers),
+  screens: choices(screens ?? {}),
   review: review?.on ?? true,
   rules: Object.entries(rules)
     .flatMap(([id, rule]) => ("gone" in rule ? [] : [{ id, ...rule }]))
@@ -62,22 +73,26 @@ const viewed = ({ computers, review, rules }: Stored): ApprovalSettings => ({
 
 // What the user chose for a computer, under every id it has.
 const withComputer = (
-  { computers, ...stored }: Stored,
+  stored: Stored,
   id: string,
   { may, name }: { name: string; may: May },
-): Stored => ({
-  ...stored,
-  computers: {
-    ...computers,
-    ...Object.fromEntries(
-      chosenFor(computers, { id, name }).map(([key, chosen]) => [
-        key,
-        { ...chosen, at: stamp(chosen), may },
-      ]),
-    ),
-    [id]: { at: stamp(computers[id]), may, name },
-  },
-});
+  kind: "computers" | "screens" = "computers",
+): Stored => {
+  const computers = stored[kind] ?? {};
+  return {
+    ...stored,
+    [kind]: {
+      ...computers,
+      ...Object.fromEntries(
+        chosenFor(computers, { id, name }).map(([key, chosen]) => [
+          key,
+          { ...chosen, at: stamp(chosen), may },
+        ]),
+      ),
+      [id]: { at: stamp(computers[id]), may, name },
+    },
+  };
+};
 
 // With a rule that “Always allow” saves, in place of the oldest of its kind
 // once there are as many as there may be.
@@ -239,13 +254,33 @@ const spend = async ({ botId, host }: Run, cardId: string) => {
 // How long a card waits that no message of the user's led to.
 const backgroundMs = 30 * 60_000;
 
+const screenTarget = (host: FeatureHost, name?: string | null) =>
+  name
+    ? { name, id: screenId(host.computer.target(name)) }
+    : { id: host.id, name: host.name };
+
 const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
   const { host } = run;
   const settings = viewed(await read(host));
   const { computer } = (action.input ?? {}) as { computer?: string };
-  // Another computer is known by its name alone here.
-  const at = computer ? { name: computer } : { id: host.id, name: host.name };
-  const may = commanding.has(action.tool) ? mayOn(settings, at) : "always";
+  const screen =
+    action.tool === "computer" ||
+    (["ask_to_fill", "fill_from_vault"].includes(action.tool) &&
+      (action.input as { app?: string }).app !== undefined);
+  const at = screen
+    ? screenTarget(host, computer)
+    : computer
+      ? { name: computer }
+      : { id: host.id, name: host.name };
+  const may = screen
+    ? mayOn(settings.screens, at)
+    : commanding.has(action.tool)
+      ? mayOn(settings.computers, at)
+      : "always";
+  if (screen && may === "never")
+    return {
+      refuse: `The user has disabled computer use on ${at.name}. Don't use its screen.`,
+    };
   if (may === "never")
     return {
       refuse: `The user lets no bot run commands on ${at.name}. Don't get around it another way; tell them if it is needed.`,
@@ -266,7 +301,9 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
       return;
   }
 
-  const key = keyOf(action);
+  const key = screen
+    ? JSON.stringify([computerId(at), keyOf(action)])
+    : keyOf(action);
   const asks = asksSince(action.conversation());
   for (const { choice, data, state } of asks)
     if (data.key === key) {
@@ -307,6 +344,11 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
     };
     return { ask: { data, kind: "approval", ...(until && { until }) } };
   };
+  if (screen && may === "ask")
+    return ask({
+      why: `You asked to approve every use of the screen on ${at.name}.`,
+      again: true,
+    });
   if (may === "ask")
     return ask({ computer: { id: computerId(at), name: at.name } });
 
@@ -362,7 +404,7 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
 // A routine's check has no one to ask, so it runs none where the user is to
 // be asked each time either.
 const unattended = async (host: FeatureHost) => {
-  const may = mayOn(viewed(await read(host)), host);
+  const may = mayOn(viewed(await read(host)).computers, host);
   return may === "always"
     ? undefined
     : `The user ${may === "never" ? "lets no bot run commands" : "is asked before each command"} on ${host.name}, so a routine can't check with one there.`;
@@ -413,6 +455,11 @@ const approval = defineCard<Approval>({
 
 export const approvals = defineFeature<ApprovalCommands>({
   cards: { approval },
+  checkScreen: async (host, computer) => {
+    const target = screenTarget(host, computer);
+    if (mayOn((await read(host)).screens ?? {}, target) === "never")
+      throw new Error(`Computer use is disabled on ${target.name}.`);
+  },
   commands: {
     allowNext: async ({ cardId }, { botId, host }) => {
       let allow: string | undefined;
@@ -479,6 +526,12 @@ export const approvals = defineFeature<ApprovalCommands>({
       );
       return null;
     },
+    setScreen: async ({ id, may, name }, { host }) => {
+      await host.shared.update(file, none, (stored) =>
+        withComputer(stored, id, { may, name }, "screens"),
+      );
+      return null;
+    },
     setReview: async ({ on }, { host }) => {
       await host.shared.update(file, none, (stored) => ({
         ...stored,
@@ -505,6 +558,7 @@ export const approvals = defineFeature<ApprovalCommands>({
     return {
       ...b,
       computers: newest(a.computers, b.computers),
+      screens: newest(a.screens ?? {}, b.screens ?? {}),
       ...(review && { review }),
       rules: newest(a.rules, b.rules),
     } satisfies Stored;
@@ -514,18 +568,26 @@ export const approvals = defineFeature<ApprovalCommands>({
     const stored = await read(host);
     // Its name here may have changed since the user chose for it, and other
     // servers know it by its name.
-    const own = stored.computers[host.id];
-    if (own && own.name !== host.name)
-      await host.shared.update(file, none, ({ computers, ...now }) => ({
-        ...now,
-        computers: {
-          ...computers,
-          [host.id]: { ...own, at: stamp(own), name: host.name },
-        },
-      }));
-    const { computers, review } = viewed(stored);
+    for (const kind of ["computers", "screens"] as const) {
+      const own = stored[kind]?.[host.id];
+      if (own && own.name !== host.name)
+        await host.shared.update(file, none, (now) => {
+          const current = now[kind]?.[host.id];
+          if (!current) return now;
+          return {
+            ...now,
+            [kind]: {
+              ...now[kind],
+              [host.id]: { ...current, at: stamp(current), name: host.name },
+            },
+          };
+        });
+    }
+    const { computers, screens, review } = viewed(stored);
     return review ||
-      Object.values(computers).some(({ may }) => may !== "always")
+      [computers, screens].some((choices) =>
+        Object.values(choices).some(({ may }) => may !== "always"),
+      )
       ? "What needs the user's leave is asked for you: when you are ready to do something, call the tool for it rather than asking them in words first. It runs, or shows them a card with Allow and Deny, and you go on from there once they answer; what they deny, you leave."
       : "";
   },

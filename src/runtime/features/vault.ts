@@ -263,6 +263,7 @@ const onApp = async (
   { app, computer }: Extract<FormPlace, { kind: "app" }>,
   fields: (Pick<FormField, "kind" | "name"> & { text?: string })[],
 ) => {
+  await host.checkScreen(computer);
   const repls = host.computer.repls();
   try {
     const { content, isError } = await repls.run(

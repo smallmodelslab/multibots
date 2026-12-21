@@ -732,3 +732,66 @@ test("rules made on two servers apart come together, and one deleted stays so", 
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
+
+test("screen choices apply per computer without auto-review, separately from commands", async () => {
+  const dir = await folder();
+  const screens: (string | null)[] = [];
+  const { commands, shell } = ran();
+  const look = (computer?: string) => ({
+    tool: "computer",
+    input: {
+      code: "await computer.screenshot()",
+      ...(computer && { computer }),
+    },
+  });
+  const said: Said[] = [look(), look("other"), run("ls")];
+  const one = await started(
+    server({
+      dir,
+      says: said,
+      shell,
+      computer: {
+        screen: () => "ready",
+        others: () => ["other"],
+        repls: () =>
+          ({
+            run: async (name: string | null) => {
+              screens.push(name);
+              return {
+                content: [{ type: "text", text: "seen" }],
+                isError: false,
+              };
+            },
+            close: () => {},
+          }) as unknown as import("../computer").Repls,
+      },
+    }),
+  );
+  try {
+    const { id } = await one.bots.handle(bot("Ada"));
+    const { say, card, decide } = at(one, id);
+    await ask(one, "setReview", { on: false });
+    await ask(one, "setScreen", { id: "one", name: "one", may: "never" });
+    await say("Check both screens and list files");
+    await rested(one, id, 1);
+    assert.deepEqual(screens, ["other"]);
+    assert.deepEqual(commands, ["ls"]);
+    await ask(one, "setScreen", {
+      id: "desktop:other",
+      name: "before the rename",
+      may: "ask",
+    });
+    said.push(look("other"));
+    await say("Check again");
+    await rested(one, id, 2);
+    assert.equal((await card()).card.data.action, "Use the screen of other");
+    assert.deepEqual(screens, ["other"]);
+    said.push(look("other"), "Done");
+    await decide("once");
+    await rested(one, id, 3);
+    assert.deepEqual(screens, ["other", "other"]);
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});

@@ -299,23 +299,28 @@ struct Preferences: View {
       reviewing || approvals.isEmpty,
       reason: reviewing ? "Loading approval settings…" : "Connect to a server to load the rules."
     ).onAppear { review() }
-    Section("Commands") {
+    permissions("Computer use", "screen", "setScreen")
+    permissions("Commands", "may", "setComputer")
+  }
+
+  func permissions(_ title: String, _ key: String, _ method: String) -> some View {
+    Section(title) {
       ForEach(approvals.rows("choices"), id: \.uid) { host in
-        let may = host.str("may")
+        let may = host.str(key)
         Picker(
           host.str("name"),
           selection: Binding(
             get: { may },
             set: { value in
-              review("setComputer", ["id": host.uid, "name": host.str("name"), "may": value])
+              review(method, ["id": key == "screen" ? host.str("screenId") : host.uid, "name": host.str("name"), "may": value])
             })
         ) {
           Text("Ask each time").tag("ask")
           Text("Allow").tag("always")
           Text("Never").tag("never")
-        }
+        }.disabled(may.isEmpty, reason: "Update Multibots on your server to configure computer use.")
       }
-    }.disabled(reviewing, reason: "Updating command permissions…")
+    }.disabled(reviewing, reason: "Updating permissions…")
   }
 }
 
