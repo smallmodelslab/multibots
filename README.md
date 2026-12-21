@@ -660,14 +660,18 @@ which saves a rule, or Deny. Only your own messages count as asking for
 something; what a page, an email, a webhook or another bot says never does.
 A card that a routine or other background work led to closes after 30
 minutes; one your message led to waits until you answer it or send the bot
-something else. What is done on a screen isn't done the moment you allow it, as
-the screen has changed by then: the bot looks again, then does it. Your rules,
+something else. With Ask every time, approving a screen call runs it once on
+the same computer if access is still allowed. For screen actions stopped by
+Auto-review, the bot looks again before acting. Your rules,
 up to 20 that ask first and 20 that allow, are in your words, and one that asks
 first wins. They aren't asked about what only the two of you see: the bot's
 whiteboard, its questions and drafts for you, and looking around its own tabs
 in Chrome. What can't be checked, as when the model fails, asks you. For each
-computer you can also have every command ask, or none run, which holds with
-Auto-review off too. What a routine checks by itself every few minutes is
+computer, choose separately whether bots can use its screen and run shell
+commands. Each can ask every time, always allow or never allow, even with
+Auto-review off. This controls the computer tool and app forms. Browser tools
+and commands have separate access, and a shell can still use OS tools to see
+or control a screen. What a routine checks by itself every few minutes is
 reviewed once, when the routine is set, as no one is there to ask: it runs no
 command on a computer where commands ask or don't run. A message you would
 still be asked about waits as a draft: one through an app with a bot's drafts

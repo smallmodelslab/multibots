@@ -143,25 +143,34 @@ class Repl {
   }
 }
 
-// Binds a machine as `computer`, as a copy whose `close` also forgets it
-// where the cells keep it, so that a bot that closes it binds it again in its
-// next cell. A saved copy that is closed later forgets only itself.
-const bind = String.raw`globalThis.__bind ??= (machine, name) => { const bound = { ...machine, close: () => { if (globalThis.computer === bound) delete globalThis.computer; if (name !== undefined && globalThis.machines[name] === bound) delete globalThis.machines[name]; return machine.close(); } }; return bound; };
-`;
+// Keep one interpreter per target. A cell may keep variables between calls,
+// but must never inherit another screen or select one outside its approval.
+const bind = (
+  target: string,
+  code: string,
+) => `globalThis.__connect ??= ((client) => {
+  delete globalThis.md;
+  return async () => {
+    const machine = await client.getMachine(${JSON.stringify(target)});
+    const bound = { ...machine, close: () => {
+      if (globalThis.computer === bound) delete globalThis.computer;
+      return machine.close();
+    }};
+    return bound;
+  };
+})(globalThis.md);
+globalThis.computer ??= await __connect();
+${code}`;
 
-// A bot's REPLs for one run, which end with it: one on this server's own
-// screen, and one through Multidesktop's cloud for the user's other
-// computers, each started at its first use. Every cell first binds the
-// screen it names as `computer`, again after a cell that timed out cleared
-// the REPL. What it does on this server's screen waits its turn (./turns.ts).
 export class Repls {
   private here: Repl | null = null;
-  private others: Repl | null = null;
+  private readonly others = new Map<string, Repl>();
 
   constructor(
     private readonly m11: string,
     private readonly config: string | null,
     private readonly turn: ReturnType<Turns["forRun"]>,
+    private readonly target: (name: string) => string,
   ) {}
 
   // On this server's screen, or the named computer's.
@@ -179,12 +188,7 @@ export class Repls {
         rest,
       ]));
       return this.turn(
-        (mine) =>
-          here.run(
-            `${bind}globalThis.computer ??= __bind(await md.getMachine("local"));\n${code}`,
-            timeoutMs,
-            mine,
-          ),
+        (mine) => here.run(bind("local", code), timeoutMs, mine),
         (text, begun): ReplResult => ({
           content: [
             {
@@ -198,18 +202,18 @@ export class Repls {
         { signal },
       );
     }
-    this.others ??= new Repl(this.m11, ["repl", rest]);
-    const name = JSON.stringify(computer);
-    return this.others.run(
-      `${bind}globalThis.machines ??= Object.create(null);\nglobalThis.computer = machines[${name}] ??= __bind(await md.getMachine(${name}), ${name});\n${code}`,
-      timeoutMs,
-      signal,
-    );
+    const id = this.target(computer);
+    let repl = this.others.get(id);
+    if (!repl) {
+      repl = new Repl(this.m11, ["repl", rest]);
+      this.others.set(id, repl);
+    }
+    return repl.run(bind(id, code), timeoutMs, signal);
   }
 
   close() {
     this.here?.close();
-    this.others?.close();
+    for (const repl of this.others.values()) repl.close();
   }
 }
 
@@ -244,7 +248,7 @@ export class Computer {
   private readonly turns = new Turns();
   private closed = false;
   // The user's other computers on Multidesktop's cloud.
-  private computers: string[] | null = null;
+  private computers: { id: string; name: string }[] | null = null;
   private signingIn = false;
   private cloudTimer: NodeJS.Timeout | null = null;
 
@@ -277,7 +281,14 @@ export class Computer {
 
   multidesktop(): MultidesktopState {
     const { computers, signingIn, version } = this;
-    return { computers, signingIn, version };
+    return {
+      computers: computers && this.others(),
+      desktopIds: Object.fromEntries(
+        (computers ?? []).map(({ name, id }) => [name, id]),
+      ),
+      signingIn,
+      version,
+    };
   }
 
   // Whether bots read the screen's text and read a long list or page
@@ -289,7 +300,14 @@ export class Computer {
 
   // The user's other computers bots reach, by name.
   others() {
-    return this.computers ?? [];
+    return this.computers?.map(({ name }) => name) ?? [];
+  }
+
+  target(name: string) {
+    const matches = this.computers?.filter((each) => each.name === name);
+    if (matches?.length !== 1 || !matches[0]?.id)
+      throw new Error("Choose a connected computer with a unique name.");
+    return matches[0].id;
   }
 
   // A bot's REPLs for a run, `onWait` told while the user has the screen.
@@ -298,6 +316,7 @@ export class Computer {
       this.m11,
       this.state === "ready" ? this.config : null,
       this.turns.forRun(onWait),
+      (name) => this.target(name),
     );
   }
 
@@ -316,13 +335,13 @@ export class Computer {
 
   // How a command runs in another computer's shell, through Multidesktop.
   remoteShell(computer: string, command: string) {
-    return { args: ["ssh", computer, command], file: this.m11 };
+    return { args: ["ssh", this.target(computer), command], file: this.m11 };
   }
 
-  // The desktops m11 reaches through Multidesktop's cloud, by name, null
+  // The desktops m11 reaches through Multidesktop's cloud, null
   // when it is not signed in there.
   private cloudDesktops() {
-    return new Promise<string[] | null>((done) =>
+    return new Promise<{ id: string; name: string }[] | null>((done) =>
       execFile(
         this.m11,
         ["ls"],
@@ -333,7 +352,13 @@ export class Computer {
             stdout
               .split("\n")
               .filter(Boolean)
-              .map((line) => (JSON.parse(line) as { name: string }).name),
+              .map((line) => {
+                const { id, name } = JSON.parse(line) as {
+                  id: string;
+                  name: string;
+                };
+                return { id, name };
+              }),
           );
         },
       ),
@@ -345,7 +370,20 @@ export class Computer {
   private async lookAround() {
     if (this.closed) return;
     const found = await this.cloudDesktops();
-    const others = found && found.filter((name) => name !== this.name);
+    const others =
+      found &&
+      found
+        .filter(({ name }) => name !== this.name)
+        .map(({ id, name }) => ({
+          id,
+          name: found.some(
+            (other) =>
+              other.id !== id &&
+              other.name.toLowerCase() === name.toLowerCase(),
+          )
+            ? `${name} (${id})`
+            : name,
+        }));
     if (JSON.stringify(others) !== JSON.stringify(this.computers)) {
       this.computers = others;
       this.onChange();

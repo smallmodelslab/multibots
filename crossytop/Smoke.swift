@@ -491,9 +491,12 @@ extension AppDelegate {
     let hostName = server.str("name")
     try await store.feature(
       "approvals", "setComputer", ["name": hostName, "id": "name:" + hostName, "may": "ask"])
+    _ = try await store.feature(
+      "approvals", "setScreen", ["name": hostName, "id": server.uid, "may": "never"])
     let settings = try await store.feature("approvals", "settings") as! Row
     precondition(
       settings.rows("choices").contains { $0.uid == server.uid && $0.str("may") == "ask" })
+    precondition(settings.row("screens").row(server.uid).str("may") == "never")
     store.channel?.close()
     try await until("reconnect") { store.status == .ready }
     try await store.command("message.delete", fields)

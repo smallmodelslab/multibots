@@ -732,3 +732,107 @@ test("rules made on two servers apart come together, and one deleted stays so", 
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
+
+test("screen choices apply per computer without auto-review, separately from commands", async () => {
+  const dir = await folder();
+  const screens: (string | null)[] = [];
+  let remoteId = "other";
+  const { commands, shell } = ran();
+  const look = (computer?: string) => ({
+    tool: "computer",
+    input: {
+      code: "await computer.screenshot()",
+      ...(computer && { computer }),
+    },
+  });
+  const said: Said[] = [
+    look(),
+    look("other"),
+    run("ls"),
+    { tool: "shell", input: { command: "blocked", computer: "Mac (a)" } },
+  ];
+  const one = await started(
+    server({
+      dir,
+      says: said,
+      shell,
+      computer: {
+        screen: () => "ready",
+        others: () => ["other", "Mac (a)"],
+        target: (name) => (name === "Mac (a)" ? "a" : remoteId),
+        repls: () =>
+          ({
+            run: async (name: string | null) => {
+              screens.push(name);
+              return {
+                content: [{ type: "text", text: "seen" }],
+                isError: false,
+              };
+            },
+            close: () => {},
+          }) as unknown as import("../computer").Repls,
+      },
+    }),
+  );
+  try {
+    const { id } = await one.bots.handle(bot("Ada"));
+    const { say, card, decide } = at(one, id);
+    await ask(one, "setReview", { on: false });
+    await ask(one, "setScreen", { id: "one", name: "one", may: "never" });
+    await ask(one, "setComputer", {
+      id: "name:Mac",
+      name: "Mac",
+      may: "never",
+    });
+    await say("Check both screens and list files");
+    await rested(one, id, 1);
+    assert.deepEqual(screens, ["other"]);
+    assert.deepEqual(commands, ["ls"]);
+    await ask(one, "setScreen", {
+      id: "desktop:other",
+      name: "before the rename",
+      may: "ask",
+    });
+    said.push(look("other"));
+    await say("Check again");
+    await rested(one, id, 2);
+    assert.equal((await card()).card.data.action, "Use the screen of other");
+    assert.deepEqual(screens, ["other"]);
+    said.push("Done");
+    await decide("once");
+    await rested(one, id, 3);
+    assert.deepEqual(screens, ["other", "other"]);
+
+    said.push(look("other"));
+    await say("Once more");
+    await rested(one, id, 4);
+    assert.equal((await card()).card.state, "waiting");
+    await ask(one, "setScreen", {
+      id: "desktop:other",
+      name: "other",
+      may: "never",
+    });
+    said.push("Stopped");
+    await decide("once");
+    await rested(one, id, 5);
+    assert.deepEqual(screens, ["other", "other"]);
+
+    await ask(one, "setScreen", {
+      id: "desktop:other",
+      name: "other",
+      may: "ask",
+    });
+    said.push(look("other"));
+    await say("Check this screen");
+    await rested(one, id, 6);
+    assert.equal((await card()).card.state, "waiting");
+    remoteId = "replacement";
+    said.push("The device changed");
+    await decide("once");
+    await rested(one, id, 7);
+    assert.deepEqual(screens, ["other", "other"]);
+  } finally {
+    await one.bots.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});

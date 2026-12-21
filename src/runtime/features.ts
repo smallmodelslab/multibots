@@ -214,6 +214,7 @@ export type FeatureHost = {
     chrome: () => boolean;
     // The user's other computers they reach through Multidesktop, by name.
     others: () => string[];
+    target: (name: string) => string;
     // REPLs on its screen and on those (./computer.ts), for the caller to
     // close.
     repls: Computer["repls"];
@@ -221,6 +222,8 @@ export type FeatureHost = {
     // the bots here wait to use it, or Chrome, until that view is closed.
     take: (session: string) => void;
   };
+  // Check again before a feature uses a screen, including after a card waited.
+  checkScreen: (computer: string | null) => Promise<void>;
   // The largest file this server keeps.
   largest: number;
   // What the user sends a bot, from a command about it: a message of theirs,
@@ -449,6 +452,8 @@ export type CardKind<D = unknown> = {
     decision: { choice: string; input: unknown },
     at: { botId: string; host: FeatureHost },
   ) => Promise<{ data?: D; state?: Card["state"]; wake?: string } | void>;
+  // Recheck a target after the card waited, on the server executing the call.
+  beforeRun?: (data: D, host: FeatureHost) => Promise<void>;
   goes?: (card: Pick<Card<D>, "choice" | "data">) => true | string;
 };
 
@@ -553,6 +558,8 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // Tools the model's provider runs, such as web search, never come here, nor
   // does what a feature does in a tool's place (`wrap`).
   review?: (action: Action, run: Run) => Verdict | Promise<Verdict>;
+  // Whether a feature may still use a screen after the user answers a card.
+  checkScreen?: (host: FeatureHost, computer: string | null) => Promise<void>;
   // Why no command may run on this server outside a run, as in a routine's
   // check, where no one can be asked; nothing when one may.
   unattended?: (host: FeatureHost) => Promise<string | void>;
@@ -681,6 +688,7 @@ type Base = Omit<
   | "shared"
   | "cards"
   | "changed"
+  | "checkScreen"
   | "fire"
   | "leads"
   | "look"
@@ -903,6 +911,10 @@ export const featureSet = (features: Feature[], base: Base) => {
           ),
         chatgpt: base.chatgpt,
         computer: base.computer,
+        checkScreen: async (computer) => {
+          for (const { name, checkScreen } of features)
+            await checkScreen?.(host(name), computer);
+        },
         disk: base.disk,
         fire: (event) => {
           if (firing.get(event.on) !== feature)

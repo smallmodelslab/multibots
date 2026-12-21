@@ -299,15 +299,23 @@ struct Preferences: View {
       reviewing || approvals.isEmpty,
       reason: reviewing ? "Loading approval settings…" : "Connect to a server to load the rules."
     ).onAppear { review() }
-    Section("Commands") {
-      ForEach(approvals.rows("choices"), id: \.uid) { host in
+    if !approvals.rows("screenChoices").isEmpty {
+      permissions("Computer use", "screenChoices", "setScreen")
+        .disabled(!approvals.str("screenHold").isEmpty, reason: approvals.str("screenHold"))
+    }
+    permissions("Commands", "choices", "setComputer")
+  }
+
+  func permissions(_ title: String, _ key: String, _ method: String) -> some View {
+    Section(title) {
+      ForEach(approvals.rows(key), id: \.uid) { host in
         let may = host.str("may")
         Picker(
           host.str("name"),
           selection: Binding(
             get: { may },
             set: { value in
-              review("setComputer", ["id": host.uid, "name": host.str("name"), "may": value])
+              review(method, ["id": host.uid, "name": host.str("name"), "may": value])
             })
         ) {
           Text("Ask each time").tag("ask")
@@ -315,7 +323,7 @@ struct Preferences: View {
           Text("Never").tag("never")
         }
       }
-    }.disabled(reviewing, reason: "Updating command permissions…")
+    }.disabled(reviewing, reason: "Updating permissions…")
   }
 }
 

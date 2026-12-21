@@ -5,6 +5,7 @@ import { attachedIn } from "../src/shared/features/library";
 import { describeOne, describeTrigger } from "../src/shared/routines";
 import {
   computersOf,
+  screenHold,
   mayOn,
   type ApprovalSettings,
 } from "../src/shared/features/approvals";
@@ -142,12 +143,21 @@ async function respond(client: Connection, request: Request) {
     }
     if (feature === "approvals" && name === "settings") {
       const settings = result as ApprovalSettings;
-      const computers = computersOf(await client.call("state"));
+      const state = await client.call("state");
       return {
         ...settings,
-        choices: computers.map((computer) => ({
+        screenHold:
+          screenHold(state) ??
+          (!settings.screens
+            ? "Update Multibots on your server to configure computer use."
+            : ""),
+        choices: computersOf(state).map((computer) => ({
           ...computer,
-          may: mayOn(settings, computer),
+          may: mayOn(settings.computers, computer),
+        })),
+        screenChoices: computersOf(state, true).map((computer) => ({
+          ...computer,
+          may: mayOn(settings.screens ?? {}, computer),
         })),
       };
     }

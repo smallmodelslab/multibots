@@ -1,4 +1,8 @@
-import type { RuntimeState } from "@wrkrsh/multibots-runtime";
+import {
+  can,
+  screenApprovals,
+  type RuntimeState,
+} from "@wrkrsh/multibots-runtime";
 
 // What a bot asks the user leave for, and the user's settings of when it
 // does, as the runtime keeps them (src/runtime/features/approvals.ts) and
@@ -21,6 +25,8 @@ export type Approval = {
   // The computer whose every command the user is asked about, when that is
   // why this one is.
   computer?: { id: string; name: string };
+  // The exact screen approved for one call, rechecked before it runs.
+  screen?: { id: string; name: string | null };
   // Why the review stopped it, in a sentence, and what it warns of.
   why?: string;
   warning?: Warning;
@@ -50,52 +56,83 @@ export const ruleLimits = { chars: 1000, each: 20 };
 // the review stops it, or none runs.
 export type May = "ask" | "always" | "never";
 
+export type Choices = Record<string, { name: string; may: May }>;
 export type ApprovalSettings = {
   // Auto-review: whether what bots do is checked, against the rules too.
   review: boolean;
   // Oldest first.
   rules: Rule[];
-  // Those the user chose for, by the computer's id (`computerId`).
-  computers: { [id: string]: { name: string; may: May } };
+  // Those the user chose for, by the computer's id.
+  computers: Choices;
+  screens: Choices;
 };
 export const defaultMay: May = "always";
 
-// A server goes by its host's id; a computer only Multidesktop reaches, whose
-// name is all there is, by that.
-export const computerId = (computer: { id?: string; name: string }) =>
-  computer.id ?? `name:${computer.name}`;
+export const desktopId = (id: string) => `desktop:${id}`;
 
-// The computers bots may run commands on: the user's servers, then those only
-// Multidesktop reaches.
-export const computersOf = ({ hosts, multidesktop }: RuntimeState) => {
-  const servers = hosts.filter(({ server }) => server);
-  const names = new Set(servers.map(({ name }) => name.toLowerCase()));
-  return [
-    ...servers,
-    ...(multidesktop.computers ?? [])
-      .filter((name) => !names.has(name.toLowerCase()))
-      .map((name) => ({ name })),
-  ].map((computer) => ({ id: computerId(computer), name: computer.name }));
+// Older servers can run a bot without checking screen permissions.
+export const screenHold = ({ hosts }: RuntimeState) => {
+  const old = hosts.find(
+    (host) =>
+      host.server && host.online && !host.cloud && !can(host, screenApprovals),
+  );
+  return old ? `Update Multibots on ${old.name} first.` : null;
 };
 
-// What the user chose for a computer, by the ids it was chosen under: as a
-// server and by its name alone, which is all a bot that reaches it over
-// Multidesktop knows.
+export const computersOf = (
+  { hosts, multidesktop }: RuntimeState,
+  screens = false,
+) => {
+  const servers = hosts.filter(
+    (host) => host.server && (!screens || (!host.cloud && host.screen != null)),
+  );
+  const names = new Set(servers.map(({ name }) => name.toLowerCase()));
+  return [
+    ...servers.map(({ id, name }) => ({ id, name })),
+    ...(multidesktop.computers ?? [])
+      .filter((name) => !names.has(name.toLowerCase()))
+      .map((name) => {
+        const id = multidesktop.desktopIds?.[name];
+        return {
+          name,
+          id: typeof id === "string" ? desktopId(id) : `name:${name}`,
+        };
+      }),
+  ];
+};
+
+// Keep a server and its Multidesktop alias in sync. Two desktops or two
+// servers with distinct ids must never change one another's choices.
 export const chosenFor = <T extends { name: string }>(
-  computers: { [id: string]: T },
-  { id, name }: { id?: string; name: string },
+  computers: Record<string, T>,
+  { id, name }: { id: string; name: string },
 ) =>
   Object.entries(computers).filter(
     ([key, chosen]) =>
-      key === id || chosen.name.toLowerCase() === name.toLowerCase(),
+      key === id ||
+      (chosen.name.toLowerCase() === name.toLowerCase() &&
+        (key.startsWith("name:") ||
+          id.startsWith("name:") ||
+          key.startsWith("desktop:") !== id.startsWith("desktop:"))),
   );
 
 // Whether bots may run commands on it: the strictest of those.
 export const mayOn = (
-  { computers }: Pick<ApprovalSettings, "computers">,
-  computer: { id?: string; name: string },
+  computers: Choices,
+  computer: { id: string; name: string },
 ): May => {
   const chosen = chosenFor(computers, computer).map(([, { may }]) => may);
+  // Before ids, "Mac" covered both desktops. Keep that restriction when
+  // they become "Mac (id)" until the user chooses for this specific id.
+  if (!computers[computer.id] && computer.id.startsWith("desktop:")) {
+    const suffix = ` (${computer.id.slice("desktop:".length)})`;
+    if (computer.name.endsWith(suffix)) {
+      const name = computer.name.slice(0, -suffix.length).toLowerCase();
+      for (const [key, entry] of Object.entries(computers))
+        if (!key.startsWith("desktop:") && entry.name.toLowerCase() === name)
+          chosen.push(entry.may);
+    }
+  }
   return (
     (["never", "ask", "always"] as const).find((may) => chosen.includes(may)) ??
     defaultMay
@@ -112,6 +149,10 @@ export type ApprovalCommands = {
     result: null;
   };
   deleteRule: { input: { id: string }; result: null };
+  setScreen: {
+    input: { id: string; name: string; may: May };
+    result: null;
+  };
   setComputer: {
     input: { id: string; name: string; may: May };
     result: null;
