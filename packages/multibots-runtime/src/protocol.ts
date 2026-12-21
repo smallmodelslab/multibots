@@ -20,6 +20,7 @@ export const featuresName = "features";
 // What every server that rings features can do: a run the user didn't ask for,
 // which only looks. One before it would run that as any other.
 export const looksName = "looks";
+export const screenApprovals = "screen-approvals";
 
 // Whether a computer's runtime can do something beyond its protocol, by
 // name: a feature's, `featuresName` or `looksName`. One of a release before it

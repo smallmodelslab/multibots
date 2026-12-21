@@ -338,7 +338,7 @@ export class Computer {
     return { args: ["ssh", this.target(computer), command], file: this.m11 };
   }
 
-  // The desktops m11 reaches through Multidesktop's cloud, by name, null
+  // The desktops m11 reaches through Multidesktop's cloud, null
   // when it is not signed in there.
   private cloudDesktops() {
     return new Promise<{ id: string; name: string }[] | null>((done) =>

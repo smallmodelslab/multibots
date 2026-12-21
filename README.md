@@ -668,7 +668,9 @@ whiteboard, its questions and drafts for you, and looking around its own tabs
 in Chrome. What can't be checked, as when the model fails, asks you. For each
 computer, choose separately whether bots can use its screen and run shell
 commands. Each can ask every time, always allow or never allow, even with
-Auto-review off. Browser tools are separate. What a routine checks by itself every few minutes is
+Auto-review off. This controls the computer tool and app forms. Browser tools
+and commands have separate access, and a shell can still use OS tools to see
+or control a screen. What a routine checks by itself every few minutes is
 reviewed once, when the routine is set, as no one is there to ask: it runs no
 command on a computer where commands ask or don't run. A message you would
 still be asked about waits as a draft: one through an app with a bot's drafts

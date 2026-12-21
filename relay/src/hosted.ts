@@ -49,6 +49,9 @@ export const hosted = {
       throw new Error("There is no screen here.");
     },
     screen: () => null,
+    target: () => {
+      throw new Error("There is no screen here.");
+    },
     take: () => {
       throw new Error("There is no screen here.");
     },

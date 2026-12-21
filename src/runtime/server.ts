@@ -22,6 +22,7 @@ import {
   featuresName,
   knowsRunsOn,
   looksName,
+  screenApprovals,
   protocol,
   sharedId,
   type Bot,
@@ -231,7 +232,12 @@ const stateFor = (client: Client, value: RuntimeState): RuntimeState =>
       };
 
 // What this runtime can do beyond its protocol, by name.
-const canDo = [featuresName, looksName, ...features.map(({ name }) => name)];
+const canDo = [
+  featuresName,
+  looksName,
+  screenApprovals,
+  ...features.map(({ name }) => name),
+];
 
 // Listens at the socket; null when another holds it, as a runtime of the
 // data folder does on Windows, where the pipe is the lock.

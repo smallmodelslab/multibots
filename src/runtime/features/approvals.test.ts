@@ -744,7 +744,12 @@ test("screen choices apply per computer without auto-review, separately from com
       ...(computer && { computer }),
     },
   });
-  const said: Said[] = [look(), look("other"), run("ls")];
+  const said: Said[] = [
+    look(),
+    look("other"),
+    run("ls"),
+    { tool: "shell", input: { command: "blocked", computer: "Mac (a)" } },
+  ];
   const one = await started(
     server({
       dir,
@@ -752,7 +757,8 @@ test("screen choices apply per computer without auto-review, separately from com
       shell,
       computer: {
         screen: () => "ready",
-        others: () => ["other"],
+        others: () => ["other", "Mac (a)"],
+        target: (name) => (name === "Mac (a)" ? "a" : name),
         repls: () =>
           ({
             run: async (name: string | null) => {
@@ -772,6 +778,11 @@ test("screen choices apply per computer without auto-review, separately from com
     const { say, card, decide } = at(one, id);
     await ask(one, "setReview", { on: false });
     await ask(one, "setScreen", { id: "one", name: "one", may: "never" });
+    await ask(one, "setComputer", {
+      id: "name:Mac",
+      name: "Mac",
+      may: "never",
+    });
     await say("Check both screens and list files");
     await rested(one, id, 1);
     assert.deepEqual(screens, ["other"]);

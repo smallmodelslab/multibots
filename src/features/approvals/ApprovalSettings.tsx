@@ -8,7 +8,7 @@ import {
   computersOf,
   mayOn,
   ruleLimits,
-  screensOf,
+  screenHold,
   type ApprovalSettings as Settings,
   type May,
   type Rule,
@@ -317,7 +317,7 @@ const withMay = (
 });
 
 // When bots ask before they act: whether what they do is reviewed and the
-// user's rules for that, and whether they run commands on each computer.
+// user's rules for that, and how bots use each screen and shell.
 const ApprovalSettings = ({ state }: { state: AppState }) => {
   const settings = approvals.use("settings", null);
   const failure = approvals.useFailure("settings", null);
@@ -374,9 +374,12 @@ const ApprovalSettings = ({ state }: { state: AppState }) => {
       {computers.length
         ? (["screens", "computers"] as const).map((kind) => {
             const screen = kind === "screens";
+            const targets = screen ? computersOf(state, true) : computers;
+            if (!targets.length) return null;
             const title = screen ? "Computer use" : "Commands";
             const unavailable =
               hold ??
+              (screen ? screenHold(state) : null) ??
               (screen && settings && !settings.screens
                 ? "Update Multibots on your server to configure computer use."
                 : null);
@@ -390,7 +393,7 @@ const ApprovalSettings = ({ state }: { state: AppState }) => {
                     : undefined
                 }
               >
-                {(screen ? screensOf(state) : computers).map((computer) => {
+                {targets.map((computer) => {
                   const { id, name } = computer;
                   const may = mayOn(settings?.[kind] ?? {}, computer);
                   return (

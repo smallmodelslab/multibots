@@ -1,4 +1,8 @@
-import type { RuntimeState } from "@wrkrsh/multibots-runtime";
+import {
+  can,
+  screenApprovals,
+  type RuntimeState,
+} from "@wrkrsh/multibots-runtime";
 
 // What a bot asks the user leave for, and the user's settings of when it
 // does, as the runtime keeps them (src/runtime/features/approvals.ts) and
@@ -56,63 +60,77 @@ export type ApprovalSettings = {
   review: boolean;
   // Oldest first.
   rules: Rule[];
-  // Those the user chose for, by the computer's id (`computerId`).
+  // Those the user chose for, by the computer's id.
   computers: Choices;
   screens: Choices;
 };
 export const defaultMay: May = "always";
 
-// A server goes by its host's id; a computer only Multidesktop reaches, whose
-// name is all there is, by that.
-export const computerId = (computer: { id?: string; name: string }) =>
-  computer.id ?? `name:${computer.name}`;
+export const desktopId = (id: string) => `desktop:${id}`;
 
-// The computers bots may run commands on: the user's servers, then those only
-// Multidesktop reaches.
-export const computersOf = ({ hosts, multidesktop }: RuntimeState) => {
-  const servers = hosts.filter(({ server }) => server);
-  const names = new Set(servers.map(({ name }) => name.toLowerCase()));
-  return [
-    ...servers,
-    ...(multidesktop.computers ?? [])
-      .filter((name) => !names.has(name.toLowerCase()))
-      .map((name) => ({ name })),
-  ].map((computer) => ({ id: computerId(computer), name: computer.name }));
+// Older servers can run a bot without checking screen permissions.
+export const screenHold = ({ hosts }: RuntimeState) => {
+  const old = hosts.find(
+    (host) =>
+      host.server && host.online && !host.cloud && !can(host, screenApprovals),
+  );
+  return old ? `Update Multibots on ${old.name} first.` : null;
 };
 
-// A desktop can change its name. Commands keep their existing name-based
-// choices while screen approvals also follow the desktop's stable id.
-export const screenId = (id: string) => `desktop:${id}`;
-export const screensOf = (state: RuntimeState) =>
-  computersOf(state).map(({ id, name }) => {
-    const desktop = state.multidesktop.desktopIds?.[name];
-    return {
-      id:
-        id.startsWith("name:") && typeof desktop === "string"
-          ? screenId(desktop)
-          : id,
-      name,
-    };
-  });
+export const computersOf = (
+  { hosts, multidesktop }: RuntimeState,
+  screens = false,
+) => {
+  const servers = hosts.filter(
+    (host) => host.server && (!screens || (!host.cloud && host.screen != null)),
+  );
+  const names = new Set(servers.map(({ name }) => name.toLowerCase()));
+  return [
+    ...servers.map(({ id, name }) => ({ id, name })),
+    ...(multidesktop.computers ?? [])
+      .filter((name) => !names.has(name.toLowerCase()))
+      .map((name) => {
+        const id = multidesktop.desktopIds?.[name];
+        return {
+          name,
+          id: typeof id === "string" ? desktopId(id) : `name:${name}`,
+        };
+      }),
+  ];
+};
 
-// What the user chose for a computer, by the ids it was chosen under: as a
-// server and by its name alone, which is all a bot that reaches it over
-// Multidesktop knows.
+// Keep a server and its Multidesktop alias in sync. Two desktops or two
+// servers with distinct ids must never change one another's choices.
 export const chosenFor = <T extends { name: string }>(
-  computers: { [id: string]: T },
-  { id, name }: { id?: string; name: string },
+  computers: Record<string, T>,
+  { id, name }: { id: string; name: string },
 ) =>
   Object.entries(computers).filter(
     ([key, chosen]) =>
-      key === id || chosen.name.toLowerCase() === name.toLowerCase(),
+      key === id ||
+      (chosen.name.toLowerCase() === name.toLowerCase() &&
+        (key.startsWith("name:") ||
+          id.startsWith("name:") ||
+          key.startsWith("desktop:") !== id.startsWith("desktop:"))),
   );
 
 // Whether bots may run commands on it: the strictest of those.
 export const mayOn = (
   computers: Choices,
-  computer: { id?: string; name: string },
+  computer: { id: string; name: string },
 ): May => {
   const chosen = chosenFor(computers, computer).map(([, { may }]) => may);
+  // Before ids, "Mac" covered both desktops. Keep that restriction when
+  // they become "Mac (id)" until the user chooses for this specific id.
+  if (!computers[computer.id] && computer.id.startsWith("desktop:")) {
+    const suffix = ` (${computer.id.slice("desktop:".length)})`;
+    if (computer.name.endsWith(suffix)) {
+      const name = computer.name.slice(0, -suffix.length).toLowerCase();
+      for (const [key, entry] of Object.entries(computers))
+        if (!key.startsWith("desktop:") && entry.name.toLowerCase() === name)
+          chosen.push(entry.may);
+    }
+  }
   return (
     (["never", "ask", "always"] as const).find((may) => chosen.includes(may)) ??
     defaultMay

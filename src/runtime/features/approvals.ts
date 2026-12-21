@@ -3,10 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Card, Message } from "@wrkrsh/multibots-runtime";
 import {
   chosenFor,
-  computerId,
+  desktopId,
   mayOn,
   ruleLimits,
-  screenId,
   type Approval,
   type ApprovalCommands,
   type ApprovalSettings,
@@ -254,9 +253,9 @@ const spend = async ({ botId, host }: Run, cardId: string) => {
 // How long a card waits that no message of the user's led to.
 const backgroundMs = 30 * 60_000;
 
-const screenTarget = (host: FeatureHost, name?: string | null) =>
+const computerTarget = (host: FeatureHost, name?: string | null) =>
   name
-    ? { name, id: screenId(host.computer.target(name)) }
+    ? { name, id: desktopId(host.computer.target(name)) }
     : { id: host.id, name: host.name };
 
 const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
@@ -267,11 +266,10 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
     action.tool === "computer" ||
     (["ask_to_fill", "fill_from_vault"].includes(action.tool) &&
       (action.input as { app?: string }).app !== undefined);
-  const at = screen
-    ? screenTarget(host, computer)
-    : computer
-      ? { name: computer }
-      : { id: host.id, name: host.name };
+  const at = computerTarget(
+    host,
+    screen || commanding.has(action.tool) ? computer : null,
+  );
   const may = screen
     ? mayOn(settings.screens, at)
     : commanding.has(action.tool)
@@ -301,9 +299,7 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
       return;
   }
 
-  const key = screen
-    ? JSON.stringify([computerId(at), keyOf(action)])
-    : keyOf(action);
+  const key = screen ? JSON.stringify([at.id, keyOf(action)]) : keyOf(action);
   const asks = asksSince(action.conversation());
   for (const { choice, data, state } of asks)
     if (data.key === key) {
@@ -349,8 +345,7 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
       why: `You asked to approve every use of the screen on ${at.name}.`,
       again: true,
     });
-  if (may === "ask")
-    return ask({ computer: { id: computerId(at), name: at.name } });
+  if (may === "ask") return ask({ computer: at });
 
   const verdict = await review(
     action,
@@ -456,7 +451,7 @@ const approval = defineCard<Approval>({
 export const approvals = defineFeature<ApprovalCommands>({
   cards: { approval },
   checkScreen: async (host, computer) => {
-    const target = screenTarget(host, computer);
+    const target = computerTarget(host, computer);
     if (mayOn((await read(host)).screens ?? {}, target) === "never")
       throw new Error(`Computer use is disabled on ${target.name}.`);
   },
