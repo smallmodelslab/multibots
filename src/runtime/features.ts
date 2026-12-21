@@ -452,6 +452,8 @@ export type CardKind<D = unknown> = {
     decision: { choice: string; input: unknown },
     at: { botId: string; host: FeatureHost },
   ) => Promise<{ data?: D; state?: Card["state"]; wake?: string } | void>;
+  // Recheck a target after the card waited, on the server executing the call.
+  beforeRun?: (data: D, host: FeatureHost) => Promise<void>;
   goes?: (card: Pick<Card<D>, "choice" | "data">) => true | string;
 };
 

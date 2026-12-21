@@ -25,6 +25,8 @@ export type Approval = {
   // The computer whose every command the user is asked about, when that is
   // why this one is.
   computer?: { id: string; name: string };
+  // The exact screen approved for one call, rechecked before it runs.
+  screen?: { id: string; name: string | null };
   // Why the review stopped it, in a sentence, and what it warns of.
   why?: string;
   warning?: Warning;

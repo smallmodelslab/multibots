@@ -343,7 +343,8 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
   if (screen && may === "ask")
     return ask({
       why: `You asked to approve every use of the screen on ${at.name}.`,
-      again: true,
+      screen: { id: at.id, name: computer ?? null },
+      again: undefined,
     });
   if (may === "ask") return ask({ computer: at });
 
@@ -413,7 +414,23 @@ const outcomes: { [choice: string]: string } = {
   once: "Allowed",
 };
 
+const checkScreen = async (
+  host: FeatureHost,
+  computer: string | null,
+  expected?: string,
+) => {
+  const { screens } = await read(host);
+  const target = computerTarget(host, computer);
+  if (expected && target.id !== expected)
+    throw new Error("The approved screen has changed. Ask again.");
+  if (mayOn(screens ?? {}, target) === "never")
+    throw new Error(`Computer use is disabled on ${target.name}.`);
+};
+
 const approval = defineCard<Approval>({
+  beforeRun: async ({ screen }, host) => {
+    if (screen) await checkScreen(host, screen.name, screen.id);
+  },
   decide: async ({ data, id }, { choice }, { host }) => {
     if (data.until !== undefined && data.until <= Date.now())
       throw new Error("This expired. Ask the bot to try again.");
@@ -450,11 +467,7 @@ const approval = defineCard<Approval>({
 
 export const approvals = defineFeature<ApprovalCommands>({
   cards: { approval },
-  checkScreen: async (host, computer) => {
-    const target = computerTarget(host, computer);
-    if (mayOn((await read(host)).screens ?? {}, target) === "never")
-      throw new Error(`Computer use is disabled on ${target.name}.`);
-  },
+  checkScreen,
   commands: {
     allowNext: async ({ cardId }, { botId, host }) => {
       let allow: string | undefined;

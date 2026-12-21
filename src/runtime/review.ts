@@ -163,12 +163,14 @@ export const results = async (
   goes: Goes,
   {
     instead,
+    beforeRun,
     keep,
     signal,
     tools,
     wrap,
   }: {
     instead?: string;
+    beforeRun: (cardId: string) => Promise<void>;
     keep: (done: ToolResultPart[]) => Promise<boolean>;
     signal: AbortSignal;
     tools: ToolSet;
@@ -186,7 +188,7 @@ export const results = async (
         const made = result(
           paused,
           call,
-          await perform(call, paused.messages, tools, wrap, signal),
+          await perform(call, paused.messages, tools, wrap, signal, beforeRun),
         );
         // Stopped meanwhile, what it says isn't what came of it.
         if (!signal.aborted) await keep([made]);
@@ -205,10 +207,12 @@ const perform = async (
   tools: ToolSet,
   wrap: (tools: ToolSet) => ToolSet,
   signal: AbortSignal,
+  beforeRun: (cardId: string) => Promise<void>,
 ): Promise<ToolResultPart["output"]> => {
   const { callId } = call;
   const { input, tool: name } = calledIn(messages, callId) ?? call;
   try {
+    await beforeRun(call.cardId);
     const allowed = tools[call.tool];
     const tool = wrap({
       ...tools,

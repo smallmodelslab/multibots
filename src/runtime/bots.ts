@@ -4232,6 +4232,16 @@ export class Bots {
         if (waited) {
           const { host } = waited;
           seen = await results(waited, (cardId) => this.goes(bot, cardId), {
+            beforeRun: async (cardId) => {
+              const card = this.card(bot, cardId);
+              const found = card && this.features.kinds.get(card.kind);
+              if (!found)
+                throw new Error("The approval is no longer available.");
+              await found.kind.beforeRun?.(
+                card.data,
+                this.features.host(found.feature),
+              );
+            },
             // What a call names may be on the server it was asked on.
             ...(host.id !== this.options.hostId && {
               instead: `The user allowed this on ${host.name}, but this run is on ${this.options.hostName} now, so it wasn't done. If it can be done here, call it again.`,

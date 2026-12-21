@@ -736,6 +736,7 @@ test("rules made on two servers apart come together, and one deleted stays so", 
 test("screen choices apply per computer without auto-review, separately from commands", async () => {
   const dir = await folder();
   const screens: (string | null)[] = [];
+  let remoteId = "other";
   const { commands, shell } = ran();
   const look = (computer?: string) => ({
     tool: "computer",
@@ -758,7 +759,7 @@ test("screen choices apply per computer without auto-review, separately from com
       computer: {
         screen: () => "ready",
         others: () => ["other", "Mac (a)"],
-        target: (name) => (name === "Mac (a)" ? "a" : name),
+        target: (name) => (name === "Mac (a)" ? "a" : remoteId),
         repls: () =>
           ({
             run: async (name: string | null) => {
@@ -797,9 +798,38 @@ test("screen choices apply per computer without auto-review, separately from com
     await rested(one, id, 2);
     assert.equal((await card()).card.data.action, "Use the screen of other");
     assert.deepEqual(screens, ["other"]);
-    said.push(look("other"), "Done");
+    said.push("Done");
     await decide("once");
     await rested(one, id, 3);
+    assert.deepEqual(screens, ["other", "other"]);
+
+    said.push(look("other"));
+    await say("Once more");
+    await rested(one, id, 4);
+    assert.equal((await card()).card.state, "waiting");
+    await ask(one, "setScreen", {
+      id: "desktop:other",
+      name: "other",
+      may: "never",
+    });
+    said.push("Stopped");
+    await decide("once");
+    await rested(one, id, 5);
+    assert.deepEqual(screens, ["other", "other"]);
+
+    await ask(one, "setScreen", {
+      id: "desktop:other",
+      name: "other",
+      may: "ask",
+    });
+    said.push(look("other"));
+    await say("Check this screen");
+    await rested(one, id, 6);
+    assert.equal((await card()).card.state, "waiting");
+    remoteId = "replacement";
+    said.push("The device changed");
+    await decide("once");
+    await rested(one, id, 7);
     assert.deepEqual(screens, ["other", "other"]);
   } finally {
     await one.bots.close();

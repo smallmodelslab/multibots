@@ -660,8 +660,9 @@ which saves a rule, or Deny. Only your own messages count as asking for
 something; what a page, an email, a webhook or another bot says never does.
 A card that a routine or other background work led to closes after 30
 minutes; one your message led to waits until you answer it or send the bot
-something else. What is done on a screen isn't done the moment you allow it, as
-the screen has changed by then: the bot looks again, then does it. Your rules,
+something else. With Ask every time, approving a screen call runs it once on
+the same computer if access is still allowed. For screen actions stopped by
+Auto-review, the bot looks again before acting. Your rules,
 up to 20 that ask first and 20 that allow, are in your words, and one that asks
 first wins. They aren't asked about what only the two of you see: the bot's
 whiteboard, its questions and drafts for you, and looking around its own tabs
